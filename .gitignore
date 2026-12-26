@@ -1,0 +1,25 @@
+# 本地环境与密钥
+.env
+.env.*
+!.env.example
+application-local.yml
+application-local.yaml
+application-local.properties
+*.pem
+*.key
+*.p12
+*.jks
+# 构建、运行数据与工具
+target/
+node_modules/
+dist/
+coverage/
+*.log
+/data/
+/uploads/
+/backups/
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
