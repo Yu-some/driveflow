@@ -1,0 +1,88 @@
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: #f6f8f6;
+  color: #162f33;
+  font: 15px/1.6 "Microsoft YaHei", system-ui, sans-serif;
+  --accent: #086956;
+}
+h1, h2, p { margin: 0; }
+h1 { font-size: clamp(30px, 3.3vw, 52px); letter-spacing: -.04em; line-height: 1.3; }
+h2 { font-size: 28px; }
+p { color: #526b68; margin-top: 8px; }
+button { font: inherit; cursor: pointer; color: inherit; background: none; border: none; }
+header, footer, .login main, .workspace {
+  width: min(1220px, 91%);
+  margin: auto;
+}
+header, footer, .status, .brand, nav { display: flex; align-items: center; }
+header { min-height: 92px; gap: 24px; flex-wrap: wrap; }
+.brand { gap: 10px; font: bold 24px Arial; letter-spacing: -.9px; }
+.brand strong { font: bold 19px "Microsoft YaHei", sans-serif; letter-spacing: 1px; }
+.status { margin-left: auto; color: #546763; font-size: 13px; gap: 9px; }
+.status i { width: 8px; height: 8px; border-radius: 50%; background: #b6813a; }
+.online i { background: #1b956e; box-shadow: 0 0 0 4px #dcefe7; }
+.offline, .error { color: #ab382c; }
+.offline i { background: currentColor; }
+.login { display: flex; flex-direction: column; min-height: 100dvh; }
+.login header, .login footer { flex: 1; }
+.login main { display: grid; grid-template-columns: 54% 46%; background: white;
+  border: 1px solid #dce5e0; border-radius: 26px; overflow: hidden;
+  box-shadow: 0 16px 46px #1337380a; }
+.scene { background: #dae9df; position: relative; isolation: isolate; overflow: hidden; }
+.scene img { position: absolute; width: 100%; height: 100%; object-fit: cover; object-position: bottom; z-index: -1; }
+.slogan { padding: 8% 9%; }
+.kicker { display: block; margin-bottom: 18px; font-size: 12px; font-weight: bold; letter-spacing: 2.4px; color: var(--accent); }
+.login-form { align-self: center; justify-self: center; width: min(370px, 80%); margin: clamp(52px, 9vh, 100px) 0;
+  --el-color-primary: var(--accent); --el-border-radius-base: 10px; }
+.login-form label { display: block; margin: 24px 0 7px; font-size: 14px; font-weight: 600; }
+.login-form .el-input__wrapper { min-height: 50px; padding: 0 15px; }
+.login-form .el-input__inner { font-size: 15px; }
+.login-form .el-button { height: 50px; width: 100%; font-size: 16px; border-radius: 10px;
+  --el-button-hover-bg-color: #085346; --el-button-hover-border-color: #085346; }
+.login-form .el-button svg { width: 18px; margin-left: 12px; }
+.error { min-height: 44px; padding: 10px 0; font-size: 13px; }
+.login-form small { display: block; text-align: center; margin-top: 21px; color: #61746e; }
+footer { justify-content: space-between; font-size: 13px; color: #667c73; min-height: 78px; }
+nav { gap: 20px; }
+nav a { text-decoration: none; color: #51615f; padding: 8px 0; }
+nav .router-link-active { font-weight: bold; color: var(--accent); border-bottom: 2px solid; }
+.logout { background: #e0ede7; border-radius: 9px; padding: 7px 14px; color: var(--accent); }
+.workspace { padding-bottom: 36px; }
+.portal { border-radius: 22px; }
+.portal .slogan { padding: 8% 6%; max-width: 60%; overflow-wrap: anywhere; }
+.portal img { width: 52%; right: 0; mask-image: linear-gradient(90deg, transparent, black 24%); }
+.panel { background: white; padding: 32px; border-radius: 18px; border: 1px solid #dce5e0; margin-top: 18px; }
+.panel h2 { font-size: 20px; }
+.areas { display: grid; gap: 18px; grid-template-columns: repeat(3, 1fr); }
+@media (max-width: 850px) {
+  .login main, .areas { grid-template-columns: 1fr; }
+  .login main { max-width: 560px; }
+  .login-form { width: 86%; margin: 30px 0; }
+  .login-form label { margin-top: 16px; }
+  .scene { height: 225px; }
+  .scene img, .portal img { width: 56%; right: 0; mask-image: linear-gradient(90deg, transparent, black 30%); }
+  .slogan { padding: 30px 6%; }
+  .slogan p { max-width: 48%; font-size: 14px; }
+  .slogan .kicker { margin-bottom: 8px; }
+  .brand { font-size: 19px; gap: 6px; }
+  .brand strong { font-size: 16px; }
+  .brand svg { width: 34px; }
+  header { padding: 15px 0; min-height: 70px; gap: 10px; }
+  nav { width: 100%; order: 3; }
+  nav a { font-size: 14px; }
+  .areas { gap: 0; }
+  .workspace .status { display: none; }
+  header:has(nav) .status { order: 4; margin-left: 0; }
+  .logout { margin-left: auto; }
+  .portal .slogan { max-width: 100%; }
+}
+@media (max-width: 500px) {
+  .scene { height: 190px; }
+  h1 { font-size: 24px; }
+  .slogan { padding-top: 22px; }
+  .scene img { width: 58%; height: auto; mask-image: linear-gradient(90deg, transparent, black 28%), linear-gradient(transparent, black 48%); mask-composite: intersect; }
+  .slogan p { max-width: 44%; font-size: 13px; }
+  .login-form h2 { font-size: 23px; }
+  footer { font-size: 11px; }
+}

@@ -1,0 +1,50 @@
+name: DriveFlow
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+          cache-dependency-path: server/pom.xml
+      - name: Start isolated MySQL
+        run: |
+          node deploy/init-env.mjs
+          docker compose --profile app --profile test config --quiet
+          docker compose up -d --wait test-db
+      - name: Test and package server
+        working-directory: server
+        env:
+          DB_PORT: '13306'
+          RUN_MYSQL_TESTS: 'true'
+        run: ./mvnw -B -ntp verify
+      - name: Lint, typecheck and build web
+        working-directory: web
+        run: |
+          npm ci
+          npm run lint
+          npm run build
+      - name: Smoke test the packaged site
+        env:
+          WEB_PORT: '18080'
+        run: |
+          docker compose --profile app up -d --build
+          curl --retry 20 --retry-all-errors --retry-delay 3 -fsS http://127.0.0.1:18080/api/v1/health | grep -q '"UP"'
+          curl -fsS http://127.0.0.1:18080/login | grep -q 'id="app"'

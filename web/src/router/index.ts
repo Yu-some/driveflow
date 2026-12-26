@@ -1,0 +1,28 @@
+import { createRouter, createWebHistory } from 'vue-router'
+import { useSession } from '../stores/session'
+import AppLayout from '../layouts/AppLayout.vue'
+import LoginView from '../views/LoginView.vue'
+
+const router = createRouter({
+  history: createWebHistory(),
+  routes: [
+    { path: '/login', name: 'login', component: LoginView },
+    {
+      path: '/', component: AppLayout,
+      children: [
+        { path: 'portal', component: () => import('../views/portal/PortalHome.vue') },
+        { path: 'admin', meta: { admin: true }, component: () => import('../views/admin/AdminHome.vue') },
+      ],
+    },
+    { path: '/:pathMatch(.*)*', redirect: '/' },
+  ],
+})
+
+router.beforeEach(to => {
+  const { user } = useSession()
+  if (!user) return to.name === 'login' ? true : { name: 'login' }
+  if (to.name === 'login' || to.path === '/') return user.role === 'ADMIN' ? '/admin' : '/portal'
+  if (to.meta.admin && user.role !== 'ADMIN') return '/portal'
+})
+
+export default router

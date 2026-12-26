@@ -1,0 +1,33 @@
+spring:
+  application:
+    name: driveflow
+  config:
+    import: optional:file:../.env[.properties],optional:file:./.env[.properties]
+  datasource:
+    url: jdbc:mysql://${DB_HOST:127.0.0.1}:${DB_PORT:3306}/${DB_NAME:driveflow}?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&nullDatabaseMeansCurrent=true
+    username: ${DB_USER:driveflow}
+    password: ${DB_PASSWORD}
+  flyway:
+    clean-disabled: true
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+  servlet:
+    multipart:
+      max-file-size: 5MB
+flowable:
+  database-schema-update: true
+  async-executor-activate: false
+  idm:
+    enabled: false
+  eventregistry:
+    enabled: false
+server:
+  port: ${SERVER_PORT:8080}
+  address: ${SERVER_ADDRESS:127.0.0.1}
+  error:
+    include-message: never
+    include-stacktrace: never
+driveflow:
+  jwt-secret: ${JWT_SECRET}
+  demo-enabled: ${DEMO_ENABLED:false}
