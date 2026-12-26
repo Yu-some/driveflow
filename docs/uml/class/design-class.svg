@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1030" height="445" viewBox="0 0 1030 445"><rect width="100%" height="100%" fill="white"/><g stroke="#182830" fill="white" stroke-width="1.7" stroke-linejoin="round">
+<rect x="12" y="12" width="226" height="138" rx="0" fill="white"/>
+<text x="125.0" y="36" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="19" font-weight="700" fill="#182830" stroke="none" text-decoration="none">BookingUI</text>
+<polyline points="12,47 238,47" fill="none"  stroke-width="1.7"/>
+<polyline points="12,103 238,103" fill="none"  stroke-width="1.7"/>
+<text x="21" y="67" text-anchor="start" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" font-weight="400" fill="#182830" stroke="none" text-decoration="none">− startDate : Date</text>
+<text x="21" y="90" text-anchor="start" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" font-weight="400" fill="#182830" stroke="none" text-decoration="none">− vehicleId : String</text>
+<text x="21" y="121" text-anchor="start" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" font-weight="400" fill="#182830" stroke="none" text-decoration="none">+ confirm() : void</text>
+<rect x="396" y="12" width="242" height="138" rx="0" fill="white"/>
+<text x="517.0" y="36" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="19" font-weight="700" fill="#182830" stroke="none" text-decoration="none">OrderService</text>
+<polyline points="396,47 638,47" fill="none"  stroke-width="1.7"/>
+<polyline points="396,103 638,103" fill="none"  stroke-width="1.7"/>
+<text x="405" y="67" text-anchor="start" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" font-weight="400" fill="#182830" stroke="none" text-decoration="none">− order : Order</text>
+<text x="405" y="90" text-anchor="start" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" font-weight="400" fill="#182830" stroke="none" text-decoration="none">− quote : Quote</text>
+<text x="405" y="121" text-anchor="start" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" font-weight="400" fill="#182830" stroke="none" text-decoration="none">+ reserve(cmd) : Order</text>
+<text x="405" y="142" text-anchor="start" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" font-weight="400" fill="#182830" stroke="none" text-decoration="none">+ decide(cmd) : Order</text>
+<rect x="792" y="12" width="226" height="138" rx="0" fill="white"/>
+<text x="905.0" y="36" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="19" font-weight="700" fill="#182830" stroke="none" text-decoration="none">PriceService</text>
+<polyline points="792,47 1018,47" fill="none"  stroke-width="1.7"/>
+<polyline points="792,103 1018,103" fill="none"  stroke-width="1.7"/>
+<text x="801" y="67" text-anchor="start" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" font-weight="400" fill="#182830" stroke="none" text-decoration="none">− rules : RuleSet</text>
+<text x="801" y="90" text-anchor="start" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" font-weight="400" fill="#182830" stroke="none" text-decoration="none">− scale : int</text>
+<text x="801" y="121" text-anchor="start" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" font-weight="400" fill="#182830" stroke="none" text-decoration="none">+ quote(req) : Quote</text>
+<rect x="12" y="286" width="226" height="138" rx="0" fill="white"/>
+<text x="125.0" y="310" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="19" font-weight="700" fill="#182830" stroke="none" text-decoration="none">ApprovalPort</text>
+<polyline points="12,321 238,321" fill="none"  stroke-width="1.7"/>
+<polyline points="12,377 238,377" fill="none"  stroke-width="1.7"/>
+<text x="21" y="341" text-anchor="start" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" font-weight="400" fill="#182830" stroke="none" text-decoration="none">− businessKey : String</text>
+<text x="21" y="364" text-anchor="start" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" font-weight="400" fill="#182830" stroke="none" text-decoration="none">− instanceId : String</text>
+<text x="21" y="395" text-anchor="start" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" font-weight="400" fill="#182830" stroke="none" text-decoration="none">+ start(no) : String</text>
+<text x="21" y="416" text-anchor="start" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" font-weight="400" fill="#182830" stroke="none" text-decoration="none">+ finish(task) : void</text>
+<rect x="396" y="286" width="242" height="138" rx="0" fill="white"/>
+<text x="517.0" y="310" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="19" font-weight="700" fill="#182830" stroke="none" text-decoration="none">Order</text>
+<polyline points="396,321 638,321" fill="none"  stroke-width="1.7"/>
+<polyline points="396,377 638,377" fill="none"  stroke-width="1.7"/>
+<text x="405" y="341" text-anchor="start" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" font-weight="400" fill="#182830" stroke="none" text-decoration="none">− status : Status</text>
+<text x="405" y="364" text-anchor="start" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" font-weight="400" fill="#182830" stroke="none" text-decoration="none">− total : BigDecimal</text>
+<text x="405" y="395" text-anchor="start" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" font-weight="400" fill="#182830" stroke="none" text-decoration="none">+ canMove(to) : bool</text>
+<text x="405" y="416" text-anchor="start" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" font-weight="400" fill="#182830" stroke="none" text-decoration="none">+ accept(cmd) : void</text>
+<rect x="792" y="286" width="226" height="138" rx="0" fill="white"/>
+<text x="905.0" y="310" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="19" font-weight="700" fill="#182830" stroke="none" text-decoration="none">EventStore</text>
+<polyline points="792,321 1018,321" fill="none"  stroke-width="1.7"/>
+<polyline points="792,377 1018,377" fill="none"  stroke-width="1.7"/>
+<text x="801" y="341" text-anchor="start" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" font-weight="400" fill="#182830" stroke="none" text-decoration="none">− streamId : String</text>
+<text x="801" y="364" text-anchor="start" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" font-weight="400" fill="#182830" stroke="none" text-decoration="none">− seq : long</text>
+<text x="801" y="395" text-anchor="start" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" font-weight="400" fill="#182830" stroke="none" text-decoration="none">+ append(e) : void</text>
+<text x="801" y="416" text-anchor="start" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" font-weight="400" fill="#182830" stroke="none" text-decoration="none">+ list(id) : List</text>
+<polyline points="238,74 396,74" fill="none"  stroke-width="1.7"/>
+<polyline points="384.0,69.2 396,74 384.0,78.8" fill="none"  stroke-width="1.7"/>
+<text x="317.0" y="64" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" font-weight="400" fill="#182830" stroke="none" text-decoration="none">请求预约</text>
+<text x="243" y="95" text-anchor="start" font-family="Microsoft YaHei,Arial,sans-serif" font-size="14" font-weight="400" fill="#182830" stroke="none" text-decoration="none">0..* 页面</text>
+<text x="392" y="95" text-anchor="end" font-family="Microsoft YaHei,Arial,sans-serif" font-size="14" font-weight="400" fill="#182830" stroke="none" text-decoration="none">1 服务</text>
+<polyline points="638,74 792,74" fill="none"  stroke-width="1.7"/>
+<polyline points="780.0,69.2 792,74 780.0,78.8" fill="none"  stroke-width="1.7"/>
+<text x="715.0" y="64" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" font-weight="400" fill="#182830" stroke="none" text-decoration="none">请求试算</text>
+<text x="643" y="95" text-anchor="start" font-family="Microsoft YaHei,Arial,sans-serif" font-size="14" font-weight="400" fill="#182830" stroke="none" text-decoration="none">1 调用方</text>
+<text x="788" y="95" text-anchor="end" font-family="Microsoft YaHei,Arial,sans-serif" font-size="14" font-weight="400" fill="#182830" stroke="none" text-decoration="none">1 计价器</text>
+<polyline points="516,150 516,286" fill="none"  stroke-width="1.7"/>
+<polyline points="520.8,274.0 516,286 511.2,274.0" fill="none"  stroke-width="1.7"/>
+<text x="528" y="171" text-anchor="start" font-family="Microsoft YaHei,Arial,sans-serif" font-size="14" font-weight="400" fill="#182830" stroke="none" text-decoration="none">1 服务</text>
+<text x="528" y="275" text-anchor="start" font-family="Microsoft YaHei,Arial,sans-serif" font-size="14" font-weight="400" fill="#182830" stroke="none" text-decoration="none">0..* 订单</text>
+<text x="504" y="223.0" text-anchor="end" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" font-weight="400" fill="#182830" stroke="none" text-decoration="none">推进</text>
+<polyline points="421,150 421,219 124,219 124,286" fill="none"  stroke-width="1.7"/>
+<polyline points="128.8,274.0 124,286 119.2,274.0" fill="none"  stroke-width="1.7"/>
+<text x="272.5" y="208" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">发起审核</text>
+<text x="386" y="182" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="14" font-weight="400" fill="#182830" stroke="none" text-decoration="none">1 服务</text>
+<text x="132" y="267" text-anchor="start" font-family="Microsoft YaHei,Arial,sans-serif" font-size="14" font-weight="400" fill="#182830" stroke="none" text-decoration="none">1 流程端口</text>
+<polyline points="608,150 608,219 900,219 900,286" fill="none"  stroke-width="1.7"/>
+<polyline points="904.8,274.0 900,286 895.2,274.0" fill="none"  stroke-width="1.7"/>
+<text x="754.0" y="208" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">追加事件</text>
+<text x="644" y="182" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="14" font-weight="400" fill="#182830" stroke="none" text-decoration="none">1 服务</text>
+<text x="908" y="267" text-anchor="start" font-family="Microsoft YaHei,Arial,sans-serif" font-size="14" font-weight="400" fill="#182830" stroke="none" text-decoration="none">1 事件库</text></g></svg>

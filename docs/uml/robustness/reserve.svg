@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="350" viewBox="0 0 1100 350"><rect width="100%" height="100%" fill="white"/><g stroke="#182830" fill="white" stroke-width="1.7" stroke-linejoin="round">
+<ellipse cx="53" cy="137" rx="11" ry="11" fill="white"/>
+<polyline points="53,148 53,175" fill="none"  stroke-width="1.7"/>
+<polyline points="33,160 73,160" fill="none"  stroke-width="1.7"/>
+<polyline points="37,196 53,175 69,196" fill="none"  stroke-width="1.7"/>
+<text x="53" y="221" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">租车人</text>
+<ellipse cx="320" cy="160" rx="25" ry="25" fill="white"/>
+<polyline points="295,160 280.0,160" fill="none"  stroke-width="1.7"/>
+<polyline points="280.0,135 280.0,185" fill="none"  stroke-width="1.7"/>
+<text x="320" y="219" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="20" font-weight="400" fill="#182830" stroke="none" text-decoration="underline">:BookingUI</text>
+<ellipse cx="633" cy="160" rx="25" ry="25" fill="white"/>
+<polygon points="622.25,135 635.5,124.25 635.5,146.0" />
+<text x="633" y="219" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="20" font-weight="400" fill="#182830" stroke="none" text-decoration="underline">:OrderService</text>
+<polyline points="77,160 278,160" fill="none"  stroke-width="1.7"/>
+<polyline points="101,150 256,150" fill="none"  stroke-width="1.7"/>
+<polygon fill="#182830" points="244.0,145.2 256,150 244.0,154.8"/>
+<text x="177.5" y="136" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">1  提交预约</text>
+<polyline points="346,160 607,160" fill="none"  stroke-width="1.7"/>
+<polyline points="370,150 585,150" fill="none"  stroke-width="1.7"/>
+<polygon fill="#182830" points="573.0,145.2 585,150 573.0,154.8"/>
+<text x="476.5" y="136" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">1.1  核验预约</text>
+<ellipse cx="997" cy="47" rx="23" ry="23" fill="white"/>
+<polyline points="969.4,70 1024.6,70" fill="none"  stroke-width="1.7"/>
+<text x="997" y="97" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="19" font-weight="400" fill="#182830" stroke="none" text-decoration="underline">:Vehicle</text>
+<polyline points="658,160 731,47 973,47" fill="none"  stroke-width="1.7"/>
+<polyline points="756,39 952,39" fill="none"  stroke-width="1.7"/>
+<polygon fill="#182830" points="940.0,34.2 952,39 940.0,43.8"/>
+<text x="850" y="25" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="17" font-weight="400" fill="#182830" stroke="none" text-decoration="none">1.1.1  核验时段与价格</text>
+<ellipse cx="997" cy="170" rx="23" ry="23" fill="white"/>
+<polyline points="969.4,193 1024.6,193" fill="none"  stroke-width="1.7"/>
+<text x="997" y="220" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="19" font-weight="400" fill="#182830" stroke="none" text-decoration="underline">:Order</text>
+<polyline points="658,160 731,170 973,170" fill="none"  stroke-width="1.7"/>
+<polyline points="756,162 952,162" fill="none"  stroke-width="1.7"/>
+<polygon fill="#182830" points="940.0,157.2 952,162 940.0,166.8"/>
+<text x="850" y="148" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="17" font-weight="400" fill="#182830" stroke="none" text-decoration="none">1.1.2  建立待审单</text>
+<ellipse cx="997" cy="293" rx="23" ry="23" fill="white"/>
+<polyline points="969.4,316 1024.6,316" fill="none"  stroke-width="1.7"/>
+<text x="997" y="343" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="19" font-weight="400" fill="#182830" stroke="none" text-decoration="underline">:OrderEvent</text>
+<polyline points="658,160 731,293 973,293" fill="none"  stroke-width="1.7"/>
+<polyline points="756,285 952,285" fill="none"  stroke-width="1.7"/>
+<polygon fill="#182830" points="940.0,280.2 952,285 940.0,289.8"/>
+<text x="850" y="271" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="17" font-weight="400" fill="#182830" stroke="none" text-decoration="none">1.1.3  记录提交</text></g></svg>

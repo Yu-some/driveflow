@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="366" viewBox="0 0 1040 366"><rect width="100%" height="100%" fill="white"/><g stroke="#182830" fill="white" stroke-width="1.7" stroke-linejoin="round">
+<ellipse cx="59" cy="177" rx="25" ry="25" fill="white"/>
+<text x="59" y="233" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">提交</text>
+<polyline points="84,177 193,177" fill="none"  stroke-width="1.7"/>
+<polygon fill="#182830" points="181.0,172.2 193,177 181.0,181.8"/>
+<rect x="193" y="134" width="188" height="86" rx="12" fill="white"/>
+<text x="287" y="184" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="21" font-weight="400" fill="#182830" stroke="none" text-decoration="none">管理员审批</text>
+<ellipse cx="212" cy="146" rx="4" ry="4" fill="white"/>
+<polyline points="206,159 206,153 218,153 218,159" fill="none"  stroke-width="1.7"/>
+<polyline points="381,177 480,177" fill="none"  stroke-width="1.7"/>
+<polygon fill="#182830" points="468.0,172.2 480,177 468.0,181.8"/>
+<polyline points="480,177 516,141 552,177 516,213 480,177" fill="none"  stroke-width="1.7"/>
+<polyline points="504,165 528,189" fill="none"  stroke-width="4"/>
+<polyline points="528,165 504,189" fill="none"  stroke-width="4"/>
+<polyline points="552,177 684,177 684,59 901,59" fill="none"  stroke-width="1.7"/>
+<polygon fill="#182830" points="889.0,54.2 901,59 889.0,63.8"/>
+<text x="787" y="44" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">[通过]</text>
+<ellipse cx="930" cy="59" rx="27" ry="27" fill="white"/>
+<ellipse cx="930" cy="59" rx="25" ry="25" fill="white"/>
+<ellipse cx="930" cy="59" rx="23" ry="23" fill="white"/>
+<text x="930" y="118" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">通过结束</text>
+<polyline points="552,177 684,177 684,290 901,290" fill="none"  stroke-width="1.7"/>
+<polygon fill="#182830" points="889.0,285.2 901,290 889.0,294.8"/>
+<text x="787" y="275" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">[拒绝]</text>
+<ellipse cx="930" cy="290" rx="27" ry="27" fill="white"/>
+<ellipse cx="930" cy="290" rx="25" ry="25" fill="white"/>
+<ellipse cx="930" cy="290" rx="23" ry="23" fill="white"/>
+<text x="930" y="349" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">拒绝结束</text></g></svg>

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="330" viewBox="0 0 980 330"><rect width="100%" height="100%" fill="white"/><g stroke="#182830" fill="white" stroke-width="1.7" stroke-linejoin="round">
+<rect x="148" y="12" width="175" height="24" rx="0" fill="white"/>
+<rect x="148" y="36" width="680" height="59" rx="0" fill="white"/>
+<text x="235" y="29" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="17" font-weight="400" fill="#182830" stroke="none" text-decoration="none">应用层</text>
+<text x="488" y="71" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="20" font-weight="400" fill="#182830" stroke="none" text-decoration="none">用户门户、工作台、经营大屏</text>
+<polyline points="488,95 488,148" fill="none" stroke-dasharray="8 6" stroke-width="1.7"/>
+<polyline points="492.8,136.0 488,148 483.2,136.0" fill="none"  stroke-width="1.7"/>
+<rect x="148" y="124" width="175" height="24" rx="0" fill="white"/>
+<rect x="148" y="148" width="680" height="59" rx="0" fill="white"/>
+<text x="235" y="141" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="17" font-weight="400" fill="#182830" stroke="none" text-decoration="none">业务层</text>
+<text x="488" y="183" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="20" font-weight="400" fill="#182830" stroke="none" text-decoration="none">车辆与报价、预约审批、交接与结算</text>
+<polyline points="488,207 488,260" fill="none" stroke-dasharray="8 6" stroke-width="1.7"/>
+<polyline points="492.8,248.0 488,260 483.2,248.0" fill="none"  stroke-width="1.7"/>
+<rect x="148" y="236" width="175" height="24" rx="0" fill="white"/>
+<rect x="148" y="260" width="680" height="59" rx="0" fill="white"/>
+<text x="235" y="253" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="17" font-weight="400" fill="#182830" stroke="none" text-decoration="none">基础设施层</text>
+<text x="488" y="295" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="20" font-weight="400" fill="#182830" stroke="none" text-decoration="none">持久化、工作流、文件与站内消息</text></g></svg>

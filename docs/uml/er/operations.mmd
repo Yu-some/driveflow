@@ -1,0 +1,9 @@
+erDiagram
+    USER_ACCOUNT ||--o{ FILE_ASSET : "上传"
+    FILE_ASSET ||--o{ VEHICLE_IMAGE : "引用"
+    VEHICLE ||--o{ VEHICLE_IMAGE : "展示"
+    VEHICLE ||--|{ VEHICLE_STATUS_HISTORY : "保留历史"
+    USER_ACCOUNT ||--o{ NEWS : "发布"
+    USER_ACCOUNT ||--o{ PRICING_VERSION : "制定"
+    USER_ACCOUNT ||--o{ ADMIN_AUDIT : "操作"
+    USER_ACCOUNT ||--o{ IDEMPOTENCY_RECORD : "发起"

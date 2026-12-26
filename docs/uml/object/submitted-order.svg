@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="215" viewBox="0 0 1000 215"><rect width="100%" height="100%" fill="white"/><g stroke="#182830" fill="white" stroke-width="1.7" stroke-linejoin="round">
+<rect x="8" y="12" width="276" height="80" rx="0" fill="white"/>
+<text x="146" y="38" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="19" font-weight="400" fill="#182830" stroke="none" text-decoration="underline">u1 : 租车人</text>
+<polyline points="8,52 284,52" fill="none"  stroke-width="1.7"/>
+<text x="146" y="79" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">昵称 = 林舟</text>
+<rect x="358" y="12" width="276" height="80" rx="0" fill="white"/>
+<text x="496" y="38" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="19" font-weight="400" fill="#182830" stroke="none" text-decoration="underline">o1 : 租赁订单</text>
+<polyline points="358,52 634,52" fill="none"  stroke-width="1.7"/>
+<text x="496" y="79" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">状态 = 待审</text>
+<polyline points="284,52 358,52" fill="none"  stroke-width="1.7"/>
+<rect x="708" y="12" width="276" height="80" rx="0" fill="white"/>
+<text x="846" y="38" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="19" font-weight="400" fill="#182830" stroke="none" text-decoration="underline">c1 : 车辆</text>
+<polyline points="708,52 984,52" fill="none"  stroke-width="1.7"/>
+<text x="846" y="79" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">车型 = 青屿 S7</text>
+<polyline points="634,52 708,52" fill="none"  stroke-width="1.7"/>
+<polyline points="496,92 496,113 320,113 320,126" fill="none"  stroke-width="1.7"/>
+<polyline points="496,113 670,113 670,126" fill="none"  stroke-width="1.7"/>
+<rect x="182" y="126" width="276" height="80" rx="0" fill="white"/>
+<text x="320" y="152" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="19" font-weight="400" fill="#182830" stroke="none" text-decoration="underline">r3 : 计价版本</text>
+<polyline points="182,166 458,166" fill="none"  stroke-width="1.7"/>
+<text x="320" y="192" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">七日计费比例 = 90%</text>
+<rect x="532" y="126" width="276" height="80" rx="0" fill="white"/>
+<text x="670" y="152" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="19" font-weight="400" fill="#182830" stroke="none" text-decoration="underline">e1 : 订单事件</text>
+<polyline points="532,166 808,166" fill="none"  stroke-width="1.7"/>
+<text x="670" y="192" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">序号 = 1，动作 = 提交</text></g></svg>

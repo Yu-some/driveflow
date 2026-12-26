@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="922" height="695" viewBox="0 0 922 695"><rect width="100%" height="100%" fill="white"/><g stroke="#182830" fill="white" stroke-width="1.7" stroke-linejoin="round">
+<ellipse cx="317" cy="18" rx="9" ry="9" fill="#182830"/>
+<polyline points="317,27 317,55" fill="none"  stroke-width="1.7"/>
+<polyline points="321.8,43.0 317,55 312.2,43.0" fill="none"  stroke-width="1.7"/>
+<rect x="170.0" y="55" width="294" height="44" rx="21" fill="white"/>
+<text x="317" y="83" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">1  输入日期并选择车辆</text>
+<polyline points="317,99 317,124" fill="none"  stroke-width="1.7"/>
+<polyline points="321.8,112.0 317,124 312.2,112.0" fill="none"  stroke-width="1.7"/>
+<rect x="170.0" y="124" width="294" height="44" rx="21" fill="white"/>
+<text x="317" y="152" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">2  查看明细并确认预约</text>
+<polyline points="317,168 317,194" fill="none"  stroke-width="1.7"/>
+<polyline points="321.8,182.0 317,194 312.2,182.0" fill="none"  stroke-width="1.7"/>
+<rect x="170.0" y="194" width="294" height="44" rx="21" fill="white"/>
+<text x="317" y="222" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">3  锁车并复核时段与报价</text>
+<polyline points="317,238 317,259" fill="none"  stroke-width="1.7"/>
+<polyline points="321.8,247.0 317,259 312.2,247.0" fill="none"  stroke-width="1.7"/>
+<polyline points="317,259 351,283 317,307 283,283 317,259" fill="none"  stroke-width="1.7"/>
+<polyline points="351,283 668,283" fill="none"  stroke-width="1.7"/>
+<polyline points="656.0,278.2 668,283 656.0,287.8" fill="none"  stroke-width="1.7"/>
+<text x="508" y="272" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">[冲突或报价变化]</text>
+<rect x="668.0" y="261" width="220" height="44" rx="21" fill="white"/>
+<text x="778" y="289" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">3a  提示重新选择</text>
+<polyline points="778,261 778,77 464,77" fill="none"  stroke-width="1.7"/>
+<polyline points="476.0,81.8 464,77 476.0,72.2" fill="none"  stroke-width="1.7"/>
+<polyline points="317,307 317,342" fill="none"  stroke-width="1.7"/>
+<polyline points="321.8,330.0 317,342 312.2,330.0" fill="none"  stroke-width="1.7"/>
+<text x="358" y="328" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">[有效]</text>
+<rect x="170.0" y="342" width="294" height="44" rx="21" fill="white"/>
+<text x="317" y="370" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">4  提交预约并生成审批任务</text>
+<polyline points="317,386 317,420" fill="none"  stroke-width="1.7"/>
+<polyline points="321.8,408.0 317,420 312.2,408.0" fill="none"  stroke-width="1.7"/>
+<rect x="170.0" y="420" width="294" height="44" rx="21" fill="white"/>
+<text x="317" y="448" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">5  管理员作出决策</text>
+<polyline points="317,464 317,481" fill="none"  stroke-width="1.7"/>
+<polyline points="321.8,469.0 317,481 312.2,469.0" fill="none"  stroke-width="1.7"/>
+<polyline points="317,481 351,505 317,529 283,505 317,481" fill="none"  stroke-width="1.7"/>
+<polyline points="351,505 620,505" fill="none"  stroke-width="1.7"/>
+<polyline points="608.0,500.2 620,505 608.0,509.8" fill="none"  stroke-width="1.7"/>
+<text x="490" y="492" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">[拒绝]</text>
+<rect x="620.0" y="483" width="290" height="44" rx="21" fill="white"/>
+<text x="765" y="511" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">5a  释放时段并通知原因</text>
+<polyline points="317,529 317,560" fill="none"  stroke-width="1.7"/>
+<polyline points="321.8,548.0 317,560 312.2,548.0" fill="none"  stroke-width="1.7"/>
+<text x="362" y="552" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">[通过]</text>
+<rect x="170.0" y="560" width="294" height="44" rx="21" fill="white"/>
+<text x="317" y="588" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">6  保留时段并通知取车</text>
+<polyline points="317,604 317,646" fill="none"  stroke-width="1.7"/>
+<polyline points="321.8,634.0 317,646 312.2,634.0" fill="none"  stroke-width="1.7"/>
+<polyline points="765,527 765,660 331,660" fill="none"  stroke-width="1.7"/>
+<polyline points="343.0,664.8 331,660 343.0,655.2" fill="none"  stroke-width="1.7"/>
+<ellipse cx="317" cy="660" rx="14" ry="14" fill="white"/>
+<ellipse cx="317" cy="660" rx="8" ry="8" fill="#182830"/></g></svg>

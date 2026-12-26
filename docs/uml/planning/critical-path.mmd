@@ -1,0 +1,9 @@
+flowchart TB
+    P[范围 2] --> Q[需求与用例 6]
+    P --> R[点击原型 4]
+    Q --> S[架构、数据及接口 8]
+    R --> S
+    S --> T[业务实现及单测 10]
+    T --> U[系统验证与优化 4] --> V[演示与答辩 2]
+    classDef key fill:#d7eee5,stroke:#097662,stroke-width:2px
+    class P,Q,S,T,U,V key

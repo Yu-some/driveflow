@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="990" height="420" viewBox="0 0 990 420"><rect width="100%" height="100%" fill="white"/><g stroke="#182830" fill="white" stroke-width="1.7" stroke-linejoin="round">
+<rect x="25" y="165" width="220" height="90" rx="0" fill="white"/>
+<rect x="205" y="175" width="24" height="28" rx="0" fill="white"/>
+<rect x="198" y="180" width="15" height="7" rx="0" fill="white"/>
+<rect x="198" y="191" width="15" height="7" rx="0" fill="white"/>
+<text x="130" y="226" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="19" font-weight="400" fill="#182830" stroke="none" text-decoration="none">接入与鉴权</text>
+<rect x="355" y="25" width="220" height="90" rx="0" fill="white"/>
+<rect x="535" y="35" width="24" height="28" rx="0" fill="white"/>
+<rect x="528" y="40" width="15" height="7" rx="0" fill="white"/>
+<rect x="528" y="51" width="15" height="7" rx="0" fill="white"/>
+<text x="460" y="86" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="19" font-weight="400" fill="#182830" stroke="none" text-decoration="none">车辆与计价</text>
+<rect x="355" y="165" width="220" height="90" rx="0" fill="white"/>
+<rect x="535" y="175" width="24" height="28" rx="0" fill="white"/>
+<rect x="528" y="180" width="15" height="7" rx="0" fill="white"/>
+<rect x="528" y="191" width="15" height="7" rx="0" fill="white"/>
+<text x="460" y="226" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="19" font-weight="400" fill="#182830" stroke="none" text-decoration="none">租赁订单</text>
+<rect x="355" y="305" width="220" height="90" rx="0" fill="white"/>
+<rect x="535" y="315" width="24" height="28" rx="0" fill="white"/>
+<rect x="528" y="320" width="15" height="7" rx="0" fill="white"/>
+<rect x="528" y="331" width="15" height="7" rx="0" fill="white"/>
+<text x="460" y="366" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="19" font-weight="400" fill="#182830" stroke="none" text-decoration="none">交接与结算</text>
+<rect x="735" y="25" width="220" height="90" rx="0" fill="white"/>
+<rect x="915" y="35" width="24" height="28" rx="0" fill="white"/>
+<rect x="908" y="40" width="15" height="7" rx="0" fill="white"/>
+<rect x="908" y="51" width="15" height="7" rx="0" fill="white"/>
+<text x="840" y="86" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="19" font-weight="400" fill="#182830" stroke="none" text-decoration="none">持久化与文件</text>
+<rect x="735" y="165" width="220" height="90" rx="0" fill="white"/>
+<rect x="915" y="175" width="24" height="28" rx="0" fill="white"/>
+<rect x="908" y="180" width="15" height="7" rx="0" fill="white"/>
+<rect x="908" y="191" width="15" height="7" rx="0" fill="white"/>
+<text x="840" y="226" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="19" font-weight="400" fill="#182830" stroke="none" text-decoration="none">审批适配器</text>
+<rect x="735" y="305" width="220" height="90" rx="0" fill="white"/>
+<rect x="915" y="315" width="24" height="28" rx="0" fill="white"/>
+<rect x="908" y="320" width="15" height="7" rx="0" fill="white"/>
+<rect x="908" y="331" width="15" height="7" rx="0" fill="white"/>
+<text x="840" y="366" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="19" font-weight="400" fill="#182830" stroke="none" text-decoration="none">事件与通知</text>
+<polyline points="245,210 302,210 302,70 355,70" fill="none" stroke-dasharray="8 6" stroke-width="1.7"/>
+<polyline points="343.0,65.2 355,70 343.0,74.8" fill="none"  stroke-width="1.7"/>
+<polyline points="575,70 735,70" fill="none" stroke-dasharray="8 6" stroke-width="1.7"/>
+<polyline points="723.0,65.2 735,70 723.0,74.8" fill="none"  stroke-width="1.7"/>
+<polyline points="245,210 302,210 302,210 355,210" fill="none" stroke-dasharray="8 6" stroke-width="1.7"/>
+<polyline points="343.0,205.2 355,210 343.0,214.8" fill="none"  stroke-width="1.7"/>
+<polyline points="575,210 735,210" fill="none" stroke-dasharray="8 6" stroke-width="1.7"/>
+<polyline points="723.0,205.2 735,210 723.0,214.8" fill="none"  stroke-width="1.7"/>
+<polyline points="245,210 302,210 302,350 355,350" fill="none" stroke-dasharray="8 6" stroke-width="1.7"/>
+<polyline points="343.0,345.2 355,350 343.0,354.8" fill="none"  stroke-width="1.7"/>
+<polyline points="575,350 735,350" fill="none" stroke-dasharray="8 6" stroke-width="1.7"/>
+<polyline points="723.0,345.2 735,350 723.0,354.8" fill="none"  stroke-width="1.7"/>
+<polyline points="466,165 466,115" fill="none" stroke-dasharray="8 6" stroke-width="1.7"/>
+<polyline points="461.2,127.0 466,115 470.8,127.0" fill="none"  stroke-width="1.7"/>
+<polyline points="466,305 466,255" fill="none" stroke-dasharray="8 6" stroke-width="1.7"/>
+<polyline points="461.2,267.0 466,255 470.8,267.0" fill="none"  stroke-width="1.7"/>
+<polyline points="575,225 658,225 658,326 735,326" fill="none" stroke-dasharray="8 6" stroke-width="1.7"/>
+<polyline points="723.0,321.2 735,326 723.0,330.8" fill="none"  stroke-width="1.7"/></g></svg>

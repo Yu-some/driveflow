@@ -1,0 +1,10 @@
+erDiagram
+    USER_ACCOUNT ||--o{ RENTAL_ORDER : "承租"
+    VEHICLE ||--o{ RENTAL_ORDER : "约定用车"
+    PRICING_VERSION ||--o{ RENTAL_ORDER : "确定价格"
+    RENTAL_ORDER ||--|{ ORDER_EVENT : "追加"
+    RENTAL_ORDER ||--o{ HANDOVER : "交接"
+    RENTAL_ORDER ||--o| SETTLEMENT : "入账"
+    HANDOVER ||--o{ HANDOVER_PHOTO : "附带"
+    FILE_ASSET ||--o{ HANDOVER_PHOTO : "引用"
+    ORDER_EVENT ||--o{ NOTIFICATION : "通知"

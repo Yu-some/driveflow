@@ -1,0 +1,57 @@
+<?xml version='1.0' encoding='utf-8'?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" targetNamespace="urn:driveflow:planning">
+  <bpmn:process id="reservationApproval" name="预约审批" isExecutable="false">
+    <bpmn:startEvent id="submit" name="提交"/>
+    <bpmn:userTask id="review" name="管理员审批"/>
+    <bpmn:exclusiveGateway id="decision" name="决策"/>
+    <bpmn:endEvent id="approve" name="通过结束"/>
+    <bpmn:endEvent id="reject" name="拒绝结束"/>
+    <bpmn:sequenceFlow id="path0" sourceRef="submit" targetRef="review" name=""/>
+    <bpmn:sequenceFlow id="path1" sourceRef="review" targetRef="decision" name=""/>
+    <bpmn:sequenceFlow id="path2" sourceRef="decision" targetRef="approve" name="通过">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">decision = APPROVE</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="path3" sourceRef="decision" targetRef="reject" name="拒绝">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">decision = REJECT</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="approvalDiagram">
+    <bpmndi:BPMNPlane id="approvalPlane" bpmnElement="reservationApproval">
+      <bpmndi:BPMNShape id="submitShape" bpmnElement="submit">
+        <dc:Bounds x="34" y="152" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="reviewShape" bpmnElement="review">
+        <dc:Bounds x="193" y="134" width="188" height="86"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="decisionShape" bpmnElement="decision">
+        <dc:Bounds x="480" y="141" width="72" height="72"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="approveShape" bpmnElement="approve">
+        <dc:Bounds x="903" y="32" width="54" height="54"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="rejectShape" bpmnElement="reject">
+        <dc:Bounds x="903" y="263" width="54" height="54"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="path0Edge" bpmnElement="path0">
+        <di:waypoint x="84" y="177"/>
+        <di:waypoint x="193" y="177"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="path1Edge" bpmnElement="path1">
+        <di:waypoint x="381" y="177"/>
+        <di:waypoint x="480" y="177"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="path2Edge" bpmnElement="path2">
+        <di:waypoint x="552" y="177"/>
+        <di:waypoint x="684" y="177"/>
+        <di:waypoint x="684" y="59"/>
+        <di:waypoint x="903" y="59"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="path3Edge" bpmnElement="path3">
+        <di:waypoint x="552" y="177"/>
+        <di:waypoint x="684" y="177"/>
+        <di:waypoint x="684" y="290"/>
+        <di:waypoint x="903" y="290"/>
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

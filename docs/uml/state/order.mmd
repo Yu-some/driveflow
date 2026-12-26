@@ -1,0 +1,15 @@
+stateDiagram-v2
+    [*] --> PENDING
+    PENDING --> REJECTED: 拒绝
+    PENDING --> CANCELLED: 取消
+    PENDING --> EXPIRED: 超时
+    PENDING --> APPROVED: 通过
+    APPROVED --> CANCELLED: 取消
+    APPROVED --> EXPIRED: 未取
+    APPROVED --> RENTING: 出车
+    RENTING --> RETURNED: 归还
+    RETURNED --> SETTLED: 收款
+    SETTLED --> [*]
+    CANCELLED --> [*]
+    EXPIRED --> [*]
+    REJECTED --> [*]
