@@ -1,0 +1,60 @@
+import { ApiError, request } from './client'
+
+export const labels = {
+  PENDING: '待审批', APPROVED: '待取车', REJECTED: '已拒绝', CANCELLED: '已取消',
+  EXPIRED: '已过期', RENTING: '在租', RETURNED: '待结算', SETTLED: '已结算',
+}
+export type State = keyof typeof labels
+export interface Quote {
+  ruleVersion: string
+  quoteFingerprint: string
+  dailyAmounts: string[]
+  subtotal: string
+  discount: string
+  total: string
+}
+export interface Order {
+  id: string
+  orderNo: string
+  model: string
+  vehicleId: string
+  startDate: string
+  endDate: string
+  status: State
+  total: string
+  quote: Quote
+  reason?: string
+  overdueAmount?: string
+  settlement?: { receiptNo: string, paidAmount: string, paidAt: string }
+}
+export interface Page<T> { items: T[], total: number }
+export interface Dates { vehicleId: string, startDate: string, endDate: string }
+export function quote(input: Dates) {
+  return request<Quote>('/quotes', { method: 'POST', body: JSON.stringify(input) })
+}
+
+// 同一个表单网络重试复用键，修改内容或收到成功响应后换键。
+export function orderWriter() {
+  let last = ''
+  let key = ''
+  return async (path: string, input: object) => {
+    const body = JSON.stringify(input)
+    if (last !== path + body) {
+      key = crypto.randomUUID()
+      last = path + body
+    }
+    const order = await request<Order>(path, { method: 'POST', headers: { 'Idempotency-Key': key }, body })
+    last = ''
+    return order
+  }
+}
+export function orderError(error: unknown) {
+  if (!(error instanceof ApiError)) return '操作失败，请稍后重试'
+  const messages: Record<string, string> = {
+    VEHICLE_UNAVAILABLE: '车辆未上架或所选日期不可用，请换车或调整租期。',
+    INVALID_STATE: '订单状态已改变，请刷新后再试。',
+    INVALID_DATES: '请从今天起选择 1 至 90 天的租期。',
+    INVALID_REASON: '请填写 1 至 300 字的原因。',
+  }
+  return messages[error.code] || error.message
+}

@@ -13,7 +13,8 @@ const areas = [
   <div class="panel">
     <span class="kicker">天津中心店　/　{{ session.user?.nickname }}</span>
     <h1>门店工作台</h1>
-    <p>当前已开通管理员登录和权限验证。以下业务模块尚未接入。</p>
+    <p>进入 <RouterLink to="/admin/tasks">审批待办</RouterLink> 处理预约，或在
+      <RouterLink to="/admin/orders">订单管理</RouterLink> 查询门店订单。</p>
   </div>
   <div class="areas">
     <section v-for="[title, detail] of areas" :key="title" class="panel">

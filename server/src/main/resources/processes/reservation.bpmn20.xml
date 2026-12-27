@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:flowable="http://flowable.org/bpmn" targetNamespace="urn:driveflow:order">
+  <process id="reservationApproval" name="预约审批" isExecutable="true">
+    <startEvent id="submit" name="提交预约"/>
+    <sequenceFlow id="submitted" sourceRef="submit" targetRef="review"/>
+    <userTask id="review" name="管理员审批" flowable:candidateGroups="ADMIN"/>
+    <sequenceFlow id="reviewed" sourceRef="review" targetRef="decision"/>
+    <exclusiveGateway id="decision"/>
+    <sequenceFlow id="approved" sourceRef="decision" targetRef="approve">
+      <conditionExpression xsi:type="tFormalExpression">${decision == 'APPROVE'}</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="rejected" sourceRef="decision" targetRef="reject">
+      <conditionExpression xsi:type="tFormalExpression">${decision == 'REJECT'}</conditionExpression>
+    </sequenceFlow>
+    <endEvent id="approve" name="审批通过"/>
+    <endEvent id="reject" name="审批拒绝"/>
+  </process>
+</definitions>

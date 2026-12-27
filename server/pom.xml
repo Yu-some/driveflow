@@ -72,6 +72,15 @@
       <plugin>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-maven-plugin</artifactId>
+        <configuration>
+          <!-- BPMN20.xsd uses relative includes which the XML parser cannot resolve inside a nested jar. -->
+          <requiresUnpack>
+            <dependency>
+              <groupId>org.flowable</groupId>
+              <artifactId>flowable-bpmn-converter</artifactId>
+            </dependency>
+          </requiresUnpack>
+        </configuration>
       </plugin>
       <plugin>
         <groupId>org.jacoco</groupId>

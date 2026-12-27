@@ -1,0 +1,31 @@
+.orders { max-width: 1000px; margin: 24px auto; }
+.orders h1 { font-size: clamp(26px, 4vw, 36px); }
+.orders .bar, .orders .fields { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.orders .bar { justify-content: space-between; }
+.orders .fields { align-items: end; margin: 20px 0 0; }
+.orders label { display: grid; gap: 6px; font-size: 14px; color: #405c58; }
+.orders input, .orders select, .orders textarea {
+  border: 1px solid #c8d8d2; border-radius: 9px; color: inherit; padding: 10px 12px;
+  background: white; font: inherit; max-width: 100%; min-width: 0;
+}
+.orders textarea { width: 100%; resize: vertical; }
+.orders button, .orders a {
+  font: inherit; padding: 10px 16px; border-radius: 9px; background: #e6f2ed;
+  color: var(--accent); text-decoration: none; font-weight: 600;
+}
+.orders button:hover, .orders a:hover { filter: brightness(.94); }
+.orders .primary, .orders .selected { color: white; background: var(--accent); }
+.orders button:disabled { opacity: .5; cursor: default; }
+.orders .danger { background: #fff0eb; color: #a43e28; }
+.orders .money { color: var(--accent); font-weight: 700; font-size: 26px; }
+.orders .entry { border-top: 1px solid #e1e9e5; margin-top: 18px; padding-top: 18px; overflow-wrap: anywhere; }
+.orders .tag { font-size: 13px; border-radius: 6px; padding: 4px 8px; background: #e2f2ea; color: #12654f; }
+.orders small { color: #5e736e; }
+.orders .panel { padding: clamp(18px, 3vw, 30px); overflow-wrap: anywhere; }
+.orders details { margin-top: 14px; }
+.orders summary { color: var(--accent); cursor: pointer; }
+.orders .days { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.orders .days span { padding: 10px 12px; border-radius: 9px; background: #f3f7f5; }
+.orders .days small { display: block; }
+.orders .notice { padding: 14px; background: #fff4e3; color: #80521b; border-radius: 8px; }
+.orders .fields label { max-width: 100%; }

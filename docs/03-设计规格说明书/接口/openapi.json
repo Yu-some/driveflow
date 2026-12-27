@@ -3661,6 +3661,18 @@
           "ruleVersion": {
             "type": "string"
           },
+          "dailyPrice": {
+            "type": "string",
+            "description": "下单时基础日租，供逾期补收复算"
+          },
+          "minDays": {
+            "type": "integer",
+            "description": "命中档位的起租天数，未命中为 0"
+          },
+          "rate": {
+            "type": "string",
+            "description": "成交折扣系数"
+          },
           "quoteFingerprint": {
             "type": "string"
           },
@@ -3746,6 +3758,10 @@
               }
             ],
             "description": "确认时的报价快照"
+          },
+          "reason": {
+            "type": "string",
+            "description": "订单详情中的拒绝或取消原因"
           },
           "overdueAmount": {
             "type": "string",

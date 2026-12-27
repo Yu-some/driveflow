@@ -11,6 +11,10 @@ const router = createRouter({
       path: '/', component: AppLayout,
       children: [
         { path: 'portal', component: () => import('../views/portal/PortalHome.vue') },
+        { path: 'portal/book', component: () => import('../views/portal/order/BookingView.vue') },
+        { path: 'portal/orders', component: () => import('../views/portal/order/OrdersView.vue') },
+        { path: 'admin/orders', meta: { admin: true }, component: () => import('../views/portal/order/OrdersView.vue') },
+        { path: 'admin/tasks', meta: { admin: true }, component: () => import('../views/admin/workflow/TasksView.vue') },
         { path: 'admin', meta: { admin: true }, component: () => import('../views/admin/AdminHome.vue') },
       ],
     },
