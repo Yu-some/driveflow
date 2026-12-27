@@ -1,17 +1,21 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { request } from '../../../api/client'
-import { labels, orderError, type Page, type Order } from '../../../api/order'
+import { labels, orderError, type Page, type Order, type State } from '../../../api/order'
 import OrderDetail from '../../../components/OrderDetail.vue'
-import '../../../styles/orders.css'
 
+const props = defineProps<{ desk?: boolean }>()
 const route = useRoute()
+const router = useRouter()
+const admin = computed(() => !!route.meta.admin)
+const states: State[] = ['PENDING','APPROVED','RENTING','RETURNED','SETTLED','REJECTED','CANCELLED','EXPIRED']
 const status = ref('')
 const number = ref('')
 const selected = ref('')
 const page = ref(1)
 const data = ref<Page<Order>>()
+const counts = ref<number[]>([])
 const error = ref('')
 let latest = 0
 
@@ -19,55 +23,95 @@ async function load(index = 1) {
   const token = ++latest
   page.value = index
   data.value = undefined
-  error.value = selected.value = ''
+  error.value = ''
   const params = new URLSearchParams({ page: String(index), size: '10' })
   if (status.value) params.set('status', status.value)
   if (number.value.trim()) params.set('orderNo', number.value.trim())
   try {
-    const result = await request<Page<Order>>((route.meta.admin ? '/admin' : '') + '/orders?' + params)
+    const result = await request<Page<Order>>((admin.value ? '/admin' : '') + '/orders?' + params)
     if (token === latest) data.value = result
+    if (props.desk && !counts.value.length) {
+      const totals = await Promise.all(states.slice(0,3).map(s => request<Page<Order>>('/admin/orders?size=1&status=' + s)))
+      counts.value = totals.map(t => t.total)
+    }
   } catch (e) { if (token === latest) error.value = orderError(e) }
 }
-watch(() => route.fullPath, () => {
-  status.value = number.value = ''
+function filter(s: string) {
+  status.value = s
   void load()
-  if (typeof route.query.id === 'string' && /^\d+$/.test(route.query.id)) selected.value = route.query.id
-}, { immediate: true })
+}
+function open(id?: string) {
+  router.replace({path:route.path, query:{id}})
+}
+watch(() => route.fullPath, () => {
+  selected.value = typeof route.query.id === 'string' && /^\d+$/.test(route.query.id) ? route.query.id : ''
+  if (!selected.value) { counts.value = []; void load(page.value) }
+}, { immediate:true })
+function due(order: Order) {
+  return (Number(order.total) + Number(order.overdueAmount || 0)).toFixed(2)
+}
 </script>
-
 <template>
-  <section class="orders">
-    <div class="bar"><h1>{{ route.meta.admin ? '订单管理' : '我的订单' }}</h1>
-      <RouterLink v-if="!route.meta.admin" to="/portal/book">预约用车</RouterLink>
-      <RouterLink v-else to="/admin/tasks">审批待办</RouterLink>
-    </div>
-    <OrderDetail v-if="selected" :id="selected" :admin="!!route.meta.admin" @close="selected = ''" @updated="load()" />
-    <div class="panel">
-      <form class="fields" @submit.prevent="load()">
-        <label>订单状态<select v-model="status">
-          <option value="">全部状态</option>
-          <option v-for="(label, key) in labels" :key="key" :value="key">{{ label }}</option>
-        </select></label>
-        <label>订单号<input v-model="number" placeholder="输入完整订单号" maxlength="32"></label>
-        <button class="primary">查询</button>
-      </form>
-      <p v-if="error" class="error" role="alert">{{ error }}</p>
-      <p v-else-if="!data">正在查询…</p>
-      <template v-else>
-        <p v-if="!data.items.length" class="entry">暂无符合条件的订单。</p>
-        <article v-for="item in data.items" :key="item.id" class="entry bar">
-          <div><strong>{{ item.model }}　</strong><span class="tag">{{ labels[item.status] }}</span>
-            <p>{{ item.startDate }} 至 {{ item.endDate }}　¥{{ item.total }}</p>
-            <small>{{ item.orderNo }}</small>
-          </div>
-          <button @click="selected = item.id">查看详情</button>
-        </article>
-        <div v-if="data.total > 10" class="bar entry">
-          <button :disabled="page === 1" @click="load(page - 1)">上一页</button>
-          第 {{ page }} 页 · 共 {{ data.total }} 条
-          <button :disabled="page * 10 >= data.total" @click="load(page + 1)">下一页</button>
+  <div class="wrap">
+    <OrderDetail v-if="selected" :id="selected" :admin="admin" @close="open()" @updated="open()" />
+    <template v-else>
+      <div class="split title">
+        <h2>{{ desk ? '业务工作台' : admin ? '订单管理' : '我的订单' }}</h2>
+        <button v-if="admin" class="soft" @click="router.push('/admin/tasks')">查看审批任务</button>
+        <button v-else class="soft" @click="router.push('/portal/vehicles')">继续选车</button>
+      </div>
+      <div v-if="desk" class="grid">
+        <div v-for="(s,i) in states.slice(0,3)" :key="s" class="box split">
+          {{ labels[s] }}<button class="soft" @click="filter(s)">{{ counts[i] ?? '…' }}　→</button>
         </div>
-      </template>
-    </div>
-  </section>
+      </div>
+      <div class="tabs pad">
+        <button :class="{on:!status}" @click="filter('')">全部</button>
+        <button v-for="s in states" :key="s" :class="{on:status === s}" @click="filter(s)">{{ labels[s] }}</button>
+      </div>
+      <form v-if="!desk" class="row lookup" @submit.prevent="load()">
+        <input v-model="number" aria-label="订单编号" placeholder="输入完整订单编号" maxlength="32">
+        <button class="soft">查询</button>
+      </form>
+      <section class="box">
+        <p v-if="error" class="error" role="alert">{{ error }}</p>
+        <p v-else-if="!data">正在查询…</p>
+        <div v-else-if="!data.items.length" class="empty">暂无符合条件的订单。
+          <button v-if="!admin" class="soft" @click="router.push('/portal/vehicles')">挑选车辆</button>
+        </div>
+        <template v-else>
+          <div class="scroll">
+            <table>
+              <thead><tr><th>订单编号</th><th>车辆</th><th>取车 / 归还</th><th>应收</th><th>进度</th><th>操作</th></tr></thead>
+              <tbody>
+                <tr v-for="item in data.items" :key="item.id">
+                  <td class="order-no">{{ item.orderNo }}</td><td>{{ item.model }}</td>
+                  <td>{{ item.startDate }} / {{ item.endDate }}</td><td>¥{{ due(item) }}</td>
+                  <td><span class="tag">{{ labels[item.status] }}</span></td>
+                  <td><button class="soft" @click="open(item.id)">{{ admin ? '办理' : '查看详情' }}</button></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div v-if="data.total > 10" class="split">
+            <button :disabled="page === 1" @click="load(page-1)">上一页</button>第 {{ page }} 页 · 共 {{ data.total }} 条
+            <button :disabled="page * 10 >= data.total" @click="load(page+1)">下一页</button>
+          </div>
+        </template>
+      </section>
+    </template>
+  </div>
 </template>
+<style scoped>
+.lookup { margin-bottom: 16px; }
+.lookup input { width: min(340px,68%); }
+.order-no { font-size: 14px; }
+@media(max-width:800px) {
+  thead { display:none; }
+  tr { display:grid; grid-template-columns:1fr auto; align-items:center; border-bottom:1px solid var(--line); padding:10px 0; }
+  td { padding:4px 0; border:0; }
+  .order-no, td:nth-child(3) { grid-column:1/-1; white-space:normal; overflow-wrap:anywhere; font-size:13px; }
+  td:nth-child(2) { grid-row:2; font-weight:700; }
+  td:nth-child(5) { grid-row:2; grid-column:2; }
+}
+</style>

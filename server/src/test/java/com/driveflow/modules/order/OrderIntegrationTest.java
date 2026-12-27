@@ -254,6 +254,35 @@ class OrderIntegrationTest {
     }
 
     @Test
+    void catalogCalendarTimelineAndInboxRespectScope() throws Exception {
+        String dates = "?startDate=" + booking.startDate() + "&endDate=" + booking.endDate();
+        String cars = "/api/v1/vehicles";
+        http.perform(get(cars + "/" + car).with(as(driver))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.plateNo").doesNotExist());
+        http.perform(get(cars + dates).with(as(driver))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].dailyPrice").value("300.00"));
+        var order = orders.book(driver, UUID.randomUUID(), booking);
+        http.perform(get(cars + "/" + car + "/calendar" + dates).with(as(other)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].available").value(false));
+        assertFalse(calendar.occupied(List.of(car), booking.startDate(), booking.endDate()).isEmpty());
+        orders.decide(Long.parseLong(order.id()), admin, UUID.randomUUID(), new Review(Decision.REJECT, "资料不全"));
+        String events = "/api/v1/orders/" + order.id() + "/events";
+        http.perform(get(events).with(as(other))).andExpect(status().isNotFound());
+        http.perform(get(events).with(as(driver))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[1].actorLabel").value("门店管理员"));
+        String inbox = "/api/v1/messages";
+        http.perform(get(inbox).with(as(other))).andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(0));
+        var response = http.perform(get(inbox + "?unread=true").with(as(driver))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(1)).andReturn().getResponse();
+        String message = inbox + "/" + json.readTree(response.getContentAsByteArray()).at("/data/items/0/id").asText();
+        http.perform(patch(message).with(as(other)).contentType("application/json").content("{\"read\":true}"))
+                .andExpect(status().isNotFound());
+        http.perform(patch(message).with(as(driver)).contentType("application/json").content("{\"read\":true}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.readAt").isNotEmpty());
+        http.perform(get("/api/v1/news")).andExpect(status().isOk());
+    }
+
+    @Test
     void endpointsEnforceScope() throws Exception {
         http.perform(get("/api/v1/orders")).andExpect(status().isUnauthorized());
         http.perform(get("/api/v1/admin/tasks").with(as(driver))).andExpect(status().isForbidden());

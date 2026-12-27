@@ -2,6 +2,7 @@ package com.driveflow.modules.order;
 
 import com.driveflow.common.ApiResponse;
 import com.driveflow.modules.order.OrderData.*;
+import com.driveflow.modules.pricing.BookingPricing;
 import com.driveflow.modules.user.entity.Account.UserView;
 import com.driveflow.modules.workflow.ReservationWorkflow;
 import com.driveflow.modules.workflow.ReservationWorkflow.Scope;
@@ -21,11 +22,18 @@ public class OrderController {
     private final OrderService orders;
     private final OrderExpiry expiry;
     private final ReservationWorkflow workflow;
+    private final BookingPricing pricing;
 
-    public OrderController(OrderService orders, OrderExpiry expiry, ReservationWorkflow workflow) {
+    public OrderController(OrderService orders, OrderExpiry expiry, ReservationWorkflow workflow, BookingPricing pricing) {
+        this.pricing = pricing;
         this.orders = orders;
         this.expiry = expiry;
         this.workflow = workflow;
+    }
+
+    @GetMapping("/offers")
+    public ApiResponse<BookingPricing.Offers> offers() {
+        return ApiResponse.ok(pricing.offers());
     }
 
     @PostMapping("/quotes")

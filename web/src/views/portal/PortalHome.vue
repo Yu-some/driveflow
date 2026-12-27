@@ -1,27 +1,130 @@
 <script setup lang="ts">
+import { ref, computed, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useSession } from '../../stores/session'
-import road from '../../assets/journey.svg'
+import { fleet, today, plus, categories, samples, type Vehicle } from '../../api/vehicle'
+import { orderError } from '../../api/order'
+import DriveIcon from '../../components/DriveIcon.vue'
+import CarPhoto from '../../components/CarPhoto.vue'
 
-const session = useSession()
+const route = useRoute()
+const router = useRouter()
+const home = computed(() => route.path === '/portal')
+const slides = [
+  ['随心租车','畅行无忧','立即租车','/portal/vehicles'],
+  ['长租优惠','轻松出发','查看优惠','/portal/offers'],
+  ['行程进度','全程可查','我的订单','/portal/orders'],
+]
+const benefits = [
+  ['shield','全程可追溯','订单状态实时跟踪'], ['tag','灵活计价','周末价 / 长租优惠'],
+  ['bolt','快速审核','在线预约 · 高效处理'], ['support','贴心服务','取还车与费用指引'],
+]
+const slide = ref(0)
+const start = ref(today())
+const end = ref(plus(today(), 7))
+const category = ref('')
+const brand = ref('')
+const limit = ref(0)
+const sort = ref(0)
+const saved = ref(false)
+const savedKey = 'saved-cars-' + useSession().user?.id
+const favorites = ref(new Set<string>(JSON.parse(sessionStorage.getItem(savedKey) || '[]')))
+function favorite(id: string) {
+  if (favorites.value.has(id)) favorites.value.delete(id)
+  else favorites.value.add(id)
+  sessionStorage.setItem(savedKey, JSON.stringify([...favorites.value]))
+}
+const cars = ref<Vehicle[]>([])
+const loading = ref(false)
+const error = ref('')
+const results = computed(() => {
+  const list = cars.value.filter(c => (!brand.value || c.brand === brand.value)
+    && (!category.value || c.category === category.value) && (!limit.value || Number(c.dailyPrice) <= limit.value)
+    && (!saved.value || favorites.value.has(c.id)))
+  if (sort.value) list.sort((a,b) => (Number(a.dailyPrice) - Number(b.dailyPrice)) * (sort.value === 1 ? 1 : -1))
+  return home.value ? list.slice(0,4) : list
+})
+function clear() {
+  category.value = brand.value = ''
+  sort.value = limit.value = 0
+  saved.value = false
+}
+watch(() => route.fullPath, () => {
+  clear()
+  start.value = String(route.query.startDate || today())
+  end.value = String(route.query.endDate || plus(today(), 7))
+  category.value = String(route.query.category || '')
+  saved.value = route.query.saved === '1'
+}, { immediate:true })
+watch([start,end], async ([s,e], _, invalidate) => {
+  let current = true
+  invalidate(() => { current = false })
+  error.value = ''
+  loading.value = true
+  try { const data = await fleet(s,e); if (current) cars.value = data }
+  catch (ex) { if (current) error.value = orderError(ex) }
+  finally { if (current) loading.value = false }
+}, { immediate:true })
+function open(id?: string) {
+  if (!start.value || !end.value || error.value || loading.value) return
+  router.push({ path: id ? '/portal/book' : '/portal/vehicles',
+    query: { vehicleId:id, startDate:start.value, endDate:end.value, category:category.value || undefined } })
+}
 </script>
-
 <template>
-  <section class="scene portal">
-    <img :src="road" alt="海岸公路">
-    <div class="slogan">
-      <span class="kicker">天津中心店　/　租车服务</span>
-      <h1>你好，{{ session.user?.nickname }}</h1>
-      <p>选择租期，核对逐日费用后提交预约。</p>
-      <RouterLink class="book" to="/portal/book">预约用车 →</RouterLink>
+  <section v-if="home" class="hero">
+    <div class="wrap">
+      <h1>{{ slides[slide][0] }} · <em>{{ slides[slide][1] }}</em></h1>
+      <div class="checks"><span v-for="s in ['车型丰富','价格透明','安全可靠','全程可追溯']" :key="s"><DriveIcon name="check" />{{ s }}</span></div>
+      <button class="go rent" @click="slide ? router.push(slides[slide][3]) : open()">{{ slides[slide][2] }}<DriveIcon name="arrow" /></button>
+      <div class="pager"><button v-for="(s,i) in slides" :key="i" :aria-pressed="slide === i" :aria-label="s[0]" @click="slide = i" /></div>
     </div>
   </section>
-  <div class="panel">
-    <h2>我的账号</h2>
-    <p>登录名　{{ session.user?.username }}</p>
-    <p>身份　{{ session.user?.role === 'ADMIN' ? '门店管理员' : '普通租车用户' }}</p>
+  <div class="wrap">
+    <div v-if="!home" class="title split"><h2>车辆租赁</h2><button class="soft" @click="router.push('/portal')">返回首页</button></div>
+    <form class="searchbar" @submit.prevent="open()">
+      <label v-for="s in ['取车地点','还车地点']" :key="s">{{ s }}<select><option>天津中心店</option></select></label>
+      <label>取车日期<input v-model="start" type="date" :min="today()" required></label>
+      <label>还车日期<input v-model="end" type="date" :min="start || today()" required></label>
+      <label>车型<select v-model="category"><option v-for="(c,i) in categories" :key="c" :value="i ? c : ''">{{ c }}</option></select></label>
+      <button class="go searchbtn" :disabled="loading"><DriveIcon name="search" />查询车辆</button>
+    </form>
+    <div v-if="home" class="benefits">
+      <div v-for="[icon,title,description] in benefits" :key="icon" class="service">
+        <span class="glyph"><DriveIcon :name="icon" /></span>
+        <div><b>{{ title }}</b><small>{{ description }}</small></div>
+      </div>
+    </div>
+    <div v-else class="more">
+      <label>品牌<select v-model="brand"><option value="">全部品牌</option><option v-for="b in new Set(cars.map(v => v.brand))" :key="b">{{ b }}</option></select></label>
+      <label>基础日租上限<select v-model="limit"><option :value="0">不限</option><option v-for="n in [200,300,400]" :key="n" :value="n">¥{{ n }}</option></select></label>
+      <button :class="saved ? 'on' : 'line'" @click="saved = !saved">仅看收藏</button><button class="soft" @click="clear">清除筛选</button>
+    </div>
+    <div class="layout">
+      <aside class="side">
+        <button v-for="(c,i) in categories" :key="c" class="category" :class="{on: category === (i ? c : '')}" @click="category = i ? c : ''">
+          <DriveIcon :name="['grid','car','car','car','van','bolt'][i]" />{{ c }}
+        </button>
+      </aside>
+      <section>
+        <div class="fleet-head"><h2>{{ home ? '热门车型' : '可租车辆 · ' + results.length }}</h2>
+          <div class="sort"><button v-for="(s,i) in ['综合排序','价格从低到高','价格从高到低']" :key="s" :class="{active:sort === i}" @click="sort = i">{{ s }}</button></div>
+        </div>
+        <p v-if="error" role="alert" class="note warning">{{ error }}</p>
+        <p v-else-if="loading" class="box empty">正在查询车辆…</p>
+        <div v-else-if="!results.length" class="box empty">暂无可租车辆，请调整日期或筛选条件。<button class="soft" @click="clear">清除筛选</button></div>
+        <div v-else class="fleet">
+          <article v-for="car in results" :key="car.id" class="vehicle">
+            <CarPhoto :model="car.model" card @click="open(car.id)" />
+            <div class="split"><h3>{{ car.model }}</h3>
+              <button class="heart" :aria-pressed="favorites.has(car.id)" :aria-label="'收藏' + car.model" @click="favorite(car.id)"><DriveIcon name="heart" /></button>
+            </div>
+            <p>{{ car.category }} · {{ car.seats }}座{{ samples[car.model] ? ' · ' + samples[car.model][1] : '' }}</p>
+            <div><span class="price">¥{{ Number(car.dailyPrice) }}</span><small> / 天</small></div>
+            <button class="go" @click="open(car.id)">立即租车</button>
+          </article>
+        </div>
+      </section>
+    </div>
   </div>
 </template>
-
-<style scoped>
-.book { display: inline-block; margin-top: 16px; color: var(--accent); font-weight: bold; }
-</style>

@@ -23,6 +23,7 @@ import static org.springframework.http.HttpStatus.CONFLICT;
 public class BookingPricing {
     public record Vehicle(long id, String plateNo, String brand, String model, BigDecimal dailyPrice, String status) {}
     public record Tier(int minDays, BigDecimal rate) {}
+    public record Offers(int versionNo, BigDecimal weekendRate, Tier[] tiers) {}
     public record Quote(String ruleVersion, String quoteFingerprint, List<String> dailyAmounts,
                         String subtotal, String discount, String total, String dailyPrice, int minDays, String rate) {}
     public record Priced(long pricingId, Quote quote) {}
@@ -46,13 +47,26 @@ public class BookingPricing {
     @Transactional(propagation = Propagation.MANDATORY)
     public Priced price(Vehicle vehicle, LocalDate start, LocalDate end) {
         if (!"LISTED".equals(vehicle.status())) throw new ResponseStatusException(CONFLICT, "VEHICLE_UNAVAILABLE");
-        var version = db.sql("""
+        var version = latest(true);
+        return new Priced(version.id(), calculate(vehicle, start, end, version.versionNo(), version.weekendRate(), tiers(version)));
+    }
+
+    public Offers offers() {
+        var version = latest(false);
+        return new Offers(version.versionNo(), version.weekendRate(), tiers(version));
+    }
+
+    private Version latest(boolean lock) {
+        return db.sql("""
                 SELECT id,version_no,weekend_rate,tiers FROM pricing_version
-                ORDER BY version_no DESC LIMIT 1 FOR SHARE
-                """).query(Version.class).single();
+                ORDER BY version_no DESC LIMIT 1
+                """ + (lock ? " FOR SHARE" : "")).query(Version.class).optional()
+                .orElseThrow(() -> new ResponseStatusException(CONFLICT, "PRICING_UNAVAILABLE"));
+    }
+
+    private Tier[] tiers(Version version) {
         try {
-            var tiers = json.readValue(version.tiers(), Tier[].class);
-            return new Priced(version.id(), calculate(vehicle, start, end, version.versionNo(), version.weekendRate(), tiers));
+            return json.readValue(version.tiers(), Tier[].class);
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("计价规则格式有误", e);
         }

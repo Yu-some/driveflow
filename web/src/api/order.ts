@@ -1,11 +1,12 @@
 import { ApiError, request } from './client'
 
 export const labels = {
-  PENDING: '待审批', APPROVED: '待取车', REJECTED: '已拒绝', CANCELLED: '已取消',
+  PENDING: '待审核', APPROVED: '待取车', REJECTED: '已拒绝', CANCELLED: '已取消',
   EXPIRED: '已过期', RENTING: '在租', RETURNED: '待结算', SETTLED: '已结算',
 }
 export type State = keyof typeof labels
 export interface Quote {
+  rate: string
   ruleVersion: string
   quoteFingerprint: string
   dailyAmounts: string[]
@@ -55,6 +56,7 @@ export function orderError(error: unknown) {
     INVALID_STATE: '订单状态已改变，请刷新后再试。',
     INVALID_DATES: '请从今天起选择 1 至 90 天的租期。',
     INVALID_REASON: '请填写 1 至 300 字的原因。',
+    PRICING_UNAVAILABLE: '门店尚未发布计价规则。',
   }
   return messages[error.code] || error.message
 }

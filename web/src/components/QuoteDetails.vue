@@ -1,17 +1,17 @@
 <script setup lang="ts">
 import type { Quote } from '../api/order'
-const props = defineProps<{ quote: Quote, start: string }>()
-function day(index: number) {
-  const date = new Date(props.start + 'T00:00:00Z')
-  date.setUTCDate(date.getUTCDate() + index)
-  return date.toISOString().slice(5, 10)
-}
+import { plus } from '../api/vehicle'
+defineProps<{ quote: Quote, start: string }>()
 </script>
-
 <template>
-  <div class="days">
-    <span v-for="(amount, i) in quote.dailyAmounts" :key="i"><small>{{ day(i) }}</small>¥{{ amount }}</span>
-  </div>
-  <p>共 {{ quote.dailyAmounts.length }} 天　原价 ¥{{ quote.subtotal }}　优惠 ¥{{ quote.discount }}</p>
-  <div class="bar entry"><strong>租金合计</strong><span class="money">¥{{ quote.total }}</span></div>
+  <div class="split">日租合计 · {{ quote.dailyAmounts.length }} 天<strong>¥{{ quote.subtotal }}</strong></div>
+  <div class="split">长租优惠 · {{ Number(quote.rate) * 100 }}%<strong>− ¥{{ quote.discount }}</strong></div>
+  <details><summary>逐日明细 · 计价版本 V{{ quote.ruleVersion }}</summary>
+    <div v-for="(amount,i) in quote.dailyAmounts" :key="i" class="split">{{ plus(start,i) }}<strong>¥{{ amount }}</strong></div>
+  </details>
+  <hr>
+  <div class="split">租金合计<strong class="price">¥{{ quote.total }}</strong></div>
 </template>
+<style scoped>
+details .split { margin-top: 8px; }
+</style>
