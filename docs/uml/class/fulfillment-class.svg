@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1190" height="484" viewBox="0 0 1190 484" font-family="Microsoft YaHei,Arial,sans-serif" fill="#182830" font-size="16">
+<title>审批与结算类协作</title>
+<rect width="100%" height="100%" fill="white"/>
+<defs>
+  <marker id="arrow" markerWidth="12" markerHeight="12" refX="11" refY="6" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1L11 6L1 11" stroke="#182830" stroke-width="1.7" fill="none"/></marker>
+</defs>
+<g transform="translate(95 17)">
+<rect width="275" height="144" fill="white" stroke="#182830" stroke-width="1.7"/>
+<path d="M0 36H275M0 92H275" stroke="#182830" stroke-width="1.7" fill="none"/>
+<text x="137.5" y="25" font-size="19" text-anchor="middle" font-weight="700">ReviewService</text>
+<text x="10" y="58" font-size="16" text-anchor="start" font-weight="400">− task : ApprovalTask</text>
+<text x="10" y="81" font-size="16" text-anchor="start" font-weight="400">− orders : OrderService</text>
+<text x="10" y="113" font-size="16" text-anchor="start" font-weight="400">+ review(cmd) : Order</text>
+<text x="10" y="135" font-size="16" text-anchor="start" font-weight="400">+ checkReason(cmd) : void</text>
+</g>
+<g transform="translate(458 17)">
+<rect width="274" height="144" fill="white" stroke="#182830" stroke-width="1.7"/>
+<path d="M0 36H274M0 92H274" stroke="#182830" stroke-width="1.7" fill="none"/>
+<text x="137" y="25" font-size="19" text-anchor="middle" font-weight="700">OrderService</text>
+<text x="10" y="58" font-size="16" text-anchor="start" font-weight="400">− order : Order</text>
+<text x="10" y="81" font-size="16" text-anchor="start" font-weight="400">− quote : Quote</text>
+<text x="10" y="113" font-size="16" text-anchor="start" font-weight="400">+ decide(cmd) : Order</text>
+<text x="10" y="135" font-size="16" text-anchor="start" font-weight="400">+ settle(cmd) : Order</text>
+</g>
+<g transform="translate(820 17)">
+<rect width="275" height="144" fill="white" stroke="#182830" stroke-width="1.7"/>
+<path d="M0 36H275M0 92H275" stroke="#182830" stroke-width="1.7" fill="none"/>
+<text x="137.5" y="25" font-size="19" text-anchor="middle" font-weight="700">SettlementService</text>
+<text x="10" y="58" font-size="16" text-anchor="start" font-weight="400">− handover : Handover</text>
+<text x="10" y="81" font-size="16" text-anchor="start" font-weight="400">− orders : OrderService</text>
+<text x="10" y="113" font-size="16" text-anchor="start" font-weight="400">+ confirm(cmd) : Order</text>
+<text x="10" y="135" font-size="16" text-anchor="start" font-weight="400">+ find(id) : Settlement</text>
+</g>
+<g transform="translate(12 320)">
+<rect width="262" height="144" fill="white" stroke="#182830" stroke-width="1.7"/>
+<path d="M0 36H262M0 92H262" stroke="#182830" stroke-width="1.7" fill="none"/>
+<text x="131" y="25" font-size="19" text-anchor="middle" font-weight="700">ApprovalTask</text>
+<text x="10" y="58" font-size="16" text-anchor="start" font-weight="400">− taskId : String</text>
+<text x="10" y="81" font-size="16" text-anchor="start" font-weight="400">− orderNo : String</text>
+<text x="10" y="113" font-size="16" text-anchor="start" font-weight="400">+ checkOwner(actor) : void</text>
+<text x="10" y="135" font-size="16" text-anchor="start" font-weight="400">+ complete(decision) : void</text>
+</g>
+<g transform="translate(302 320)">
+<rect width="262" height="144" fill="white" stroke="#182830" stroke-width="1.7"/>
+<path d="M0 36H262M0 92H262" stroke="#182830" stroke-width="1.7" fill="none"/>
+<text x="131" y="25" font-size="19" text-anchor="middle" font-weight="700">Notification</text>
+<text x="10" y="58" font-size="16" text-anchor="start" font-weight="400">− recipientId : String</text>
+<text x="10" y="81" font-size="16" text-anchor="start" font-weight="400">− eventId : String</text>
+<text x="10" y="113" font-size="16" text-anchor="start" font-weight="400">+ save() : void</text>
+<text x="10" y="135" font-size="16" text-anchor="start" font-weight="400">+ markRead() : void</text>
+</g>
+<g transform="translate(626 320)">
+<rect width="262" height="144" fill="white" stroke="#182830" stroke-width="1.7"/>
+<path d="M0 36H262M0 92H262" stroke="#182830" stroke-width="1.7" fill="none"/>
+<text x="131" y="25" font-size="19" text-anchor="middle" font-weight="700">Handover</text>
+<text x="10" y="58" font-size="16" text-anchor="start" font-weight="400">− kind : Kind</text>
+<text x="10" y="81" font-size="16" text-anchor="start" font-weight="400">− mileageKm : int</text>
+<text x="10" y="113" font-size="16" text-anchor="start" font-weight="400">+ checkMileage(km) : bool</text>
+<text x="10" y="135" font-size="16" text-anchor="start" font-weight="400">+ verifyReturn() : void</text>
+</g>
+<g transform="translate(916 320)">
+<rect width="262" height="144" fill="white" stroke="#182830" stroke-width="1.7"/>
+<path d="M0 36H262M0 92H262" stroke="#182830" stroke-width="1.7" fill="none"/>
+<text x="131" y="25" font-size="19" text-anchor="middle" font-weight="700">Settlement</text>
+<text x="10" y="58" font-size="16" text-anchor="start" font-weight="400">− receiptNo : String</text>
+<text x="10" y="81" font-size="16" text-anchor="start" font-weight="400">− paidAt : Instant</text>
+<text x="10" y="113" font-size="16" text-anchor="start" font-weight="400">+ record(amount) : void</text>
+<text x="10" y="135" font-size="14" text-anchor="start" font-weight="400">+ summary() : SettlementSummary</text>
+</g>
+<path d="M370 91h88" stroke="#182830" stroke-width="1.7" fill="none" marker-end="url(#arrow)"/>
+<text x="414" y="77" font-size="16" text-anchor="middle" font-weight="400">审批</text>
+<text x="376" y="112" font-size="14">1</text>
+<text x="444" y="112" font-size="14">1</text>
+<path d="M820 91h-88" stroke="#182830" stroke-width="1.7" fill="none" marker-end="url(#arrow)"/>
+<text x="776" y="77" font-size="16" text-anchor="middle" font-weight="400">入账</text>
+<text x="738" y="112" font-size="14">1</text>
+<text x="806" y="112" font-size="14">1</text>
+<path d="M143 161V230H143V320" stroke="#182830" stroke-width="1.7" fill="none" marker-end="url(#arrow)"/>
+<text x="152" y="186" font-size="14" text-anchor="start" font-weight="400">1 服务</text>
+<text x="101" y="220" font-size="16" text-anchor="middle" font-weight="400">完成</text>
+<text x="152" y="304" font-size="14" text-anchor="start" font-weight="400">0..* 任务</text>
+<path d="M320 161V230H433V320" stroke="#182830" stroke-width="1.7" fill="none" marker-end="url(#arrow)"/>
+<text x="329" y="186" font-size="14" text-anchor="start" font-weight="400">1 服务</text>
+<text x="375" y="220" font-size="16" text-anchor="middle" font-weight="400">写入</text>
+<text x="442" y="304" font-size="14" text-anchor="start" font-weight="400">0..* 消息</text>
+<path d="M870 161V230H757V320" stroke="#182830" stroke-width="1.7" fill="none" marker-end="url(#arrow)"/>
+<text x="879" y="186" font-size="14" text-anchor="start" font-weight="400">1 服务</text>
+<text x="813" y="220" font-size="16" text-anchor="middle" font-weight="400">核验</text>
+<text x="766" y="304" font-size="14" text-anchor="start" font-weight="400">0..* 交接</text>
+<path d="M1047 161V230H1047V320" stroke="#182830" stroke-width="1.7" fill="none" marker-end="url(#arrow)"/>
+<text x="1056" y="186" font-size="14" text-anchor="start" font-weight="400">1 服务</text>
+<text x="1005" y="220" font-size="16" text-anchor="middle" font-weight="400">生成</text>
+<text x="1056" y="304" font-size="14" text-anchor="start" font-weight="400">0..* 结算单</text>
+</svg>

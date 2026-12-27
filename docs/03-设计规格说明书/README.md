@@ -6,7 +6,7 @@
 
 | 阅读顺序 | 内容 |
 | --- | --- |
-| [设计规格说明书](设计规格说明书.md) | 分层、类、活动、状态、事务与部署 |
+| [设计规格说明书](设计规格说明书.md) | 分层、核心类说明、活动、状态、事务、部署与设计阶段 AI 使用说明 |
 | [架构决策记录](架构决策记录.md) | 五项方案比较、理由、代价和验证 |
 | [用例实现与课件对照](用例实现与课件对照.md) | 预约、审批、收款的鲁棒图与序列图，构件和架构视图 |
 | [模块设计](模块设计/README.md) | 各项工作的页面、服务、数据、接口、依赖和验收 |
@@ -22,6 +22,7 @@
 - [图 3-1　逻辑架构包图](../uml/package/out/logical-arch.png)
 - [图 3-2　域模型类图](../uml/class/out/domain-model.png)
 - [图 3-3　设计类图](../uml/class/out/design-class.png)
+- [图 3-3b　审批与结算类协作](../uml/class/out/fulfillment-class.png)
 - [图 3-4　预约与审批活动图](../uml/activity/out/booking.png)
 - [图 3-5　订单状态图](../uml/state/out/order.png)
 - [图 3-6　审批流程 BPMN](../uml/workflow/out/approval.png)
@@ -35,6 +36,7 @@
 - [图 3-14　构件依赖图](../uml/component/out/services.png)
 - [图 3-15　租赁与凭证 E-R 图](../uml/er/out/rental.png)
 - [图 3-16　车辆与运营 E-R 图](../uml/er/out/operations.png)
+- [图 3-17　履约操作人与消息收件人 E-R 图](../uml/er/out/actors.png)
 
 ## 联调入口
 
