@@ -2091,7 +2091,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Order"
+                      "$ref": "#/components/schemas/OrderDetail"
                     }
                   },
                   "required": [
@@ -2408,7 +2408,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Order"
+                      "$ref": "#/components/schemas/OrderDetail"
                     }
                   },
                   "required": [
@@ -3099,7 +3099,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Order"
+                      "$ref": "#/components/schemas/SettledOrder"
                     }
                   },
                   "required": [
@@ -3759,9 +3759,19 @@
           },
           "receipts": {
             "type": "array",
+            "description": "出车及还车交接记录，按交接时间排序。收款凭证见 settlement。",
+            "maxItems": 2,
             "items": {
               "$ref": "#/components/schemas/Handover"
             }
+          },
+          "settlement": {
+            "description": "已结算订单详情和确认收款成功响应必须包含此摘要。未结算时省略。仅订单本人和有权管理员可读。",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SettlementSummary"
+              }
+            ]
           }
         },
         "required": [
@@ -3775,6 +3785,77 @@
           "total",
           "quote"
         ]
+      },
+      "OrderDetail": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/SettledOrder"
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Order"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "not": { "enum": ["SETTLED"] }
+                  }
+                },
+                "not": { "required": ["settlement"] }
+              }
+            ]
+          }
+        ]
+      },
+      "SettledOrder": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Order"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": ["SETTLED"]
+              }
+            },
+            "required": ["paidAmount", "settlement"]
+          }
+        ]
+      },
+      "SettlementSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "receiptNo",
+          "paidAt",
+          "paidAmount"
+        ],
+        "properties": {
+          "receiptNo": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40,
+            "description": "唯一收款凭证号。重复确认不得重新生成。",
+            "example": "RCPT-20270113-001"
+          },
+          "paidAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "带时区偏移的首次入账时间。",
+            "example": "2027-01-13T10:30:00+08:00"
+          },
+          "paidAmount": {
+            "type": "string",
+            "pattern": "^\\d+\\.\\d{2}$",
+            "description": "实收金额，与订单顶层 paidAmount 一致，单位为元。",
+            "example": "2598.00"
+          }
+        }
       },
       "Handover": {
         "type": "object",

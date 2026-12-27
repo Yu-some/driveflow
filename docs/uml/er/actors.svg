@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1060" height="495" viewBox="0 0 1060 495" font-family="Microsoft YaHei,Arial,sans-serif" fill="#182830" font-size="16">
+<title>操作人与收件人的外键关系</title>
+<rect width="100%" height="100%" fill="white"/>
+<defs>
+  <marker id="arrow" markerWidth="12" markerHeight="12" refX="11" refY="6" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1L11 6L1 11" stroke="#182830" stroke-width="1.7" fill="none"/></marker>
+</defs>
+<rect x="20" y="92" width="231" height="304" fill="#f1f6fa" stroke="#182830" stroke-width="1.7"/>
+<text x="135" y="238" font-size="20" text-anchor="middle" font-weight="700">USER_ACCOUNT</text>
+<text x="135" y="267" font-size="16" text-anchor="middle" font-weight="400">用户账户 · PK id</text>
+<rect x="747" y="18" width="290" height="84" fill="#f1f6fa" stroke="#182830" stroke-width="1.7"/>
+<text x="892" y="54" font-size="19" text-anchor="middle" font-weight="700">ORDER_EVENT</text>
+<text x="892" y="81" font-size="16" text-anchor="middle" font-weight="400">FK actor_id（可空）</text>
+<path d="M251 136H365V60H747 M267 126v20 M728 60l19 -11 M728 60l19 11" stroke="#182830" stroke-width="1.7" fill="none"/>
+<circle cx="284" cy="136" r="7" fill="white" stroke="#182830" stroke-width="1.7"/>
+<circle cx="716" cy="60" r="7" fill="white" stroke="#182830" stroke-width="1.7"/>
+<text x="530" y="49" font-size="17" text-anchor="middle" font-weight="400">触发事件</text>
+<text x="530" y="84" font-size="14" text-anchor="middle" font-weight="400">系统事件无操作者，人工事件关联一个账号</text>
+<rect x="747" y="139" width="290" height="84" fill="#f1f6fa" stroke="#182830" stroke-width="1.7"/>
+<text x="892" y="175" font-size="19" text-anchor="middle" font-weight="700">HANDOVER</text>
+<text x="892" y="202" font-size="16" text-anchor="middle" font-weight="400">FK operator_id（必填）</text>
+<path d="M251 208H365V181H747 M267 198v20 M728 181l19 -11 M728 181l19 11" stroke="#182830" stroke-width="1.7" fill="none"/>
+<path d="M277 198v20" stroke="#182830" stroke-width="1.7" fill="none"/>
+<circle cx="716" cy="181" r="7" fill="white" stroke="#182830" stroke-width="1.7"/>
+<text x="530" y="170" font-size="17" text-anchor="middle" font-weight="400">办理交接</text>
+<text x="530" y="205" font-size="14" text-anchor="middle" font-weight="400">每条记录关联一个账号</text>
+<rect x="747" y="260" width="290" height="84" fill="#f1f6fa" stroke="#182830" stroke-width="1.7"/>
+<text x="892" y="296" font-size="19" text-anchor="middle" font-weight="700">SETTLEMENT</text>
+<text x="892" y="323" font-size="16" text-anchor="middle" font-weight="400">FK operator_id（必填）</text>
+<path d="M251 280H365V302H747 M267 270v20 M728 302l19 -11 M728 302l19 11" stroke="#182830" stroke-width="1.7" fill="none"/>
+<path d="M277 270v20" stroke="#182830" stroke-width="1.7" fill="none"/>
+<circle cx="716" cy="302" r="7" fill="white" stroke="#182830" stroke-width="1.7"/>
+<text x="530" y="291" font-size="17" text-anchor="middle" font-weight="400">确认入账</text>
+<text x="530" y="326" font-size="14" text-anchor="middle" font-weight="400">每条记录关联一个账号</text>
+<rect x="747" y="381" width="290" height="84" fill="#f1f6fa" stroke="#182830" stroke-width="1.7"/>
+<text x="892" y="417" font-size="19" text-anchor="middle" font-weight="700">NOTIFICATION</text>
+<text x="892" y="444" font-size="16" text-anchor="middle" font-weight="400">FK recipient_id（必填）</text>
+<path d="M251 352H365V423H747 M267 342v20 M728 423l19 -11 M728 423l19 11" stroke="#182830" stroke-width="1.7" fill="none"/>
+<path d="M277 342v20" stroke="#182830" stroke-width="1.7" fill="none"/>
+<circle cx="716" cy="423" r="7" fill="white" stroke="#182830" stroke-width="1.7"/>
+<text x="530" y="412" font-size="17" text-anchor="middle" font-weight="400">接收消息</text>
+<text x="530" y="447" font-size="14" text-anchor="middle" font-weight="400">每条记录关联一个账号</text>
+</svg>

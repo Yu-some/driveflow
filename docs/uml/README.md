@@ -13,6 +13,7 @@
 | 3-1 | 逻辑架构包图 | [SVG](package/logical-arch.svg) | [PNG](package/out/logical-arch.png) | [设计规格说明书](../03-设计规格说明书/设计规格说明书.md) |
 | 3-2 | 域模型类图 | [SVG](class/domain-model.svg) | [PNG](class/out/domain-model.png) | [设计规格说明书](../03-设计规格说明书/设计规格说明书.md) |
 | 3-3 | 设计类图 | [SVG](class/design-class.svg) | [PNG](class/out/design-class.png) | [设计规格说明书](../03-设计规格说明书/设计规格说明书.md) |
+| 3-3b | 审批与结算类协作 | [SVG](class/fulfillment-class.svg) | [PNG](class/out/fulfillment-class.png) | [设计规格说明书](../03-设计规格说明书/设计规格说明书.md) |
 | 3-4 | 预约与审批活动图 | [SVG](activity/booking.svg) | [PNG](activity/out/booking.png) | [设计规格说明书](../03-设计规格说明书/设计规格说明书.md) |
 | 3-5 | 订单状态图 | [MMD](state/order.mmd) | [PNG](state/out/order.png) | [设计规格说明书](../03-设计规格说明书/设计规格说明书.md) |
 | 3-6 | 审批流程 BPMN | [SVG](workflow/approval.svg) · [BPMN](workflow/approval.bpmn) | [PNG](workflow/out/approval.png) | [设计规格说明书](../03-设计规格说明书/设计规格说明书.md) |
@@ -26,6 +27,7 @@
 | 3-14 | 构件依赖图 | [SVG](component/services.svg) | [PNG](component/out/services.png) | [用例实现与课件对照](../03-设计规格说明书/用例实现与课件对照.md) |
 | 3-15 | 租赁与凭证 E-R 图 | [MMD](er/rental.mmd) | [PNG](er/out/rental.png) | [关系模型](../03-设计规格说明书/数据库/关系模型.md) |
 | 3-16 | 车辆与运营 E-R 图 | [MMD](er/operations.mmd) | [PNG](er/out/operations.png) | [关系模型](../03-设计规格说明书/数据库/关系模型.md) |
+| 3-17 | 履约操作人与消息收件人 E-R 图 | [SVG](er/actors.svg) | [PNG](er/out/actors.png) | [关系模型](../03-设计规格说明书/数据库/关系模型.md) |
 
 ## 其他图表
 
