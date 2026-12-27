@@ -12,6 +12,8 @@ import org.springframework.web.server.ResponseStatusException;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import static org.springframework.http.HttpStatus.*;
 
@@ -40,11 +42,18 @@ public class VehicleCatalog {
     }
 
     @GetMapping
-    public ApiResponse<Page<Car>> list(@RequestParam(required = false) LocalDate startDate,
+    public ApiResponse<Page<Car>> list(@RequestParam Map<String, String> params,
+            @RequestParam(required = false) LocalDate startDate,
             @RequestParam(required = false) LocalDate endDate, @RequestParam(required = false) String category,
             @RequestParam(required = false) String model, @RequestParam(required = false) String brand,
             @RequestParam(required = false) BigDecimal minPrice, @RequestParam(required = false) BigDecimal maxPrice,
             @RequestParam(defaultValue = "1") @Min(1) int page, @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
+        if (!Set.of("startDate", "endDate", "category", "model", "brand", "minPrice", "maxPrice", "page", "size")
+                .containsAll(params.keySet()) || (minPrice != null && minPrice.signum() < 0)
+                || (maxPrice != null && maxPrice.signum() < 0)
+                || (minPrice != null && maxPrice != null && minPrice.compareTo(maxPrice) > 0)) {
+            throw new ResponseStatusException(BAD_REQUEST, "INVALID_FILTER");
+        }
         var matches = cars(db.sql(SELECT + """
                 AND (:category IS NULL OR category=:category) AND (:brand IS NULL OR brand=:brand)
                 AND (:model IS NULL OR LOCATE(:model,model)>0)

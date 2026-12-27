@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { request } from '../api/client'
 import { labels, orderError, orderWriter, type Order, type State } from '../api/order'
 import { processFor, type Process } from '../api/workflow'
-import QuoteDetails from './QuoteDetails.vue'
+import { vehicle, plus, type Vehicle } from '../api/vehicle'
+import DriveIcon from './DriveIcon.vue'
 import CarPhoto from './CarPhoto.vue'
+import ApprovalFlow from './ApprovalFlow.vue'
 
 interface EventItem { seq:number, action:string, afterStatus:State, actorLabel:string, createdAt:string, reason?:string }
 const actions: Record<string,string> = { SUBMIT:'提交预约', APPROVE:'审核通过', REJECT:'审核拒绝', EXPIRE:'预约过期',
@@ -12,24 +15,86 @@ const actions: Record<string,string> = { SUBMIT:'提交预约', APPROVE:'审核�
 const props = defineProps<{ id: string, admin: boolean }>()
 const emit = defineEmits<{ updated: [], close: [] }>()
 const order = ref<Order>()
+const car = ref<Vehicle>()
+const route = useRoute()
+const fromTasks = computed(() => route.path === '/admin/tasks')
+const flowDialog = ref<HTMLDialogElement>()
 const process = ref<Process>()
 const events = ref<EventItem[]>([])
 const dialog = ref<HTMLDialogElement>()
+const records = ref<HTMLElement>()
+function showRecord() {
+  records.value?.focus({ preventScroll:true })
+  records.value?.scrollIntoView({ block:'center' })
+}
 const reason = ref('')
 const mode = ref('')
 const busy = ref(false)
 const error = ref('')
 const write = orderWriter()
 const modes: Record<string,string> = { APPROVE:'通过', REJECT:'拒绝', CANCEL:'取消预约' }
+const steps = [
+  { action:'SUBMIT', title:'提交预约', icon:'clipboard' },
+  { action:'APPROVE', title:'管理员审批', icon:'person' },
+  { action:'CHECKOUT', title:'取车', icon:'car' },
+  { action:'RETURN', title:'还车', icon:'car' },
+  { action:'SETTLE', title:'结算完成', icon:'wallet' },
+]
+const activeSteps: Partial<Record<State,string>> = {
+  PENDING:'APPROVE', APPROVED:'CHECKOUT', RENTING:'RETURN', RETURNED:'SETTLE',
+}
+const progress = computed(() => {
+  const stop = events.value.find(e => ['CANCEL','REJECT','EXPIRE'].includes(e.action))
+  const stopAt = events.value.some(e => e.action === 'APPROVE') ? 'CHECKOUT' : 'APPROVE'
+  return steps.map(step => {
+    const done = events.value.find(e => e.action === step.action)
+    const stopped = stop && step.action === stopAt
+    const current = order.value && activeSteps[order.value.status] === step.action
+    return {
+      title: stopped ? labels[stop.afterStatus] : step.title,
+      time: stopped ? stop.createdAt : done?.createdAt,
+      icon: stopped ? 'cross' : done ? 'tick' : step.icon,
+      state: stopped ? 'stopped' : done ? 'done' : current ? 'current' : 'future',
+    }
+  })
+})
+const nextAction = computed(() => {
+  const o = order.value
+  if (!o) return ''
+  switch (o.status) {
+    case 'PENDING': return '预约已提交，等待门店管理员审批。'
+    case 'APPROVED': return `请于 ${o.startDate} 到天津中心店办理取车手续。`
+    case 'RENTING': return `请于 ${o.endDate} 到天津中心店办理还车手续。`
+    case 'RETURNED': return '车辆已归还，等待门店确认收款。'
+    default: return ''
+  }
+})
+const formatter = new Intl.DateTimeFormat('zh-CN', {
+  timeZone:'Asia/Shanghai', year:'numeric', month:'2-digit', day:'2-digit',
+  hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle:'h23',
+})
+function dateTime(value:string) { return formatter.format(new Date(value)).replaceAll('/','-') }
+const money = (amount:string) => '¥' + amount.replace(/\B(?=(\d{3})+\.)/g, ',')
+const dayRates = computed(() => {
+  const amounts = order.value?.quote.dailyAmounts ?? []
+  const counts = new Map<string, number>()
+  for (const amount of amounts) counts.set(amount,(counts.get(amount) ?? 0) + 1)
+  return Array.from(counts, ([rate,count]) => money(rate) + ' × ' + count + ' 天').join(' + ')
+})
 function path() { return (props.admin ? '/admin' : '') + '/orders/' + props.id }
 watch(() => [props.id,props.admin], async (_,__,invalidate) => {
   let current = true
   invalidate(() => { current = false })
   order.value = undefined
+  car.value = undefined
   error.value = mode.value = reason.value = ''
   try {
     const data = await request<Order>(path())
     if (!current) return
+    // 车辆下架后目录可能已不可读，订单快照仍可独立展示。
+    void vehicle(data.vehicleId).then(value => {
+      if (current && value.model === data.model) car.value = value
+    }).catch(() => {})
     const [timeline,flow] = await Promise.all([request<EventItem[]>(path() + '/events'), props.admin ? processFor(props.id) : undefined])
     if (current) { order.value = data; process.value = flow; events.value = timeline }
   } catch (e) { if (current) error.value = orderError(e) }
@@ -56,44 +121,130 @@ async function submit() {
 </script>
 
 <template>
-  <div class="split title page-title">
-    <h2>订单 {{ order?.orderNo }}</h2>
-    <button class="soft" @click="emit('close')">← 返回列表</button>
+  <div class="detail-head split">
+    <div>
+      <div class="crumb"><DriveIcon name="home" />{{ admin ? '业务工作台' : '个人中心' }}
+        <span>›</span>{{ fromTasks ? '审批任务' : admin ? '订单管理' : '我的订单' }}<span>›</span><b>订单详情</b>
+      </div>
+      <h2>订单详情</h2>
+    </div>
+    <button class="back" @click="emit('close')"><DriveIcon name="arrow" />返回{{ fromTasks ? '审批任务' : '订单列表' }}</button>
   </div>
   <p v-if="error && !order" class="error" role="alert">{{ error }}</p>
   <p v-else-if="!order">正在加载…</p>
-  <div v-else class="two">
-    <section class="box">
-      <div class="split"><h2>{{ order.model }}</h2><span class="tag">{{ labels[order.status] }}</span></div>
-      <p>{{ order.startDate }} 取车　→　{{ order.endDate }} 归还　·　天津中心店</p>
-      <div v-if="['PENDING','APPROVED'].includes(order.status)" class="row">
-        <template v-if="admin && order.status === 'PENDING'">
-          <button class="go" @click="choose('APPROVE')">审核通过</button>
-          <button class="danger" @click="choose('REJECT')">拒绝</button>
-        </template>
-        <button class="soft" @click="choose('CANCEL')">取消预约</button>
-      </div>
-      <hr>
-      <h3>订单时间轴</h3>
-      <div class="timeline">
-        <div v-for="e in events" :key="e.seq" class="event">
-          <b>{{ labels[e.afterStatus] }}</b>　<span class="sub">第 {{ e.seq }} 步 · {{ e.actorLabel }} · {{ new Date(e.createdAt).toLocaleString('zh-CN') }}</span>
-          <p>{{ actions[e.action] || e.action }}{{ e.action === 'SUBMIT' ? ' · ¥' + order.total : '' }}{{ e.reason ? ' · ' + e.reason : '' }}</p>
+  <div v-else class="order-grid">
+    <div class="order-column">
+      <section class="overview">
+        <DriveIcon name="clipboard" />
+        <div>
+          <h3>订单号 <span>{{ order.orderNo }}</span></h3>
+          <p v-if="events[0]">下单时间　{{ dateTime(events[0].createdAt) }}</p>
         </div>
-      </div>
-      <details v-if="process">
-        <summary>审批轨迹 · {{ process.currentNode ? '当前节点为管理员审批' : '已结束' }}</summary>
-        <p v-for="step in process.history" :key="step.node">{{ actions[step.node] }} · {{ step.handledBy || '系统' }} · {{ new Date(step.completedAt).toLocaleString('zh-CN') }}</p>
-        <span class="sub">流程实例 {{ process.instanceId }}</span>
-      </details>
-    </section>
-    <section class="box">
-      <h3>价格快照</h3>
-      <QuoteDetails :quote="order.quote" :start="order.startDate" />
-      <div v-if="order.overdueAmount" class="split">逾期补收<strong>¥{{ order.overdueAmount }}</strong></div>
-      <div v-if="order.settlement" class="split">已入账 · {{ order.settlement.receiptNo }}<strong>¥{{ order.settlement.paidAmount }}</strong></div>
-      <CarPhoto :model="order.model" />
-    </section>
+        <strong class="status" :class="order.status">
+          <DriveIcon :name="['CANCELLED','EXPIRED','REJECTED'].includes(order.status) ? 'close' : order.status === 'PENDING' ? 'clock' : 'tick'" />
+          {{ labels[order.status] }}
+        </strong>
+      </section>
+
+      <section class="panel">
+        <div class="split">
+          <h3><DriveIcon name="layers" />租赁流程</h3>
+          <button v-if="process" class="trace" @click="flowDialog?.showModal()">审批轨迹 <span aria-hidden="true">›</span></button>
+        </div>
+        <ol class="steps" aria-label="租赁流程">
+          <li v-for="(step,i) in progress" :key="i" :class="step.state"
+            :aria-current="step.state === 'current' ? 'step' : undefined">
+            <span class="node"><DriveIcon :name="step.icon" /></span>
+            <b>{{ step.title }}</b>
+            <time v-if="step.time" :datetime="step.time">{{ dateTime(step.time).slice(5,16) }}</time>
+          </li>
+        </ol>
+      </section>
+
+      <section class="panel basics">
+        <h3><DriveIcon name="info" />订单基本信息</h3>
+        <dl>
+          <div><dt>租赁车辆</dt><dd>{{ order.model }}</dd></div>
+          <div><dt>车辆编号</dt><dd>{{ order.vehicleId }}</dd></div>
+          <div><dt>取车日期</dt><dd>{{ order.startDate }}</dd></div>
+          <div><dt>还车日期</dt><dd>{{ order.endDate }}</dd></div>
+          <div><dt>租赁天数</dt><dd>{{ order.quote.dailyAmounts.length }} 天</dd></div>
+          <div><dt>租赁类型</dt><dd>日租</dd></div>
+          <div v-for="label in ['取车门店','还车门店']" :key="label">
+            <dt>{{ label }}</dt><dd>天津中心店 <DriveIcon name="pin" /></dd>
+          </div>
+        </dl>
+      </section>
+
+      <section ref="records" tabindex="-1" class="panel records">
+        <h3><DriveIcon name="clock" />订单操作记录</h3>
+        <ol class="timeline">
+          <li v-for="e in events" :key="e.seq" :class="{ ended:['EXPIRE','CANCEL','REJECT'].includes(e.action) }">
+            <span class="marker"><DriveIcon :name="['EXPIRE','CANCEL','REJECT'].includes(e.action) ? 'cross' : 'tick'" /></span>
+            <div><b>{{ actions[e.action] || labels[e.afterStatus] }}</b><span>{{ e.actorLabel }}</span>
+              <time :datetime="e.createdAt">{{ dateTime(e.createdAt) }}</time></div>
+            <p v-if="e.action === 'SUBMIT'">提交租车预约，租期 {{ order.startDate }} 至 {{ order.endDate }}，租金 {{ money(order.total) }}</p>
+            <p v-else-if="e.reason">{{ e.action === 'APPROVE' ? '审批意见' : '原因' }}　{{ e.reason }}</p>
+            <p v-else>订单状态更新为{{ labels[e.afterStatus] }}</p>
+          </li>
+          <li v-if="nextAction" class="next">
+            <span class="marker" />
+            <b>{{ labels[order.status] }}</b>
+            <p>{{ nextAction }}</p>
+          </li>
+        </ol>
+      </section>
+    </div>
+
+    <div class="order-column">
+      <section class="panel vehicle-info">
+        <h3><DriveIcon name="car" />车辆信息</h3>
+        <CarPhoto :model="order.model" />
+        <div class="model">{{ order.model }} <span v-if="car">{{ car.category }}</span></div>
+        <div class="specs">
+          <span v-if="car"><DriveIcon name="person" />{{ car.seats }} 座</span>
+          <span v-if="car"><DriveIcon name="car" />品牌 {{ car.brand }}</span>
+          <span><DriveIcon name="pin" />天津中心店</span>
+        </div>
+      </section>
+
+      <section class="panel costs">
+        <h3><DriveIcon name="coins" />价格明细</h3>
+        <div class="charge">
+          <span>日租合计<small>{{ dayRates }}</small></span>
+          <b>{{ money(order.quote.subtotal) }}</b>
+        </div>
+        <div v-if="Number(order.quote.discount) > 0" class="charge">
+          <span>长租优惠（{{ (Number(order.quote.rate) * 10).toLocaleString('zh-CN') }} 折）</span>
+          <b class="saving">− {{ money(order.quote.discount) }}</b>
+        </div>
+        <details>
+          <summary>逐日明细 · 计价版本 V{{ order.quote.ruleVersion }} <DriveIcon name="down" /></summary>
+          <div v-for="(amount,i) in order.quote.dailyAmounts" :key="i" class="split">
+            {{ plus(order.startDate,i) }}<span>{{ money(amount) }}</span>
+          </div>
+        </details>
+        <div class="total split">租金合计<strong>{{ money(order.total) }}</strong></div>
+        <div v-if="order.overdueAmount" class="charge">逾期补收<b>{{ money(order.overdueAmount) }}</b></div>
+        <div v-if="order.settlement" class="charge">
+          <span>已入账<small>凭证号 {{ order.settlement.receiptNo }}</small></span>
+          <b>{{ money(order.settlement.paidAmount) }}</b>
+        </div>
+      </section>
+
+      <section v-if="['PENDING','APPROVED'].includes(order.status)" class="panel operations">
+        <button class="outline" @click="choose('CANCEL')"><DriveIcon name="close" />取消预约</button>
+        <template v-if="admin && order.status === 'PENDING'">
+          <button class="danger" @click="choose('REJECT')">拒绝</button>
+          <button class="go" @click="choose('APPROVE')"><DriveIcon name="check" />审核通过</button>
+        </template>
+        <button v-else class="go" @click="showRecord"><DriveIcon name="order" />查看操作记录</button>
+      </section>
+    </div>
+    <dialog v-if="process" ref="flowDialog" class="flow-modal" aria-label="审批轨迹">
+      <button aria-label="关闭" class="dismiss" @click="flowDialog?.close()"><DriveIcon name="cross" /></button>
+      <ApprovalFlow :flow="process" />
+    </dialog>
   </div>
   <dialog ref="dialog" @cancel="busy && $event.preventDefault()">
     <form @submit.prevent="submit">
@@ -107,3 +258,5 @@ async function submit() {
     </form>
   </dialog>
 </template>
+
+<style scoped src="../styles/order-detail.css"></style>

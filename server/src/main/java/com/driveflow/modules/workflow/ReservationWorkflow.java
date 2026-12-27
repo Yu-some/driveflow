@@ -7,6 +7,7 @@ import org.flowable.engine.RuntimeService;
 import org.flowable.engine.TaskService;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
@@ -44,8 +45,8 @@ public class ReservationWorkflow {
 
     public enum Scope { PENDING, DONE }
     public record Task(String taskId, String orderId, String orderNo, Instant createdAt) {}
-    public record Step(String node, String result, Instant completedAt, String handledBy) {}
-    public record ProcessView(String instanceId, String currentNode, List<Step> history) {}
+    public record Step(String node, String result, Instant completedAt, String handledBy, String reason) {}
+    public record ProcessView(String instanceId, String currentNode, List<String> completedNodes, List<Step> history) {}
 
     public Page<Task> page(Scope scope, int page, int size) {
         var query = history.createHistoricTaskInstanceQuery().processDefinitionKey(KEY);
@@ -66,14 +67,21 @@ public class ReservationWorkflow {
         return new Page<>(items, page, size, total);
     }
 
+    @Transactional(readOnly = true)
     public ProcessView process(Row row) {
-        var active = runtime.createProcessInstanceQuery().processInstanceId(row.processId()).singleResult();
+        var active = tasks.createTaskQuery().processInstanceId(row.processId()).singleResult();
         var steps = db.sql("""
-                SELECT e.action,e.after_status,e.created_at,u.nickname FROM order_event e
+                SELECT e.action,e.after_status,e.created_at,u.nickname,e.reason FROM order_event e
                 LEFT JOIN user_account u ON e.actor_id=u.id
                 WHERE e.order_id=? AND e.seq<=2 ORDER BY e.seq
                 """).param(row.id()).query((rs,n) -> new Step(rs.getString(1), rs.getString(2),
-                rs.getTimestamp(3).toInstant(), rs.getString(4))).list();
-        return new ProcessView(row.processId(), active == null ? null : "review", steps);
+                rs.getTimestamp(3).toInstant(), rs.getString(4), rs.getString(5))).list();
+        // 取消或过期删除的待办也有结束时间，不能当作审批完成。
+        var finished = history.createHistoricActivityInstanceQuery().processInstanceId(row.processId())
+                .finished().list().stream().map(a -> a.getActivityId()).toList();
+        boolean reviewed = steps.stream().anyMatch(s -> s.node().equals("APPROVE") || s.node().equals("REJECT"));
+        var completed = List.of("submit", "review", "decision", "approve", "reject").stream()
+                .filter(id -> reviewed || id.equals("submit")).filter(finished::contains).toList();
+        return new ProcessView(row.processId(), active == null ? null : active.getTaskDefinitionKey(), completed, steps);
     }
 }
