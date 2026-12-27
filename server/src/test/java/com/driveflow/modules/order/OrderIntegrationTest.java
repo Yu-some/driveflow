@@ -19,11 +19,13 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.DayOfWeek;
+import java.time.LocalDate;
 import java.time.temporal.TemporalAdjusters;
 import java.util.*;
 import java.util.concurrent.*;
@@ -31,6 +33,7 @@ import java.util.function.IntFunction;
 
 import static com.driveflow.modules.order.OrderStatus.*;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.doReturn;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -41,7 +44,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class OrderIntegrationTest {
     @Autowired JdbcTemplate db;
     @Autowired OrderService orders;
-    @Autowired Availability calendar;
+    @MockitoSpyBean Availability calendar;
     @Autowired OrderExpiry expiry;
     @Autowired TaskService tasks;
     @Autowired RuntimeService runtime;
@@ -165,6 +168,10 @@ class OrderIntegrationTest {
         assertEquals(REJECTED, orders.decide(id, admin, UUID.randomUUID(), new Review(Decision.REJECT, "资料不全")).status());
         assertEquals(order, orders.book(driver, key, booking));
         assertEquals("资料不全", orders.detail(id, driver, false).reason());
+        var process = workflow.process(orders.requireVisible(id, admin, true));
+        assertEquals(List.of("submit", "review", "decision", "reject"), process.completedNodes());
+        assertEquals("资料不全", process.history().get(1).reason());
+        assertEquals(admin.nickname(), process.history().get(1).handledBy());
         assertEquals(0, tasks.createTaskQuery().processInstanceBusinessKey(order.orderNo()).count());
         assertEquals(1, count("notification WHERE recipient_id=?", Long.parseLong(driver.id())));
         assertEquals(PENDING, orders.book(other, UUID.randomUUID(), booking).status());
@@ -192,6 +199,83 @@ class OrderIntegrationTest {
         assertEquals(2, count("order_event WHERE order_id=?", id));
         assertEquals(1, count("notification WHERE recipient_id=?", Long.parseLong(driver.id())));
         assertEquals(CANCELLED, orders.cancel(id, driver, false, UUID.randomUUID(), new Cancellation("行程调整")).status());
+        assertEquals(List.of("submit", "review", "decision", "approve"),
+                workflow.process(orders.requireVisible(id, admin, true)).completedNodes());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void cancelDuringDecision(boolean approve) throws Exception {
+        var order = orders.book(driver, UUID.randomUUID(), booking);
+        long id = Long.parseLong(order.id());
+        int successes = race(2, i -> i == 0
+                ? orders.cancel(id, driver, false, UUID.randomUUID(), new Cancellation("行程调整"))
+                : orders.decide(id, admin, UUID.randomUUID(),
+                    new Review(approve ? Decision.APPROVE : Decision.REJECT, "审批意见")), "INVALID_STATE");
+        var row = orders.requireVisible(id, admin, true);
+        // 通过后允许再取消。拒绝与取消互斥。
+        assertTrue(approve ? row.status() == CANCELLED : Set.of(CANCELLED, REJECTED).contains(row.status()));
+        assertTrue(successes == 1 || (approve && successes == 2));
+        assertEquals(successes + 1, count("order_event WHERE order_id=?", id));
+        assertEquals(successes, count("notification WHERE recipient_id=?", Long.parseLong(driver.id())));
+        var process = workflow.process(row);
+        assertNull(process.currentNode());
+        assertEquals(successes == 2 ? "APPROVE" : row.status() == CANCELLED ? "CANCEL" : "REJECT",
+                process.history().get(1).node());
+        assertEquals(0, tasks.createTaskQuery().processInstanceId(row.processId()).count());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void newYearExpiry(boolean approved) {
+        var lastDay = LocalDate.of(calendar.today().getYear(), 12, 31);
+        doReturn(lastDay).when(calendar).today();
+        var dates = new Dates(String.valueOf(car), lastDay, lastDay.plusDays(2));
+        var input = new Booking(dates.vehicleId(), lastDay, dates.endDate(), orders.quote(dates).quoteFingerprint());
+        long id = Long.parseLong(orders.book(driver, UUID.randomUUID(), input).id());
+        if (approved) orders.decide(id, admin, UUID.randomUUID(), new Review(Decision.APPROVE, "通过"));
+        expiry.scan(null, id);
+        assertEquals(approved ? APPROVED : PENDING, orders.detail(id, driver, false).status());
+        doReturn(lastDay.plusDays(1)).when(calendar).today();
+        var blocked = assertThrows(ResponseStatusException.class, () -> {
+            if (approved) {
+                tx.executeWithoutResult(status -> orders.fulfill(id, admin, RENTING, null, Map.of()));
+            } else {
+                orders.decide(id, admin, UUID.randomUUID(), new Review(Decision.APPROVE, null));
+            }
+        });
+        assertEquals("INVALID_STATE", blocked.getReason());
+        assertTrue(calendar.occupied(List.of(car), lastDay.plusDays(1), dates.endDate()).isEmpty());
+        expiry.scan(null, id);
+        expiry.scan(null, id);
+        var row = orders.requireVisible(id, admin, true);
+        assertEquals(EXPIRED, row.status());
+        assertEquals(1, count("order_event WHERE action='EXPIRE' AND order_id=?", id));
+        assertEquals(1, count("notification n JOIN order_event e ON e.id=n.event_id WHERE e.action='EXPIRE' AND e.order_id=?", id));
+        assertEquals(0, tasks.createTaskQuery().processInstanceId(row.processId()).count());
+        assertEquals(approved ? List.of("submit", "review", "decision", "approve") : List.of("submit"),
+                workflow.process(row).completedNodes());
+    }
+
+    @Test
+    void repricingRequiresNewConsentEvenIfTotalIsUnchanged() {
+        db.update("""
+                INSERT INTO pricing_version(version_no,weekend_rate,tiers,publisher_id)
+                SELECT MAX(version_no)+1,1.2,'[{"minDays":7,"rate":0.90}]',? FROM pricing_version
+                """, admin.id());
+        var key = UUID.randomUUID();
+        var changed = assertThrows(OrderService.PriceChanged.class, () -> orders.book(driver, key, booking));
+        assertEquals("1998.00", changed.quote.total());
+        assertNotEquals(booking.quoteFingerprint(), changed.quote.quoteFingerprint());
+        assertEquals(0, count("rental_order WHERE vehicle_id=?", car));
+        var fresh = new Booking(booking.vehicleId(), booking.startDate(), booking.endDate(), changed.quote.quoteFingerprint());
+        var saved = orders.book(driver, key, fresh);
+        assertEquals(changed.quote, saved.quote());
+        long id = Long.parseLong(saved.id());
+        orders.decide(id, admin, UUID.randomUUID(), new Review(Decision.APPROVE, "内部意见"));
+        assertEquals("内部意见", workflow.process(orders.requireVisible(id, admin, true)).history().get(1).reason());
+        assertEquals("预约 " + saved.orderNo() + " 已通过", db.queryForObject(
+                "SELECT content FROM notification WHERE recipient_id=?", String.class, driver.id()));
     }
 
     @Test
@@ -248,9 +332,22 @@ class OrderIntegrationTest {
             orders.fulfill(id, admin, RETURNED, new java.math.BigDecimal("600.00"), Map.of("handoverId", "example-in"));
             assertEquals("600.00", orders.detail(id, driver, false).overdueAmount());
             assertEquals(4, count("order_event WHERE order_id=?", id));
+            db.update("""
+                    INSERT INTO settlement(order_id,receipt_no,paid_amount,paid_at,operator_id)
+                    SELECT id,?,rent_amount+overdue_amount,NOW(),? FROM rental_order WHERE id=?
+                    """, tag, admin.id(), id);
+            orders.fulfill(id, admin, SETTLED, null, Map.of("receiptNo", tag));
+            var paid = orders.detail(id, driver, false);
+            assertEquals(SETTLED, paid.status());
+            assertEquals(tag, paid.settlement().receiptNo());
+            assertEquals("2598.00", paid.paidAmount());
+            assertEquals(5, count("order_event WHERE order_id=?", id));
+            assertEquals(2, count("notification WHERE recipient_id=?", Long.parseLong(driver.id())));
             status.setRollbackOnly();
         });
         assertEquals(APPROVED, orders.detail(id, driver, false).status());
+        assertEquals(0, count("settlement WHERE order_id=?", id));
+        assertEquals(1, count("notification WHERE recipient_id=?", Long.parseLong(driver.id())));
     }
 
     @Test
@@ -283,6 +380,22 @@ class OrderIntegrationTest {
     }
 
     @Test
+    void invalidFiltersDoNotExposeInternalErrors() throws Exception {
+        String cars = "/api/v1/vehicles";
+        for (String path : List.of(cars + "?startDate=2027-02-30&endDate=2027-03-02",
+                cars + "?sort=unsupported", "/api/v1/orders?sortBy=unsupported",
+                "/api/v1/orders?status=unknown", cars + "?minPrice=50&maxPrice=1")) {
+            http.perform(get(path).with(as(driver))).andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.message").value("请求格式或参数不正确"))
+                    .andExpect(jsonPath("$.trace").doesNotExist());
+        }
+        db.update("UPDATE vehicle SET model=? WHERE id=?", "D'Art " + tag, car);
+        http.perform(get(cars).param("model", "D'Art " + tag).with(as(driver)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.items[0].id").value(String.valueOf(car)));
+    }
+
+    @Test
     void endpointsEnforceScope() throws Exception {
         http.perform(get("/api/v1/orders")).andExpect(status().isUnauthorized());
         http.perform(get("/api/v1/admin/tasks").with(as(driver))).andExpect(status().isForbidden());
@@ -298,9 +411,15 @@ class OrderIntegrationTest {
         http.perform(get("/api/v1/orders").with(as(driver))).andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(1));
         http.perform(get("/api/v1/admin/tasks").with(as(admin))).andExpect(status().isOk());
         http.perform(get("/api/v1/admin/orders/" + id + "/process").with(as(admin)))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.data.currentNode").value("review"));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.currentNode").value("review"))
+                .andExpect(jsonPath("$.data.completedNodes[0]").value("submit"));
+        http.perform(get("/api/v1/admin/orders/" + id + "/process").with(as(driver))).andExpect(status().isForbidden());
         http.perform(post("/api/v1/orders/" + id + "/cancel").with(as(driver)).contentType("application/json")
                 .content("{\"reason\":\"调整\"}").header("Idempotency-Key", UUID.randomUUID()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("CANCELLED"));
+        http.perform(get("/api/v1/admin/orders/" + id + "/process").with(as(admin)))
+                .andExpect(jsonPath("$.data.currentNode").doesNotExist())
+                .andExpect(jsonPath("$.data.completedNodes.length()").value(1))
+                .andExpect(jsonPath("$.data.history[1].node").value("CANCEL"));
     }
 }

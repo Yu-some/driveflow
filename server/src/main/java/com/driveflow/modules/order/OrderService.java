@@ -153,7 +153,9 @@ public class OrderService {
         long event = events.append(row.id(), action, row.status().name(), next.name(),
                 actor == null ? null : Long.valueOf(actor.id()), actor == null ? "SYSTEM" : actor.role(), reason,
                 store.encode(Map.of("orderNo", row.orderNo(), "instanceId", row.processId())));
-        messages.write(row.userId(), event, "预约 " + row.orderNo() + " " + result + (reason == null ? "" : "，" + reason));
+        // 与用户时间轴保持一致，审批通过的内部意见仅供管理员查看。
+        String suffix = reason != null && (next == REJECTED || next == CANCELLED) ? "，" + reason : "";
+        messages.write(row.userId(), event, "预约 " + row.orderNo() + " " + result + suffix);
         return store.view(store.find(row.id(), false), false);
     }
 

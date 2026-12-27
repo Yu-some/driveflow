@@ -3988,7 +3988,17 @@
             "type": "string"
           },
           "currentNode": {
-            "type": "string"
+            "type": "string",
+            "nullable": true,
+            "description": "Flowable 活动任务定义键，结束后为空"
+          },
+          "completedNodes": {
+            "type": "array",
+            "description": "已完成的 BPMN 节点，排除因取消、过期被删除的审批任务",
+            "items": {
+              "type": "string",
+              "enum": ["submit", "review", "decision", "approve", "reject"]
+            }
           },
           "history": {
             "type": "array",
@@ -3999,6 +4009,7 @@
         },
         "required": [
           "instanceId",
+          "completedNodes",
           "history"
         ]
       },
@@ -4017,7 +4028,13 @@
           },
           "handledBy": {
             "type": "string",
+            "nullable": true,
             "description": "已处理节点的经办人展示名，限管理员查看"
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true,
+            "description": "审批意见或终止原因"
           }
         },
         "required": [

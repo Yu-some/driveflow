@@ -5,6 +5,7 @@ import { labels, orderError, orderWriter, type Order, type State } from '../api/
 import { processFor, type Process } from '../api/workflow'
 import QuoteDetails from './QuoteDetails.vue'
 import CarPhoto from './CarPhoto.vue'
+import ApprovalFlow from './ApprovalFlow.vue'
 
 interface EventItem { seq:number, action:string, afterStatus:State, actorLabel:string, createdAt:string, reason?:string }
 const actions: Record<string,string> = { SUBMIT:'提交预约', APPROVE:'审核通过', REJECT:'审核拒绝', EXPIRE:'预约过期',
@@ -73,6 +74,10 @@ async function submit() {
         </template>
         <button class="soft" @click="choose('CANCEL')">取消预约</button>
       </div>
+      <template v-if="process">
+        <hr>
+        <ApprovalFlow :flow="process" />
+      </template>
       <hr>
       <h3>订单时间轴</h3>
       <div class="timeline">
@@ -81,11 +86,6 @@ async function submit() {
           <p>{{ actions[e.action] || e.action }}{{ e.action === 'SUBMIT' ? ' · ¥' + order.total : '' }}{{ e.reason ? ' · ' + e.reason : '' }}</p>
         </div>
       </div>
-      <details v-if="process">
-        <summary>审批轨迹 · {{ process.currentNode ? '当前节点为管理员审批' : '已结束' }}</summary>
-        <p v-for="step in process.history" :key="step.node">{{ actions[step.node] }} · {{ step.handledBy || '系统' }} · {{ new Date(step.completedAt).toLocaleString('zh-CN') }}</p>
-        <span class="sub">流程实例 {{ process.instanceId }}</span>
-      </details>
     </section>
     <section class="box">
       <h3>价格快照</h3>

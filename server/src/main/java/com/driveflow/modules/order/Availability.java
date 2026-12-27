@@ -30,7 +30,7 @@ public class Availability {
 
     public void validate(LocalDate start, LocalDate end) {
         if (start == null || end == null || start.isBefore(today()) || !end.isAfter(start)
-                || end.isAfter(start.plusDays(90))) {
+                || end.getYear() > 9999 || end.isAfter(start.plusDays(90))) {
             throw new ResponseStatusException(BAD_REQUEST, "INVALID_DATES");
         }
     }

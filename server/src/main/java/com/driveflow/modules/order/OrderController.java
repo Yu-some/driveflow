@@ -13,7 +13,10 @@ import org.slf4j.MDC;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 @RestController
@@ -56,10 +59,14 @@ public class OrderController {
 
     @GetMapping({"/orders", "/{admin:admin}/orders"})
     public ApiResponse<Page<Order>> list(@AuthenticationPrincipal UserView actor,
+            @RequestParam Map<String, String> params,
             @PathVariable(required = false) String admin, @RequestParam(required = false) OrderStatus status,
             @RequestParam(required = false) String orderNo,
             @RequestParam(defaultValue = "1") @Min(1) @Max(1000000) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
+        if (!Set.of("status", "orderNo", "page", "size").containsAll(params.keySet())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "INVALID_FILTER");
+        }
         expiry.scan(admin == null ? Long.valueOf(actor.id()) : null, null);
         return ApiResponse.ok(orders.list(actor, admin != null, status, orderNo, page, size));
     }
