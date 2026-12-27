@@ -2,23 +2,268 @@
 <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>驭途 DriveFlow · 租车服务交互原型</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#142e33;background:#f7f8f5;font:15px/1.65 "Microsoft YaHei",sans-serif;--teal:#086956;--line:#dce4df}button,input,select,textarea{font:inherit;max-width:100%;color:inherit}button{cursor:pointer;border:0;border-radius:10px;background:transparent;padding:10px 16px;font-weight:600}button:hover{background:#e5eee8}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #ec9033}button:disabled{opacity:.45;cursor:not-allowed}button.go,.on{background:var(--teal);color:white}button.go:hover,.on:hover{background:#10483e}.soft{background:#e4f2eb;color:var(--teal)}.danger{color:#aa392b;background:#feebe4}.line{border:1px solid var(--line)}input,select,textarea{display:block;width:100%;background:white;border:1px solid #cddbd4;border-radius:9px;padding:10px 12px;min-height:46px}label{display:block;font-size:13px;color:#506568}label>*{margin-top:6px;font-size:15px;color:#102d31}
-header{background:white;border-bottom:1px solid var(--line)}.wrap{width:min(1240px,92%);margin:auto}.row,nav,.split{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.split{justify-content:space-between}nav{min-height:78px;gap:8px}nav button{font-size:14px}nav .active{color:var(--teal);box-shadow:inset 0 -3px var(--teal);border-radius:0}.brand{font:bold 24px Arial;letter-spacing:-1px;display:flex;align-items:center;gap:9px;margin-right:28px;padding:0}.brand span{font:700 20px "Microsoft YaHei"}.push{margin-left:auto}.sub{font-size:13px;color:#62747a}.sub button{font-size:13px;padding:5px 10px}main{padding-bottom:70px}h1,h2,h3,p{margin:0}h1{font-size:clamp(30px,3.4vw,54px);line-height:1.3;letter-spacing:-1.4px}h2{font-size:25px;line-height:1.4}h3{font-size:18px}p{color:#586e71}.hero{position:relative;isolation:isolate;background:#ddece6;border-radius:24px;overflow:hidden;padding:48px 5% 108px}.hero p{font-size:16px;margin:12px 0 20px}.hero .art{position:absolute;width:63%;right:-2%;bottom:0;z-index:-1}.hero .car{position:absolute;width:48%;right:3%;bottom:16%;z-index:-1}.eyebrow{font:bold 12px Arial;color:#0b6859;letter-spacing:2px;margin-bottom:14px}.filter,.box,article{background:white;border:1px solid var(--line);border-radius:18px;padding:24px}.filter{display:grid;grid-template-columns:1.3fr 1.3fr 1fr 1fr auto;gap:18px;align-items:end;margin:-58px 3% 36px;position:relative;box-shadow:0 14px 28px #22332f0b}.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}.two{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(300px,1fr);gap:24px;align-items:start}.cols{display:grid;grid-template-columns:1fr 1fr;gap:16px}.title{margin:26px 0 18px}.box>*+*,article>*+*{margin-top:16px}.picture{position:relative;overflow:hidden;padding:30px 7% 12px;border-radius:14px;background:linear-gradient(155deg,#f6f8f8,#e0e7e6)}.car{width:100%;display:block}.tag{font-size:12px;padding:4px 10px;border-radius:20px;background:#e2f2e8;color:#12684b;font-weight:bold;display:inline-block}.picture .tag{position:absolute;left:13px;top:12px;background:#fff}.price{font:bold 26px Arial;color:#056451}.num{font:bold 32px Arial;letter-spacing:-1px}.full{width:100%}article{padding:14px 14px 20px}article>.split{padding:0 6px}hr{border:0;border-top:1px solid var(--line);margin:16px 0}.note{border-radius:10px;background:#f2f6f1;padding:13px 16px;font-size:14px;color:#4b635d}.pad{padding:18px 0}.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:5px;text-align:center;font-size:13px}.cal span{padding:6px;border-radius:6px;background:#f5f8f5}.cal .taken{color:#9f5448;background:#f9e3dc;text-decoration:line-through}.cal .sel{background:#086956;color:white}.timeline{margin:18px 8px}.event{padding:0 0 24px 22px;border-left:2px solid #cde0d9;position:relative}.event:before{content:"";width:12px;height:12px;border-radius:50%;background:#0b705d;position:absolute;left:-7px;top:6px;outline:4px solid #e4f2eb}.event:last-child{border-color:transparent}.scroll{overflow:auto}table{border-collapse:collapse;width:100%;text-align:left;white-space:nowrap}td,th{padding:15px 10px;border-bottom:1px solid var(--line)}th{font-size:13px;color:#536864;background:#f6f8f7}td button{padding:6px 10px}dialog{border:none;border-radius:20px;padding:28px;width:min(500px,94%);color:inherit}dialog::backdrop{background:#071f2d75}dialog form>*+*{margin-top:18px}#toast{background:#132e31;color:white;position:fixed;bottom:24px;left:50%;transform:translateX(-50%);border-radius:12px;padding:12px 24px;z-index:5}#toast:empty{display:none}.empty{text-align:center;padding:55px 12px}.dark{background:#0b242c;color:#eefbf9}.dark header,.dark .box{background:#12343d;border-color:#2d4e54}.dark .sub,.dark p{color:#b1cacb}.dark button:hover,.dark .active{color:#7decce;background:#224750}.dark .num{color:#a4f4d3}.dark .brand svg{background:white;border-radius:9px}.bar{height:14px;border-radius:5px;background:#34545b;overflow:hidden}.bar i{display:block;height:100%;background:#7ee3c1}.chart{display:flex;align-items:end;gap:12px;height:215px;border-bottom:1px solid #568486}.chart div{flex:1;background:linear-gradient(#84ebc7,#278e88);position:relative;border-radius:6px 6px 0 0}.chart small{position:absolute;top:-23px;width:100%;text-align:center;color:#c5eee6}.tabs{display:flex;gap:6px;flex-wrap:wrap}.tabs button{font-size:14px}
-@media(max-width:950px){.grid,.filter{grid-template-columns:1fr 1fr}.hero{padding:32px 4% 120px}.hero .car{bottom:12%}.hero .art{width:65%}.two{grid-template-columns:1fr}.brand{margin:12px 0}.filter{margin:-20px 1% 25px}.push{margin-left:0}nav{gap:0}nav button{padding:9px}.dark .cols{grid-template-columns:1fr}}
-@media(max-width:640px){.grid,.cols{grid-template-columns:1fr}.hero{padding:24px 6% 48%}.hero .art{width:100%;height:58%;right:0}.hero .car{width:82%;bottom:5%;right:9%}.hero p{font-size:14px}.brand{width:100%}.filter,.box{padding:15px;gap:10px}.filter{grid-template-columns:repeat(2,minmax(0,1fr))}.filter button{grid-column:span 2}.filter input,.filter select{padding:8px 4px;font-size:13px}.cal span{padding:4px}.chart{gap:6px}.chart small{font-size:10px}.sub{font-size:12px}.title h2{font-size:21px}nav button{font-size:13px;padding:8px}}
+*{box-sizing:border-box}
+body{margin:0;background:#f5f8fe;color:#111e35;font:15px/1.55 "Microsoft YaHei",system-ui,sans-serif;--blue:#086bfa;--line:#e5ebf4;--soft:#e7f1ff;--muted:#53647e;--shadow:0 3px 14px #213e7810}
+button,input,select,textarea{font:inherit;max-width:100%;color:inherit}
+button,summary,select{cursor:pointer}
+button{border:0;background:transparent;border-radius:9px;padding:9px 16px;font-weight:600;transition:background .15s,color .15s}
+button:hover{background:var(--soft);color:var(--blue)}
+:focus-visible{outline:3px solid #ec9033;outline-offset:2px}
+button:disabled{opacity:.45;cursor:not-allowed}
+.go,.on{background:linear-gradient(115deg,#167bff,#0563f6);color:white}
+.go:hover,.on:hover{background:#0357de;color:white}
+.soft{color:#075ed5;background:var(--soft)}
+.danger{color:#b03626;background:#ffede9}
+.line{border:1px solid var(--line)}
+input,select,textarea{display:block;width:100%;background:white;border:1px solid #dbe3ed;border-radius:8px;padding:9px 12px;min-height:42px;min-width:0}
+label{display:block;font-size:13px;color:#45556f;min-width:0}
+label>*{margin-top:6px;font-size:15px;color:#10213d}
+.wrap{width:min(95%,1392px);margin:auto}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(33px,2.96vw,46px);font-weight:800;line-height:1.35;letter-spacing:1px;color:#0b2342}
+h1 em{font-style:normal;color:var(--blue)}
+h2{font-size:24px;line-height:1.4}
+h3{font-size:18px}
+p,.sub{color:var(--muted)}
+.sub{font-size:13px}
+.row,nav,.split{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.split{justify-content:space-between}
+header{background:white;box-shadow:0 2px 10px #224e8910;position:relative;z-index:4}
+nav{height:clamp(56px,4.2vw,68px);justify-content:space-between;flex-wrap:nowrap}
+nav button{font-size:15px;white-space:nowrap}
+nav .active,.sort .active{color:#005ddf;background:#e1eeff}
+.brand{display:flex;align-items:center;padding:0;gap:7px;font-size:22px;font-weight:800;letter-spacing:-.5px}
+.brand:hover{background:transparent}
+.brand small{font-size:13px;font-weight:500;color:#51617b;letter-spacing:0;margin-left:4px}
+.icon{display:inline-block;width:1.2em;height:1.2em;vertical-align:-.2em;flex-shrink:0}
+.brand .icon{color:var(--blue);width:37px;height:32px}
+.navlinks,.userbar,.account,.rent,.searchbtn,.checks,.service,.account summary,.category,.sort{display:flex;align-items:center}
+.navlinks{gap:clamp(6px,1.1vw,22px)}
+.navlinks button{padding:6px 19px;border-radius:12px}
+.userbar{gap:16px;justify-content:end;min-width:240px}
+.bell{position:relative;font-size:18px;padding:5px 9px}
+.bell i{background:#ff364c;position:absolute;border:2px solid white;border-radius:50%;width:11px;height:11px;right:7px;top:4px}
+.userbar:has(.bell)::before{content:'';width:1px;height:19px;background:#d5dce6;order:1}
+.account{position:relative;order:2}
+summary{list-style:none}
+summary::-webkit-details-marker{display:none}
+.account summary{gap:8px;font-weight:600;font-size:14px}
+.account summary>.icon{width:14px}
+.avatar{display:grid;place-items:center;background:linear-gradient(#459bff,#0060ee);border-radius:100%;width:28px;height:28px;color:white}
+.avatar svg{width:21px;height:21px}
+.menu{position:absolute;top:calc(100% + 15px);right:0;background:white;border-radius:12px;box-shadow:0 8px 36px #19395a24;border:1px solid var(--line);min-width:174px;padding:7px}
+.menu button{display:block;text-align:left;width:100%;font-size:14px;font-weight:500}
+.menu .icon{margin-right:9px}
+.menu button:last-child{border-top:1px solid var(--line);color:var(--blue)}
+.hero{position:relative;isolation:isolate;background:#e8f4ff;overflow:hidden;height:clamp(228px,18.1vw,280px)}
+.hero:before,.hero:after{position:absolute;inset:0;content:'';z-index:-1}
+.hero:before{background:url(images/coast.webp) no-repeat right center;background-size:75% 128%;background-position:right 103%}
+.hero:after{background:linear-gradient(90deg,#e5f2ff 0%,#e5f2ff 26%,#e5f2fff2 29%,#e5f2ff9c 41%,#e5f2ff00 58%),linear-gradient(0deg,#f5f8fe 0%,transparent 22%)}
+.hero .wrap{padding:clamp(20px,1.75vw,34px) 2.9%;position:relative;height:100%}
+.checks{gap:clamp(12px,1.3vw,23px);margin:clamp(10px,.9vw,16px) 0 clamp(16px,1.35vw,22px);color:#182e4a;font-size:clamp(14px,1.1vw,17px);font-weight:600}
+.checks .icon{color:#0b6cde;margin-right:6px;vertical-align:-.18em;width:1.1em}
+.rent,.searchbtn{justify-content:center;gap:10px;padding:9px 22px;font-size:15px}
+.pager{display:flex;position:absolute;left:25%;bottom:23%}
+.pager button{padding:8px 4px;background:none}
+.pager button:before{content:'';display:block;border-radius:8px;background:white;height:8px;width:8px;box-shadow:0 0 4px #87afe549}
+.pager button[aria-pressed=true]:before{width:21px;background:var(--blue)}
+.searchbar{background:white;box-shadow:0 5px 22px #24498619;border-radius:15px;display:grid;grid-template-columns:repeat(5,minmax(0,1fr)) minmax(115px,.78fr);gap:clamp(14px,2.6vw,46px);padding:12px 2.2% 14px;align-items:end;position:relative}
+.hero+.wrap .searchbar{margin-top:clamp(-54px,-3.6vw,-42px)}
+.searchbar label{font-size:14px;font-weight:700;color:#0c1a33}
+.searchbar select,.searchbar input,.more select{margin-top:3px;font-size:14px;font-weight:500;height:35px;min-height:0;padding:0 10px;color:#1a2b45}
+.searchbar input{font-family:Arial,"Microsoft YaHei",sans-serif}
+.searchbtn{margin-bottom:0;height:39px;padding:0 10px;gap:7px}
+.benefits{margin:13px 0 22px;background:linear-gradient(100deg,#edf5ff,#eff5ff,#edf5ff);display:grid;grid-template-columns:repeat(4,1fr);padding:10px 0;border-radius:12px}
+.service{justify-content:center;gap:12px}
+.service b{display:block;font-size:16px}
+.service small{display:block;font-size:13px;color:#465974}
+.glyph{display:grid;place-items:center;flex-shrink:0;color:#086cfa;font-size:20px;border-radius:50%;width:42px;height:42px;background:linear-gradient(125deg,#d1e8ff,#e7f0ff);box-shadow:inset 0 0 10px #247ded0c}
+.glyph svg{filter:drop-shadow(0 3px 3px #006eff24)}
+.layout{display:grid;grid-template-columns:clamp(133px,10.65vw,161px) minmax(0,1fr);gap:clamp(24px,3vw,46px);align-items:start}
+.side{display:grid;gap:4px;border-radius:12px;background:#f8faff;border:1px solid #e9eef6;box-shadow:0 2px 8px #354f6905}
+.category{gap:11px;font-size:14px;padding:9px 15px;font-weight:500;white-space:nowrap}
+.category.on{background:linear-gradient(105deg,#0067fc,#2689ff);font-weight:600}
+.category .icon{width:20px;height:20px}
+.fleet-head{display:flex;align-items:center;justify-content:space-between;margin:0 0 10px;min-height:32px}
+.fleet-head h2{font-size:21px}
+.sort{gap:5px}
+.sort button{font-size:13px;padding:4px 15px;border-radius:15px;font-weight:500}
+.sort button.active{background:#d8eaff;font-weight:700}
+.fleet{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px}
+.vehicle{background:white;box-shadow:var(--shadow);border-radius:13px;overflow:hidden;padding:0 5% 11px;min-width:0;transition:box-shadow .18s,transform .18s}
+.vehicle:hover{box-shadow:0 6px 22px #204a7e22;transform:translateY(-2px)}
+.photo{position:relative;overflow:hidden;border-radius:10px;aspect-ratio:2.01;background:#d7e6f8;display:block;width:100%}
+.photo:before{content:'';position:absolute;top:50%;left:0;width:100%;aspect-ratio:1.5;background:url(images/fleet.webp) var(--x) var(--y)/200% 300%;transform:translateY(-56%)}
+.vehicle .photo{margin:0 -5.55% 8px;width:111.1%;max-width:none;padding:0;aspect-ratio:2.06}
+.badge{position:absolute;top:7px;left:7px;background:#26b356;border-radius:7px;font-size:12px;padding:2px 8px;color:white;display:flex;gap:4px;align-items:center;font-weight:600}
+.badge .icon{width:14px}
+.vehicle .split{gap:2px}
+.vehicle h3{font-size:17px}
+.heart{color:#98a8c1;font-size:18px;padding:3px;display:grid;place-items:center}
+.heart[aria-pressed=true]{color:#fc425e}
+.heart[aria-pressed=true] svg{fill:currentColor}
+.vehicle p,.vehicle small{color:#435573;font-size:13px}
+.vehicle p{margin:1px 0 9px}
+.price{color:#ff3649;font:bold 23px Arial}
+.vehicle .go{margin-top:9px;display:block;width:100%;padding:6px 0;border-radius:8px}
+.more{display:flex;gap:20px;align-items:end;margin:20px 0;flex-wrap:wrap}
+.more label{width:145px}
+.more select{height:36px}
+.more button{font-size:14px}
+.allcars{text-align:center;margin-top:20px}
+footer{margin-top:38px;border-top:1px solid var(--line);padding:14px 0 28px}
+footer button{padding:6px;font-size:13px}
+.faq summary, .box summary{font-weight:600;color:var(--blue)}
+.box summary:after{content:" ＋"}
+.box details[open]>summary:after{content:" −"}
+.faq p{margin-top:10px}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
+.box{background:white;border:1px solid var(--line);border-radius:15px;padding:24px;box-shadow:var(--shadow);min-width:0}
+.box .photo{margin-bottom:16px}
+.two{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(320px,1fr);gap:24px;align-items:start}
+.cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.title{margin:26px 0 18px}
+.box>*+*{margin-top:16px}
+.full{width:100%}
+hr{border:0;border-top:1px solid var(--line);margin:16px 0}
+.note{border-radius:10px;background:#eff5ff;padding:13px 16px;font-size:14px;color:#435573}
+.pad{padding:18px 0}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:5px;text-align:center;font-size:13px}
+.cal span{padding:6px;border-radius:6px;background:#eff4fb}
+.cal .taken{color:#9f5448;background:#f9e3dc;text-decoration:line-through}
+.cal .sel{background:var(--blue);color:white}
+.timeline{margin:18px 8px}
+.event{padding:0 0 24px 22px;border-left:2px solid #d1e3ff;position:relative}
+.event:before{content:"";width:12px;height:12px;border-radius:50%;background:var(--blue);position:absolute;left:-7px;top:6px;outline:4px solid #e8f0ff}
+.event:last-child{border-color:transparent}
+.scroll{overflow:auto}
+table{border-collapse:collapse;width:100%;text-align:left;white-space:nowrap}
+td,th{padding:15px 10px;border-bottom:1px solid var(--line)}
+th{font-size:13px;color:#536864;background:#f6f8f7}
+td button{padding:6px 10px}
+dialog{border:none;border-radius:20px;padding:28px;width:min(500px,94%);color:inherit}
+dialog::backdrop{background:#071f2d75}
+dialog form>*+*{margin-top:18px}
+#toast{background:#132e31;color:white;position:fixed;bottom:24px;left:50%;transform:translateX(-50%);border-radius:12px;padding:12px 24px;z-index:5}
+#toast:empty{display:none}
+.empty{text-align:center;padding:55px 12px}
+.dark{background:#0b1831;color:#eefbf9}
+.dark header,.dark .box{background:#12294b;border-color:#2d4e54}
+.dark .sub,.dark p{color:#b1cacb}
+.dark button:hover,.dark .active{color:#7decce;background:#224750}
+.dark .num{color:#96ccff}
+.dark .brand svg{background:white;border-radius:9px}
+.bar{height:14px;border-radius:5px;background:#34545b;overflow:hidden}
+.bar i{display:block;height:100%;background:#4192ff}
+.chart{display:flex;align-items:end;gap:12px;height:215px;border-bottom:1px solid #568486}
+.chart div{flex:1;background:linear-gradient(#86d6ff,#1374fa);position:relative;border-radius:6px 6px 0 0}
+.chart small{position:absolute;top:-23px;width:100%;text-align:center;color:#c5eee6}
+.tabs{display:flex;gap:6px;flex-wrap:wrap}
+.tabs button{font-size:14px}
+.tag{background:#e5f8ef;color:#0b7949;padding:4px 11px;border-radius:20px;font-size:13px;font-weight:bold}
+.dark nav .active{background:#26519b;color:white}
+.dark .brand small{color:#c1ddff}
+.dark .brand .icon{background:transparent;color:#65a6fa}
+.dark footer{border-color:#31547d}
+.dark dialog{color:#15223d}
+#toast{width:max-content;max-width:90%;text-align:center}
+@media(min-width:1550px){
+ .hero:before{background-size:1200px 128%;background-position:calc(50% + 180px) 103%}
+ .hero:after{background:linear-gradient(90deg,#e5f2ff calc(50% - 415px),transparent calc(50% + 120px),transparent calc(50% + 655px),#e5f2ff calc(50% + 777px)),linear-gradient(0deg,#f5f8fe,transparent 19%)}
+}
+@media(max-width:1160px){
+ nav .userbar{min-width:initial}.navlinks button{padding:7px 13px}
+ .hero:before{background-size:78% 120%;background-position:right 110%}
+ .hero .wrap{padding-left:2%}.checks{gap:10px}
+ .fleet{gap:12px}.layout{gap:20px}.vehicle p{font-size:12px}.vehicle h3{font-size:16px}
+}
+@media(max-width:1000px){
+ .brand small{display:none}.navlinks{gap:3px}.navlinks button{font-size:14px;padding:7px 10px}
+ .searchbar{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 20px}
+ .service{gap:7px}.service b{font-size:14px}.service small{font-size:12px}
+ .hero:before{background-size:89% 110%;background-position:right 115%}
+ .hero:after{background:linear-gradient(90deg,#e5f2ff 26%,#e5f2ffbc 45%,transparent 63%),linear-gradient(0deg,#f5f8fe,transparent 19%)}
+ .fleet{grid-template-columns:repeat(3,minmax(0,1fr))}.grid,.two{grid-template-columns:1fr}.userbar{gap:9px}
+ .layout{display:block}.side{display:flex;gap:5px;margin-bottom:15px;overflow:auto;border:none;background:none;box-shadow:none}
+ .category{flex:1;justify-content:center;padding:8px;gap:6px}.category:not(.on){background:white}
+}
+@media(max-width:800px){
+ .fleet{grid-template-columns:repeat(2,minmax(0,1fr))}
+ nav{flex-wrap:wrap;height:auto;gap:6px;padding:9px 0 7px}.navlinks{order:3;width:100%;justify-content:space-between}
+ .navlinks button{flex:1;padding:5px;font-size:13px}.brand{font-size:20px}
+ .hero:before{background-size:95% 100%;background-position:right 0}
+ .hero:after{background:linear-gradient(90deg,#e5f2ff 15%,#e5f2ffdd 40%,transparent 62%),linear-gradient(0deg,#f5f8fe 10%,transparent 33%)}
+ .checks{display:grid;grid-template-columns:auto auto;width:max-content;font-size:13px;gap:4px 12px;margin:8px 0 13px}
+ h1{font-size:27px}.rent{font-size:14px;padding:7px 17px}.pager{left:29%;bottom:20%}
+ .benefits{grid-template-columns:repeat(2,1fr);gap:12px 3%;padding:13px 5%;margin-bottom:16px}.service{justify-content:start}
+ .more{gap:10px}.more label{width:135px}
+}
+@media(max-width:600px){
+ .wrap{width:93%}.navlinks button{padding:5px 3px;font-size:12px}.userbar button{font-size:13px}.userbar .bell{font-size:16px}
+ .account summary{font-size:13px;gap:4px}.avatar{height:24px;width:24px}
+ .hero{height:clamp(242px,60vw,300px)}
+ .hero:before{background-size:140% auto;background-position:100% calc(100% - 14px)}
+ .hero:after{background:linear-gradient(180deg,#e3f2ff 28%,#e3f2ffcf 33%,transparent 54%,transparent 75%,#f5f8fe 92%),linear-gradient(90deg,#e4f3ff7d,transparent 58%)}
+ .hero .wrap{padding:15px 0}.checks{display:flex;font-size:11px;gap:9px}.checks .icon{margin-right:2px}
+ .rent{font-size:12px;padding:7px 14px}.pager{left:0;bottom:20%}
+ .searchbar{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;padding:12px 14px}
+ .searchbar label{font-size:12px}.searchbar select,.searchbar input{padding:0 6px;font-size:13px;width:100%}
+ .searchbtn{height:35px;font-size:14px}.category{font-size:13px}.category .icon{display:none}
+ .fleet-head h2{font-size:17px}.sort{gap:0}.sort button{font-size:11px;padding:4px 6px}.fleet{gap:11px}
+ .vehicle .photo{aspect-ratio:1.7;margin-bottom:6px}.vehicle .photo:before{transform:translateY(-53%)}
+ .badge{font-size:10px;top:4px;left:4px;padding:1px 5px}.badge .icon{width:10px}
+ .vehicle h3{font-size:15px}.vehicle p{font-size:11px;margin-bottom:4px}
+ .heart{font-size:16px}.vehicle .go{font-size:13px;margin-top:6px}.price{font-size:20px}
+ .service small{font-size:10px}.service b{font-size:13px}.glyph{width:32px;height:32px;font-size:16px}
+ .benefits{padding:11px 3%;gap:10px 1%}.cols,.more{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+ .more label{width:auto}.more button{padding:6px;font-size:13px}.box{padding:14px}.chart{gap:6px}.chart small{font-size:10px}
+ .title h2{font-size:20px}.cal span{padding:4px 0}.sub{font-size:12px}.box .split{overflow-wrap:anywhere}
+ .cols input{font-size:13px;padding:5px}.dark .cols{grid-template-columns:1fr}footer{margin-top:20px}.tabs button{padding:6px 10px}
+}
+@media(max-width:365px){.checks{gap:5px;font-size:10px}.sort button{font-size:10px;padding:4px}.vehicle p{font-size:10px}.service small{font-size:9px}.hero:before{background-size:150% auto}.navlinks button{font-size:11px}}
+
 </style>
 <header><nav id="nav" class="wrap"></nav></header>
-<main class="wrap"><div class="split sub" style="padding:10px 0"><span>交互原型　·　虚构数据　·　演示日 2027-01-04</span><button onclick="resetDemo()">↺ 恢复初始场景</button></div><div id="app"></div></main>
+<main id="app"></main>
+<footer class="wrap sub split"><span>驭途出行　·　交互原型　·　虚构数据　·　演示日 2027-01-04</span>
+<div><button onclick="go('orders')">我的订单</button><button onclick="go('ops')">门店工作台</button><button onclick="resetDemo()">恢复初始场景</button></div></footer>
 <dialog id="modal"></dialog><div id="toast" role="status"></div>
 <script>
 const $=id=>document.getElementById(id), app=$('app'), modal=$('modal');
-let serial=0;
-function car(c){
-let id='p'+serial++, wheel=x=>'<g transform="translate('+x+' 193)"><circle r="51" fill="#17252c"/><circle r="45" fill="#111a20" stroke="#36464d" stroke-width="3"/><circle r="35" fill="#25333b" stroke="#b6c3c6" stroke-width="4"/>'+Array.from({length:10},(_,a)=>'<path d="M-4 0L-8 -34H2L5 0" fill="#cbd4d5" transform="rotate('+a*36+')"/>').join('')+'<circle r="10" fill="#45565b" stroke="#e0e9e7" stroke-width="3"/></g>';
-let suv=c.type==='SUV',roof=suv?'M128 106 Q157 29 183 26 Q358 8 438 32 L555 110':'M120 111 Q201 55 272 39 Q385 12 467 57 L556 111';
-return '<svg class="car" aria-label="'+c.name+'" viewBox="0 0 760 270"><defs><linearGradient id="'+id+'" x2="0" y2="1"><stop stop-color="#fff"/><stop offset=".25" stop-color="'+c.color+'"/><stop offset=".52" stop-color="'+c.color+'"/><stop offset="1" stop-color="#273c45"/></linearGradient></defs><ellipse cx="380" cy="235" rx="358" ry="15" fill="#112433" opacity=".18"/><path fill="url(#'+id+')" stroke="#263f45" stroke-width="2" d="'+roof+' Q674 113 714 142 L737 181 L730 209 L655 217 H85 L32 199 L40 130 Q51 110 126 103 Z"/><path d="'+roof+' L130 113Z" fill="#18323d" stroke="'+c.color+'" stroke-width="9"/><path fill="#759596" opacity=".56" d="'+(suv?'M166 96L198 35L328 29L319 95ZM350 30L433 42L513 96H350Z':'M174 100Q245 47 340 43L327 96ZM360 42Q435 39 516 96H353Z')+'"/><path d="M50 139Q373 120 704 151L524 152L255 164Z" fill="#fff" opacity=".34"/><path d="M220 111L235 190L487 194L518 115M348 111L348 192M45 189L78 195M252 204H497M673 203H725" fill="none" stroke="#112d35" stroke-width="3" opacity=".55"/><path d="M240 130H274M369 128H403M495 105L479 89L508 89L524 108" fill="#122e36" stroke="#183137" stroke-width="6" stroke-linecap="round"/><path d="M42 125L127 128L103 140H40Z" fill="#b04035"/><path d="M633 133L706 143L718 158L665 152Z" fill="#fff9d6"/><path d="M688 172H729L734 191H702Z" fill="#20353d"/>'+[157,591].map(x=>'<path d="M'+(x-59)+' 211a60 67 0 1 1 118 0" fill="#142129" stroke="#2c4246" stroke-width="4"/>'+wheel(x)).join('')+'</svg>'}
-const art='<svg class="art" viewBox="0 0 840 420" preserveAspectRatio="none"><defs><linearGradient id="sky"><stop stop-color="#ddece6"/><stop offset="1" stop-color="#a6d4ce"/></linearGradient><linearGradient id="fade"><stop stop-color="#ddece6"/><stop offset=".38" stop-color="#ddece6" stop-opacity="0"/></linearGradient></defs><path fill="url(#sky)" d="M0 0H840V420H0Z"/><circle cx="599" cy="137" r="102" fill="#ffe4ae"/><path fill="#9ac4be" d="M0 207L250 103L353 169L437 112L554 180L699 88L840 130V420H0Z"/><path fill="#6faaa5" d="M0 223L260 160L497 209L686 157L840 187V420H0Z"/><path fill="#337b74" d="M0 240Q350 280 840 169V420H0Z"/><path fill="#e6dbc1" d="M0 305L840 262V420H0Z"/><path fill="#a2b7ac" d="M0 330L840 274V375L0 392Z"/><path stroke="white" stroke-width="4" stroke-dasharray="115 87" d="M0 369L840 332"/><path fill="url(#fade)" d="M0 0H840V420H0Z"/></svg>';
-const cars=[['青屿 S7','SUV',300,'#68b5a5','远山'],['逐光 E5','轿车',230,'#ebad60','逐光'],['远川 X9','SUV',420,'#8eadd4','远山'],['白沙 03','轿车',180,'#dbdeda','逐光'],['微澜 GT','轿车',360,'#cb7160','微澜'],['林境 R6','SUV',260,'#abb8a4','微澜']].map(([name,type,price,color,brand],i)=>({name,type,price,color,brand,id:i,live:i!==5}));
+const paths={
+  car:'M2 16v-4l2-2 3-5h10l3 5 2 2v4h-2m-4 0H8m-4 0H2m2-6h16 M8 16a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M20 16a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
+  logo:'M1 15v-3l2-2 4-4h9l4 5 3 1v5h-2m-5 0H8m-5 0H1m4-6h15 M8 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0 M21 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0',
+  van:'M2 17V6h14l5 6v5h-2M15 17H8m-4 0H2 M3 12h18M14 6v6M8 6v6 M8 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0M19 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
+  grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  search:'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0M16 16l6 6',
+  bell:'M4 17h16l-2-4V9a6 6 0 0 0-12 0v4zM10 20q2 3 4 0M12 2v1',
+  person:'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21a8 7 0 0 1 16 0',
+  down:'M5 9l7 7 7-7',arrow:'M3 12h17m-6-7 7 7-7 7',
+  check:'M21 11v1a9 9 0 1 1-5-8M8 11l4 4 9-10',
+  heart:'M12 21C9 18 2 14 2 8.5 2 3 9 1 12 6c3-5 10-3 10 2.5C22 14 15 18 12 21Z',
+  shield:'M12 2l9 4v6q0 6-9 10-9-4-9-10V6Z M8 12l3 3 5-6',
+  tag:'M3 12 13 2h8v9L11 21zM17 6h.1M9 11l4 4',
+  bolt:'M14 2 4 14h7l-1 8 10-13h-7z',
+  support:'M3 15v-4a9 9 0 0 1 18 0v5q0 5-7 5h-2M3 12h4v6H4l-1-2zm18 0h-4v6h3l1-2z',
+  order:'M5 3h14v19l-3-2-4 2-4-2-3 2zM9 8h6M9 12h6M9 16h3'
+}
+const icon=k=>'<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="'+paths[k]+'"/></svg>'
+const categories=['全部车型','经济型','舒适型','SUV','商务型','新能源']
+const cars=[
+  ['青屿 S7','SUV',300,'远山','SUV',5,'1.5T'],
+  ['逐光 E5','轿车',230,'逐光','舒适型',5,'2.0T'],
+  ['远川 X9','SUV',420,'远山','SUV',7,'2.0T'],
+  ['白沙 03','轿车',180,'逐光','经济型',5,'1.2T'],
+  ['微澜 GT','轿车',360,'微澜','新能源',5,'纯电'],
+  ['林境 R6','MPV',260,'微澜','商务型',7,'混动']
+].map(([name,type,price,brand,category,seats,engine],id)=>({name,type,price,brand,category,seats,engine,id,live:true}))
+let sort=0,savedOnly=false,slide=0
+const favorites=new Set()
+function car(c,card=false){
+  const pos='style="--x:'+((c.id%2)*100)+'%;--y:'+(Math.floor(c.id/2)*50)+'%"'
+  if(!card)return '<div class="photo" role="img" aria-label="'+c.name+'" '+pos+'></div>'
+  return '<button class="photo" '+pos+' aria-label="查看'+c.name+'详情" onclick="openCar('+c.id+')"><span class="badge">'+icon('check')+'可租</span></button>'
+}
 const fmt=n=>'¥'+Number(n).toFixed(2),today='2027-01-04',datePlus=(d,i)=>new Date(Date.parse(d)+86400000*i).toISOString().slice(0,10),duration=(s,e)=>Math.round((Date.parse(e)-Date.parse(s))/86400000);
 const escapeText=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 let orders=[],messages=[],start=today,end='2027-01-11',type='',brand='',limit=9999,focusId=0,page='home',admin=false,week=120,rate=90,version=1,who='林舟',active=true,news='周末出发指南',visible=true,filter='',timer;
@@ -31,23 +276,142 @@ function quote(c,s=start,e=end){let n=duration(s,e),days=[],sum=0;if(!Number.isI
 for(let i=0;i<n;i++){let date=datePlus(s,i),isWeekend=[6,0].includes(new Date(date).getUTCDay()),amount=Math.round(c.price*100*(isWeekend?week:100)/100);sum+=amount;days.push({date,isWeekend,amount:amount/100})}
 let pct=n>=30?80:n>=7?rate:n>=3?95:100;return {n,days,pct,sum:sum/100,total:Math.round(sum*pct/100)/100,base:c.price,version}}
 function taken(id,s=start,e=end){return orders.some(o=>o.id===id&&['待审核','待取车','在租'].includes(o.state)&&o.s<e&&s<o.e)}
-function go(p){page=p;if(p==='ops'||p==='stats'||p==='manage')admin=true;if(['home','list','orders','messages','detail','profile','news'].includes(p))admin=false;draw();scrollTo(0,0)}
+function go(p){
+  clearTimeout(timer);$('toast').textContent=''
+  if(p!=='trace') admin=['ops','stats','manage'].includes(p)
+  if(p==='home'){type=brand='';savedOnly=false;limit=9999;sort=0}
+  if(p==='orders'||p==='ops')filter=''
+  page=p;draw();scrollTo(0,0)
+}
+document.addEventListener('click',e=>{
+  if(!e.target.closest('.account'))document.querySelector('.account')?.removeAttribute('open')
+})
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape')document.querySelector('.account')?.removeAttribute('open')
+})
 function draw(){
-document.body.className=page==='stats'?'dark':'';
-let items=admin?[['ops','业务工作台'],['manage','运营管理'],['stats','数据大屏']]:[['home','首页'],['list','选车租车'],['orders','我的订单'],['messages','消息'+(messages.filter(x=>!x.read).length?' · '+messages.filter(x=>!x.read).length:'')],['news','资讯']];
-$('nav').innerHTML='<button class="brand" onclick="go(\'home\')"><svg width="42" height="42" viewBox="0 0 42 42"><rect width="42" height="42" rx="13" fill="#086956"/><path fill="#d4f9be" d="M6 30L18 10H34L29 17H22L20 21H27L22 28H16L15 30Z"/></svg>DriveFlow <span>驭途</span></button>'+items.map(([p,t])=>link(t,p,p===page?'active':'')).join('')+'<span class="push"></span>'+(admin?'':link(escapeText(who),'profile',''))+link(admin?'切换至用户端':'切换至管理端',admin?'home':'ops','line');
-app.innerHTML=({home:catalog,list:catalog,detail:details,orders:desk,ops:desk,trace:trace,manage:manage,stats:stats,messages:inbox,profile:profile,news:newsPage})[page]()}
-function search(){let s=$('start').value,e=$('end').value;if(!quote(cars[0],s,e))return toast('请选择从演示日起 1 至 90 天的有效租期');start=s;end=e;type=$('type').value;limit=Number($('limit').value);go('list')}
+  document.body.className=page==='stats'?'dark':''
+  const items=admin?[['ops','业务工作台'],['manage','运营管理'],['stats','数据大屏']]:
+    [['home','首页'],['list','车辆租赁'],['offers','优惠活动'],['news','新闻资讯'],['help','帮助中心']]
+  const unread=messages.filter(x=>!x.read).length
+  const current=page==='detail'?'list':page
+  const logo=link(icon('logo')+'驭途出行<small>汽车租赁服务平台</small>','home','brand')
+  const links=items.map(([p,t])=>link(t,p,current===p?'active':'')).join('')
+  const user=`<button class="bell" aria-label="站内消息，${unread} 条未读" onclick="go('messages')">${icon('bell')}${unread?'<i></i>':''}</button>
+    <details class="account"><summary><span class="avatar">${icon('person')}</span>个人中心${icon('down')}</summary>
+      <div class="menu">${link(icon('person')+escapeText(who),'profile','')}
+      ${link(icon('order')+'我的订单','orders','')}
+      ${btn(icon('heart')+'我的收藏','showSaved()','')}
+      ${link(icon('grid')+'切换至管理端','ops','')}</div>
+    </details>`
+  $('nav').innerHTML=logo+'<div class="navlinks">'+links+'</div><div class="userbar">'+(admin?link('切换至用户端','home','line'):user)+'</div>'
+  const content=({home:catalog,list:catalog,detail:details,orders:desk,ops:desk,trace,manage,stats,messages:inbox,profile,news:newsPage,offers,help})[page]()
+  app.innerHTML=page==='home'?content:'<div class="wrap">'+content+'</div>'
+}
+function readFilters(){
+  const s=$('start').value,e=$('end').value
+  if(!quote(cars[0],s,e)){toast('请选择从演示日起 1 至 90 天的有效租期');return false}
+  start=s;end=e;type=$('type').value
+  brand=$('brand')?.value||''; limit=Number($('limit')?.value||9999)
+  return true
+}
+function search(){if(readFilters())go('list')}
+app.addEventListener('change',e=>{
+  if(e.target.matches('#brand,#limit,#type')&&readFilters())draw()
+})
+function openCar(id){
+  if(!readFilters())return
+  if(taken(id)||!cars[id].live){draw();return toast('该时段不可租，请选择其他车辆')}
+  choose(id)
+}
+function setCategory(i){
+  if(!readFilters())return
+  type=i?categories[i]:''
+  draw()
+}
+function sortCars(i){if(readFilters()){sort=i;draw()}}
+function clearFilters(){
+  type=brand='';limit=9999;savedOnly=false;sort=0;draw()
+}
+function showSaved(){
+  type=brand='';limit=9999;savedOnly=true;go('list')
+}
+function favorite(id,el){
+  if(favorites.has(id))favorites.delete(id)
+  else favorites.add(id)
+  el.setAttribute('aria-pressed',favorites.has(id))
+  if(savedOnly)draw()
+  toast(favorites.has(id)?'已加入我的收藏':'已取消收藏')
+}
+function offers(){
+  return title('优惠活动',link('查看可租车辆','list','go'))+
+    '<div class="grid">'+[[3,95],[7,rate],[30,80]].map(([n,r])=>box(tag('长租优惠')+'<h2>租满 '+n+' 天</h2><div class="price">'+(r===100?'原价':(r%10?r:r/10)+' 折')+'</div><p>按整个租期的逐日合计计算。</p>')).join('')+'</div><p class="note pad">仅取满足条件的最高天数档，不叠加。周末按基础日租的 '+week+'% 计费，确认预约后保留原价。</p>'
+}
+function help(){
+  const faqs=[
+    ['可以异地还车吗？','当前只提供天津中心店同店取还。选好租期后，系统会列出可用车辆。'],
+    ['如何查看审核进度？','进入个人中心的“我的订单”，打开订单时间轴。通过和拒绝的通知也会出现在右上角的消息中心。'],
+    ['如何计费和取消预约？','含取车日，不含归还日。出车前可在订单中填写原因取消。提前归还按原租金结算，逾期按下单时的基础日租逐日补收。'],
+    ['怎样体验门店审批？','从个人中心切换至管理端，在业务工作台办理订单。演示使用虚构数据，刷新会重置当前场景。']
+  ]
+  return title('帮助中心',link('我的订单','orders'))+box(faqs.map(([q,a])=>'<details class="faq"><summary>'+q+'</summary><p>'+a+'</p></details>').join(''))
+}
+function setSlide(i){slide=i;document.querySelector('.hero').outerHTML=banner()}
+function banner(){
+  const slides=[['随心租车','畅行无忧','立即租车','list'],['长租优惠','轻松出发','查看优惠','offers'],['行程进度','全程可查','我的订单','orders']]
+  const [first,second,cta,target]=slides[slide]
+  const points=['车型丰富','价格透明','安全可靠','全程可追溯']
+  return `<section class="hero"><div class="wrap">
+    <h1>${first} · <em>${second}</em></h1>
+    <div class="checks">${points.map(s=>'<span>'+icon('check')+s+'</span>').join('')}</div>
+    ${btn(cta+icon('arrow'),target==='list'?'search()':"go('"+target+"')",'go rent')}
+    <div class="pager">${slides.map(([label],i)=>'<button aria-pressed="'+(slide===i)+'" aria-label="'+label+'" onclick="setSlide('+i+')"></button>').join('')}</div>
+    </div></section>`
+}
+function searchbar(){
+  const loc=[['TJ','天津中心店']]
+  return `<form class="searchbar" onsubmit="event.preventDefault();search()">
+    ${select('取车地点','pickup',loc,'TJ')}${select('还车地点','dropoff',loc,'TJ')}${fields()}
+    ${select('车型','type',categories.map((s,i)=>[i?s:'',s]),type)}
+    <button class="go searchbtn">${icon('search')}查询车辆</button></form>`
+}
+function benefits(){
+  const items=[['shield','全程可追溯','订单状态实时跟踪'],['tag','灵活计价','周末价 / 长租优惠'],['bolt','快速审核','在线预约 · 高效处理'],['support','贴心服务','取还车与费用指引']]
+  return '<div class="benefits">'+items.map(([k,t,d])=>`<div class="service"><span class="glyph">${icon(k)}</span><div><b>${t}</b><small>${d}</small></div></div>`).join('')+'</div>'
+}
+function card(c){
+  return `<article class="vehicle">${car(c,true)}
+    <div class="split"><h3>${c.name}</h3>
+    <button class="heart" aria-label="收藏${c.name}" aria-pressed="${favorites.has(c.id)}" onclick="favorite(${c.id},this)">${icon('heart')}</button></div>
+    <p>${c.category} · ${c.seats}座 · ${c.engine}</p>
+    <div><span class="price">¥${c.price}</span><small> / 天</small></div>
+    ${btn('立即租车','openCar('+c.id+')','go')}</article>`
+}
 function select(t,id,list,v){return '<label>'+t+'<select id="'+id+'">'+list.map(([k,x])=>'<option value="'+k+'" '+(v==k?'selected':'')+'>'+x+'</option>').join('')+'</select></label>'}
-function fields(){return field('取车日期','start',start,'date','min="'+today+'"')+field('归还日期','end',end,'date','min="'+datePlus(today,1)+'"')}
+function fields(){return field('取车日期','start',start,'date','min="'+today+'"')+field('还车日期','end',end,'date','min="'+datePlus(today,1)+'"')}
 function catalog(){
-const home=page==='home',cs=cars.filter(c=>c.live&&(!type||type===c.type)&&c.price<=limit&&(!brand||c.brand===brand)&&!taken(c.id));
-return (home?'<section class="hero">'+art+car(cars[0])+'<div class="eyebrow">DRIVEFLOW　/　城市与远方</div><h1>下一站，随心出发</h1><p>按天选车，提前看清每一笔费用。</p>'+btn('探索青屿 S7　↗','choose(0)','go')+'</section>':title('找到适合这段旅程的车',link('返回首页','home')))+'<section class="filter" '+(!home?'style="margin:0 0 20px"':'')+'>'+fields()+select('车型','type',[['','全部车型'],['SUV','SUV'],['轿车','轿车']],type)+select('基础日租上限','limit',[[9999,'不限'],[200,'¥200'],[300,'¥300'],[400,'¥400']],limit)+btn('查找可用车辆','search()','go')+'</section>'+title(home?'精选车辆':'可租车辆 · '+cs.length,home?link('查看全部　→','list',''):'<div class="tabs">'+['','远山','逐光','微澜'].map(x=>btn(x||'全部品牌',"brand='"+x+"';draw()",x===brand?'on':'')).join('')+'</div>')+
-'<div class="grid">'+cs.slice(0,home?3:9).map(c=>'<article><div class="picture">'+tag(c.type)+car(c)+'</div>'+split('<h3>'+c.name+'</h3>','<span class="price">¥'+c.price+'</span> / 天')+split('<span class="sub">'+c.brand+' · 自动挡 · 5 座</span>',btn('查看详情','choose('+c.id+')'))+'</article>').join('')+'</div>'+(!cs.length?empty('这段时间暂无可用车，请调整日期、车型或预算。'+btn('清除筛选',"type=brand='';limit=9999;draw()")):'')+(visible&&home?title('出行资讯')+box(split(escapeText(news),link('阅读','news'))):'')}
+  const home=page==='home'
+  const cs=cars.filter(c=>c.live&&(!type||type===c.category)&&c.price<=limit&&(!brand||c.brand===brand)&&!taken(c.id)&&(!savedOnly||favorites.has(c.id)))
+  if(sort)cs.sort((a,b)=>(a.price-b.price)*(sort===1?1:-1))
+  const extra=home?benefits():'<div class="more">'+
+    select('品牌','brand',[['','全部品牌'],['远山','远山'],['逐光','逐光'],['微澜','微澜']],brand)+
+    select('基础日租上限','limit',[[9999,'不限'],[200,'¥200'],[300,'¥300'],[400,'¥400']],limit)+
+    btn('仅看收藏','if(readFilters()){savedOnly=!savedOnly;draw()}',savedOnly?'on':'line')+btn('清除筛选','clearFilters()','soft')+'</div>'
+  const side=categories.map((s,i)=>btn(icon(['grid','car','car','car','van','bolt'][i])+s,'setCategory('+i+')','category'+(type===(i?s:'')?' on':''))).join('')
+  const sorts=['综合排序','价格从低到高','价格从高到低'].map((s,i)=>btn(s,'sortCars('+i+')',i===sort?'active':'')).join('')
+  const heading=home?'热门车型':(savedOnly?'收藏可租':'可租车辆')+' · '+cs.length
+  const results=cs.length?'<div class="fleet">'+cs.slice(0,home?4:cs.length).map(card).join('')+'</div>':
+    box(empty((savedOnly?'暂无符合当前条件的收藏车辆。':'暂无可租车辆，请调整日期或筛选条件。')+btn('清除筛选','clearFilters()')))
+  return (home?banner()+'<div class="wrap">':title('车辆租赁',link('返回首页','home')))+searchbar()+extra+
+    `<div class="layout"><aside class="side">${side}</aside>
+      <section><div class="fleet-head"><h2>${heading}</h2><div class="sort">${sorts}</div></div>
+      ${results}${home&&cs.length>4?'<div class="allcars">'+btn('查看全部车辆 '+icon('arrow'),'search()','soft')+'</div>':''}</section></div>`+
+    (home?'</div>':'')
+}
 function choose(i){focusId=i;go('detail')}
 function bill(q){return split('日租合计 · '+q.n+' 天',fmt(q.sum))+split('长租优惠 · '+q.pct+'%', '− '+fmt(q.sum-q.total))+'<details><summary>逐日明细 · 计价版本 V'+q.version+'</summary>'+q.days.map(d=>split(d.date+(d.isWeekend?' 周末':''),fmt(d.amount))).join('')+'</details><hr>'+split('租金合计','<span class="price">'+fmt(q.total)+'</span>')}
 function details(){let c=cars[focusId],q=quote(c),busy=taken(c.id);
-return title(c.name,link('← 返回选车','list'))+'<div class="two">'+box('<div class="picture">'+car(c)+'</div>'+split(c.brand+'　'+c.type+'　自动挡　5 座','基础日租 ¥'+c.price)+'<h3>可用日历</h3><p class="sub">选中区间为绿色，划线日期已占用。归还日不计费。</p><div class="cal">'+Array.from({length:21},(_,i)=>{let d=datePlus(start,i);return '<span class="'+(taken(c.id,d,datePlus(d,1))?'taken':d<end?'sel':'')+'">'+d.slice(5)+'</span>'}).join('')+'</div>')+box('<h3>确认行程</h3><div class="cols">'+fields()+'</div>'+btn('更新日期与报价','reprice()','soft full')+bill(q)+'<p class="note">取还车地点均为天津中心店。提前归还按原租金结算，超期按原基础日租补收。</p>'+(busy?'<p class="danger">时段已占用，请修改日期。</p>':btn('预约这辆车','reserve()','go full')) )+'</div>'}
+return title(c.name,link('← 返回选车','list'))+'<div class="two">'+box(car(c)+split(c.brand+'　'+c.type+'　自动挡　'+c.seats+' 座','基础日租 ¥'+c.price)+'<h3>可用日历</h3><p class="sub">选中区间为蓝色，划线日期已占用。归还日不计费。</p><div class="cal">'+Array.from({length:21},(_,i)=>{let d=datePlus(start,i);return '<span class="'+(taken(c.id,d,datePlus(d,1))?'taken':d<end?'sel':'')+'">'+d.slice(5)+'</span>'}).join('')+'</div>')+box('<h3>确认行程</h3><div class="cols">'+fields()+'</div>'+btn('更新日期与报价','reprice()','soft full')+bill(q)+'<p class="note">取还车地点均为天津中心店。提前归还按原租金结算，超期按原基础日租补收。</p>'+(busy?'<p class="danger">时段已占用，请修改日期。</p>':btn('预约这辆车','reserve()','go full')) )+'</div>'}
 function reprice(){if(!quote(cars[focusId],$('start').value,$('end').value))return toast('租期应为 1 至 90 天且不能早于演示日');start=$('start').value;end=$('end').value;draw()}
 function reserve(){if(!active)return toast('模拟账号已停用');if(start!==$('start').value||end!==$('end').value)return toast('日期已改变，请先更新报价');
 const c=cars[focusId],q=quote(c);popup('确认预约','<h3>'+c.name+'</h3>'+split(start+' 至 '+end,fmt(q.total))+'<p>提交后占用该时段，等待门店审核。</p>','确认提交',()=>{if(taken(c.id)||!c.live||version!==q.version)return toast('报价或库存有变化，请刷新');const o={no:orders.length+1,id:c.id,q,s:start,e:end,events:[]};orders.unshift(o);record(o,'待审核','提交预约 · '+fmt(q.total),'租车用户');view(o.no)})}
