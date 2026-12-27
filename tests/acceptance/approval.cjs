@@ -45,17 +45,21 @@ async function run(browser) {
     const admin = await login(browser,'admin')
     const open = async () => {
       await admin.locator('tbody tr').filter({hasText:order.orderNo}).getByText('办理').click()
-      await admin.locator('.approval').waitFor()
+      await admin.locator('.steps').waitFor()
     }
     await open()
-    await admin.locator('.approval .current').first().waitFor()
-    assert.equal(await admin.locator('.approval g.done').count(),1)
+    assert.equal(await admin.locator('.steps .current b').innerText(),'管理员审批')
+    assert.equal(await admin.locator('.steps .done').count(),1)
     if (!index) {
       await shot(admin,'pending')
       await admin.setViewportSize({width:390,height:844})
       assert.ok(await admin.evaluate(()=>document.documentElement.scrollWidth <= innerWidth))
       await shot(admin,'mobile')
       await admin.setViewportSize({width:1366,height:890})
+      await button(admin,'审批轨迹')
+      await admin.locator('.approval .current').first().waitFor()
+      assert.equal(await admin.locator('.approval g.done').count(),1)
+      await button(admin,'关闭')
     }
     const offline = name === 'reconnect'
     const approve = name === 'approve'
@@ -83,11 +87,16 @@ async function run(browser) {
     if (approve) assert.ok(!(await item.innerText()).includes(opinion))
     orders.push(item)
     await open()
+    assert.equal(await admin.locator('.steps .done').count(),approve ? 2 : 1)
+    assert.equal(await admin.locator(approve ? '.steps .current b' : '.steps .stopped b').innerText(),
+      approve ? '取车' : cancel ? '已取消' : '已拒绝')
+    await shot(admin,name)
+    await button(admin,'审批轨迹')
     await admin.locator(cancel ? '.approval g.stopped' :
       '.approval [data-node="'+(approve?'approve':'reject')+'"].done').waitFor()
     assert.equal(await admin.locator('.approval g.done').count(),cancel ? 1 : 4)
     assert.ok((await admin.locator('.approval').innerText()).includes(opinion))
-    await shot(admin,name)
+    await shot(admin,name+'-flow')
     await admin.context().close()
     if (offline) await shot(user,'inbox')
   }
