@@ -6,7 +6,8 @@ interface Envelope<T> {
 }
 
 export class ApiError extends Error {
-  constructor(public status: number, public code: string, message: string, public requestId?: string) {
+  constructor(public status: number, public code: string, message: string, public requestId?: string,
+    public data?: unknown) {
     super(message)
   }
 }
@@ -36,7 +37,7 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
   }
   if (response.status === 401 && sentToken && sentToken === token) onExpired()
   if (!response.ok || result.code !== 'OK') {
-    throw new ApiError(response.status, result.code, result.message || '请求失败', result.requestId)
+    throw new ApiError(response.status, result.code, result.message || '请求失败', result.requestId, result.data)
   }
   return result.data
 }

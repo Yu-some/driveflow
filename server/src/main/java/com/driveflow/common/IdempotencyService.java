@@ -25,11 +25,18 @@ public class IdempotencyService {
         this.json = json;
     }
 
-    public record Result(String resourceId, String status) {}
+    public interface Resource { String resourceId(); }
+    public record Result(String resourceId, String status) implements Resource {}
 
     // The caller must authorize the actor and resource even when replaying an earlier result.
     @Transactional
     public Result execute(long actorId, String route, UUID key, Object command, Supplier<Result> operation) {
+        return execute(actorId, route, key, command, Result.class, operation);
+    }
+
+    @Transactional
+    public <T extends Resource> T execute(long actorId, String route, UUID key, Object command,
+                                          Class<T> type, Supplier<T> operation) {
         try {
             byte[] body = json.writer().with(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
                     .writeValueAsBytes(command);
@@ -47,9 +54,9 @@ public class IdempotencyService {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "KEY_REUSED");
             }
             if (!saved.get("result_ref").equals("")) {
-                return json.readValue(saved.get("response_data").toString(), Result.class);
+                return json.readValue(saved.get("response_data").toString(), type);
             }
-            Result result = operation.get();
+            T result = operation.get();
             if (result.resourceId() == null || result.resourceId().isBlank()) {
                 throw new IllegalStateException("缺少幂等响应的资源标识");
             }

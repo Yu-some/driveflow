@@ -1,0 +1,100 @@
+package com.driveflow.modules.order;
+
+import com.driveflow.common.ApiResponse;
+import com.driveflow.modules.order.OrderData.*;
+import com.driveflow.modules.pricing.BookingPricing;
+import com.driveflow.modules.user.entity.Account.UserView;
+import com.driveflow.modules.workflow.ReservationWorkflow;
+import com.driveflow.modules.workflow.ReservationWorkflow.Scope;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import org.slf4j.MDC;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.UUID;
+
+@RestController
+@RequestMapping("/api/v1")
+public class OrderController {
+    private final OrderService orders;
+    private final OrderExpiry expiry;
+    private final ReservationWorkflow workflow;
+    private final BookingPricing pricing;
+
+    public OrderController(OrderService orders, OrderExpiry expiry, ReservationWorkflow workflow, BookingPricing pricing) {
+        this.pricing = pricing;
+        this.orders = orders;
+        this.expiry = expiry;
+        this.workflow = workflow;
+    }
+
+    @GetMapping("/offers")
+    public ApiResponse<BookingPricing.Offers> offers() {
+        return ApiResponse.ok(pricing.offers());
+    }
+
+    @PostMapping("/quotes")
+    public ApiResponse<?> quote(@Valid @RequestBody Dates dates) {
+        return ApiResponse.ok(orders.quote(dates));
+    }
+
+    @ExceptionHandler(OrderService.PriceChanged.class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    public ApiResponse<?> changed(OrderService.PriceChanged ex) {
+        return new ApiResponse<>("PRICE_CHANGED", "报价已更新，请重新确认", ex.quote, MDC.get("requestId"));
+    }
+
+    @PostMapping("/orders")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ApiResponse<Order> book(@AuthenticationPrincipal UserView actor,
+                                   @RequestHeader("Idempotency-Key") UUID key, @Valid @RequestBody Booking input) {
+        return ApiResponse.ok(orders.book(actor, key, input));
+    }
+
+    @GetMapping({"/orders", "/{admin:admin}/orders"})
+    public ApiResponse<Page<Order>> list(@AuthenticationPrincipal UserView actor,
+            @PathVariable(required = false) String admin, @RequestParam(required = false) OrderStatus status,
+            @RequestParam(required = false) String orderNo,
+            @RequestParam(defaultValue = "1") @Min(1) @Max(1000000) int page,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
+        expiry.scan(admin == null ? Long.valueOf(actor.id()) : null, null);
+        return ApiResponse.ok(orders.list(actor, admin != null, status, orderNo, page, size));
+    }
+
+    @GetMapping({"/orders/{id}", "/{admin:admin}/orders/{id}"})
+    public ApiResponse<Order> detail(@AuthenticationPrincipal UserView actor,
+            @PathVariable(required = false) String admin, @PathVariable long id) {
+        expiry.scan(admin == null ? Long.valueOf(actor.id()) : null, id);
+        return ApiResponse.ok(orders.detail(id, actor, admin != null));
+    }
+
+    @PostMapping({"/orders/{id}/cancel", "/{admin:admin}/orders/{id}/cancel"})
+    public ApiResponse<Order> cancel(@AuthenticationPrincipal UserView actor, @PathVariable long id,
+            @PathVariable(required = false) String admin, @RequestHeader("Idempotency-Key") UUID key,
+            @Valid @RequestBody Cancellation input) {
+        return ApiResponse.ok(orders.cancel(id, actor, admin != null, key, input));
+    }
+
+    @PostMapping("/admin/orders/{id}/decision")
+    public ApiResponse<Order> decide(@AuthenticationPrincipal UserView actor, @PathVariable long id,
+            @RequestHeader("Idempotency-Key") UUID key, @Valid @RequestBody Review input) {
+        return ApiResponse.ok(orders.decide(id, actor, key, input));
+    }
+
+    @GetMapping("/admin/tasks")
+    public ApiResponse<?> tasks(@RequestParam(defaultValue = "PENDING") Scope scope,
+            @RequestParam(defaultValue = "1") @Min(1) @Max(1000000) int page,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
+        expiry.scan();
+        return ApiResponse.ok(workflow.page(scope, page, size));
+    }
+
+    @GetMapping("/admin/orders/{id}/process")
+    public ApiResponse<?> process(@AuthenticationPrincipal UserView actor, @PathVariable long id) {
+        expiry.scan(null, id);
+        return ApiResponse.ok(workflow.process(orders.requireVisible(id, actor, true)));
+    }
+}

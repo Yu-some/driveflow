@@ -1,0 +1,306 @@
+package com.driveflow.modules.order;
+
+import com.driveflow.modules.order.OrderData.*;
+import com.driveflow.modules.user.entity.Account.UserView;
+import com.driveflow.modules.workflow.ReservationWorkflow;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.flowable.engine.HistoryService;
+import org.flowable.engine.RuntimeService;
+import org.flowable.engine.TaskService;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.time.DayOfWeek;
+import java.time.temporal.TemporalAdjusters;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.function.IntFunction;
+
+import static com.driveflow.modules.order.OrderStatus.*;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@EnabledIfEnvironmentVariable(named = "RUN_MYSQL_TESTS", matches = "true")
+@SpringBootTest(properties = {"DB_NAME=driveflow_test", "driveflow.demo-enabled=false"})
+@AutoConfigureMockMvc
+class OrderIntegrationTest {
+    @Autowired JdbcTemplate db;
+    @Autowired OrderService orders;
+    @Autowired Availability calendar;
+    @Autowired OrderExpiry expiry;
+    @Autowired TaskService tasks;
+    @Autowired RuntimeService runtime;
+    @Autowired HistoryService history;
+    @Autowired ReservationWorkflow workflow;
+    @Autowired TransactionTemplate tx;
+    @Autowired MockMvc http;
+    @Autowired ObjectMapper json;
+
+    final String tag = UUID.randomUUID().toString().substring(0, 12);
+    UserView driver, other, admin;
+    long car;
+    Booking booking;
+
+    private UserView account(String role, String suffix) {
+        String name = tag + suffix;
+        db.update("INSERT INTO user_account(username,password_hash,nickname,role,status) VALUES (?,'!',?,?,'ACTIVE')",
+                name, name, role);
+        return new UserView(db.queryForObject("SELECT id FROM user_account WHERE username=?", String.class, name),
+                name, name, role, "ACTIVE");
+    }
+
+    @BeforeEach
+    void setup() {
+        assertEquals("driveflow_test", db.queryForObject("SELECT DATABASE()", String.class));
+        admin = account("ADMIN", "admin");
+        driver = account("USER", "driver");
+        other = account("USER", "other");
+        db.update("""
+                INSERT INTO vehicle(plate_no,brand,model,category,seats,daily_price,status)
+                VALUES (?,'demo','S7','SUV',5,300,'LISTED')
+                """, tag);
+        car = db.queryForObject("SELECT id FROM vehicle WHERE plate_no=?", Long.class, tag);
+        db.update("""
+                INSERT INTO pricing_version(version_no,weekend_rate,tiers,publisher_id)
+                SELECT COALESCE(MAX(version_no),0)+1,1.2,'[{"minDays":7,"rate":0.90}]',? FROM pricing_version
+                """, admin.id());
+        var start = calendar.today().with(TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY));
+        var dates = new Dates(String.valueOf(car), start, start.plusDays(7));
+        var quote = orders.quote(dates);
+        assertEquals("1998.00", quote.total());
+        booking = new Booking(dates.vehicleId(), start, dates.endDate(), quote.quoteFingerprint());
+    }
+
+    @AfterEach
+    void cleanup() {
+        if (admin == null) return;
+        var ids = db.queryForList("SELECT process_id FROM rental_order WHERE vehicle_id=?", String.class, car);
+        for (String id : ids) {
+            if (runtime.createProcessInstanceQuery().processInstanceId(id).count() > 0)
+                runtime.deleteProcessInstance(id, "test cleanup");
+            history.deleteHistoricProcessInstance(id);
+        }
+        db.update("DELETE n FROM notification n JOIN order_event e ON n.event_id=e.id JOIN rental_order o ON e.order_id=o.id WHERE o.vehicle_id=?", car);
+        db.update("DELETE e FROM order_event e JOIN rental_order o ON e.order_id=o.id WHERE o.vehicle_id=?", car);
+        db.update("DELETE FROM rental_order WHERE vehicle_id=?", car);
+        db.update("DELETE FROM vehicle WHERE id=?", car);
+        db.update("DELETE FROM pricing_version WHERE publisher_id=?", admin.id());
+        db.update("DELETE k FROM idempotency_record k JOIN user_account u ON k.actor_id=u.id WHERE u.username LIKE ?", tag + "%");
+        db.update("DELETE FROM user_account WHERE username LIKE ?", tag + "%");
+    }
+
+    private int count(String sql, long id) {
+        return db.queryForObject("SELECT COUNT(*) FROM " + sql, Integer.class, id);
+    }
+
+    private int race(int n, IntFunction<Order> run, String conflict) throws Exception {
+        var pool = Executors.newFixedThreadPool(n);
+        var start = new CyclicBarrier(n);
+        try {
+            var results = new ArrayList<Future<Boolean>>();
+            for (int i = 0; i < n; i++) {
+                int index = i;
+                results.add(pool.submit(() -> {
+                    start.await(30, TimeUnit.SECONDS);
+                    try {
+                        run.apply(index);
+                        return true;
+                    } catch (ResponseStatusException e) {
+                        assertEquals(409, e.getStatusCode().value());
+                        assertEquals(conflict, e.getReason());
+                        return false;
+                    }
+                }));
+            }
+            int successes = 0;
+            for (var result : results) if (result.get(60, TimeUnit.SECONDS)) successes++;
+            return successes;
+        } finally {
+            pool.shutdownNow();
+            pool.awaitTermination(30, TimeUnit.SECONDS);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {2, 50, 100, 200})
+    void competingReservations(int n) throws Exception {
+        var users = new ArrayList<>(List.of(driver, other));
+        for (int i = 2; i < n; i++) users.add(account("USER", "u" + i));
+        assertEquals(1, race(n, i -> orders.book(users.get(i), UUID.randomUUID(), booking), "VEHICLE_UNAVAILABLE"));
+        assertEquals(1, count("rental_order WHERE vehicle_id=?", car));
+        var id = db.queryForObject("SELECT id FROM rental_order WHERE vehicle_id=?", Long.class, car);
+        assertEquals(1, count("order_event WHERE order_id=?", id));
+        assertEquals(1, tasks.createTaskQuery().processInstanceId(orders.requireVisible(id, admin, true).processId()).count());
+        System.out.printf("M04 clients=%d success=1 conflicts=%d orders=1 tasks=1 events=1%n", n, n-1);
+    }
+
+    @Test
+    void bookingRejectionAndRebooking() throws Exception {
+        var key = UUID.randomUUID();
+        var order = orders.book(driver, key, booking);
+        long id = Long.parseLong(order.id());
+        var from = booking.startDate();
+        assertEquals(Set.of(car), calendar.occupied(List.of(car), from.plusDays(6), from.plusDays(9)));
+        assertTrue(calendar.occupied(List.of(car), from.plusDays(7), from.plusDays(8)).isEmpty());
+        assertEquals(1, orders.list(driver, false, PENDING, order.orderNo(), 1, 20).total());
+        assertEquals(0, orders.list(other, false, null, null, 1, 20).total());
+        assertEquals(404, assertThrows(ResponseStatusException.class, () -> orders.detail(id, other, false)).getStatusCode().value());
+        assertThrows(ResponseStatusException.class, () -> orders.decide(id, admin, UUID.randomUUID(), new Review(Decision.REJECT, " ")));
+        assertTrue(workflow.page(ReservationWorkflow.Scope.PENDING, 1, 100).items().stream().anyMatch(t -> t.orderId().equals(order.id())));
+        assertEquals(REJECTED, orders.decide(id, admin, UUID.randomUUID(), new Review(Decision.REJECT, "资料不全")).status());
+        assertEquals(order, orders.book(driver, key, booking));
+        assertEquals("资料不全", orders.detail(id, driver, false).reason());
+        assertEquals(0, tasks.createTaskQuery().processInstanceBusinessKey(order.orderNo()).count());
+        assertEquals(1, count("notification WHERE recipient_id=?", Long.parseLong(driver.id())));
+        assertEquals(PENDING, orders.book(other, UUID.randomUUID(), booking).status());
+        assertThrows(ResponseStatusException.class, () -> orders.decide(id, admin, UUID.randomUUID(), new Review(Decision.APPROVE, null)));
+    }
+
+    @Test
+    void rollbackAndCompetingAdmins() throws Exception {
+        var key = UUID.randomUUID();
+        assertEquals(4, race(4, i -> orders.book(driver, key, booking), null));
+        assertEquals(1, count("rental_order WHERE vehicle_id=?", car));
+        var order = orders.book(driver, key, booking);
+        var id = Long.parseLong(order.id());
+        var review = new Review(Decision.APPROVE, null);
+        assertThrows(IllegalStateException.class, () -> tx.executeWithoutResult(status -> {
+            orders.decide(id, admin, UUID.randomUUID(), review);
+            throw new IllegalStateException("模拟审批事务失败");
+        }));
+        assertEquals(PENDING, orders.detail(id, driver, false).status());
+        assertEquals(1, tasks.createTaskQuery().processInstanceBusinessKey(order.orderNo()).count());
+        assertEquals(1, count("order_event WHERE order_id=?", id));
+        assertEquals(0, count("notification WHERE recipient_id=?", Long.parseLong(driver.id())));
+        var second = account("ADMIN", "second");
+        assertEquals(1, race(2, i -> orders.decide(id, i == 0 ? admin : second, UUID.randomUUID(), review), "INVALID_STATE"));
+        assertEquals(2, count("order_event WHERE order_id=?", id));
+        assertEquals(1, count("notification WHERE recipient_id=?", Long.parseLong(driver.id())));
+        assertEquals(CANCELLED, orders.cancel(id, driver, false, UUID.randomUUID(), new Cancellation("行程调整")).status());
+    }
+
+    @Test
+    void expiryAndPriceChange() {
+        var order = orders.book(driver, UUID.randomUUID(), booking);
+        long id = Long.parseLong(order.id());
+        db.update("UPDATE rental_order SET start_date=?,end_date=? WHERE id=?", calendar.today().minusDays(1), calendar.today(), id);
+        assertThrows(ResponseStatusException.class, () -> orders.decide(id, admin, UUID.randomUUID(), new Review(Decision.APPROVE, null)));
+        expiry.scan();
+        expiry.scan();
+        assertEquals(EXPIRED, orders.detail(id, driver, false).status());
+        assertEquals(2, count("order_event WHERE order_id=?", id));
+        assertEquals(0, tasks.createTaskQuery().processInstanceBusinessKey(order.orderNo()).count());
+        db.update("UPDATE vehicle SET daily_price=350 WHERE id=?", car);
+        var changed = assertThrows(OrderService.PriceChanged.class, () -> orders.book(other, UUID.randomUUID(), booking));
+        assertEquals("2331.00", changed.quote.total());
+        assertEquals("1998.00", orders.detail(id, driver, false).total());
+    }
+
+    private org.springframework.test.web.servlet.request.RequestPostProcessor as(UserView actor) {
+        return authentication(UsernamePasswordAuthenticationToken.authenticated(actor, null,
+                List.of(new SimpleGrantedAuthority("ROLE_" + actor.role()))));
+    }
+
+    @Test
+    void reservationFailureRollsBackWorkflowAndAllowsRetry() {
+        var key = UUID.randomUUID();
+        var ref = new java.util.concurrent.atomic.AtomicReference<String>();
+        assertThrows(IllegalStateException.class, () -> tx.executeWithoutResult(status -> {
+            var order = orders.book(driver, key, booking);
+            ref.set(order.orderNo());
+            assertEquals(1, tasks.createTaskQuery().processInstanceBusinessKey(order.orderNo()).count());
+            throw new IllegalStateException("模拟提交前异常");
+        }));
+        assertNotNull(ref.get());
+        assertEquals(0, tasks.createTaskQuery().processInstanceBusinessKey(ref.get()).count());
+        assertEquals(0, runtime.createProcessInstanceQuery().processInstanceBusinessKey(ref.get()).count());
+        assertEquals(0, count("rental_order WHERE vehicle_id=?", car));
+        assertEquals(0, count("idempotency_record WHERE actor_id=?", Long.parseLong(driver.id())));
+        assertEquals(PENDING, orders.book(driver, key, booking).status());
+    }
+
+    @Test
+    void handoverUsesLockedStateAndFrozenAmount() {
+        var today = calendar.today();
+        var dates = new Dates(String.valueOf(car), today, today.plusDays(7));
+        var quote = orders.quote(dates);
+        var input = new Booking(dates.vehicleId(), today, dates.endDate(), quote.quoteFingerprint());
+        long id = Long.parseLong(orders.book(driver, UUID.randomUUID(), input).id());
+        orders.decide(id, admin, UUID.randomUUID(), new Review(Decision.APPROVE, null));
+        tx.executeWithoutResult(status -> {
+            assertEquals(APPROVED, orders.lockForHandover(id, admin).status());
+            orders.fulfill(id, admin, RENTING, null, Map.of("handoverId", "example-out"));
+            orders.fulfill(id, admin, RETURNED, new java.math.BigDecimal("600.00"), Map.of("handoverId", "example-in"));
+            assertEquals("600.00", orders.detail(id, driver, false).overdueAmount());
+            assertEquals(4, count("order_event WHERE order_id=?", id));
+            status.setRollbackOnly();
+        });
+        assertEquals(APPROVED, orders.detail(id, driver, false).status());
+    }
+
+    @Test
+    void catalogCalendarTimelineAndInboxRespectScope() throws Exception {
+        String dates = "?startDate=" + booking.startDate() + "&endDate=" + booking.endDate();
+        String cars = "/api/v1/vehicles";
+        http.perform(get(cars + "/" + car).with(as(driver))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.plateNo").doesNotExist());
+        http.perform(get(cars + dates).with(as(driver))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].dailyPrice").value("300.00"));
+        var order = orders.book(driver, UUID.randomUUID(), booking);
+        http.perform(get(cars + "/" + car + "/calendar" + dates).with(as(other)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].available").value(false));
+        assertFalse(calendar.occupied(List.of(car), booking.startDate(), booking.endDate()).isEmpty());
+        orders.decide(Long.parseLong(order.id()), admin, UUID.randomUUID(), new Review(Decision.REJECT, "资料不全"));
+        String events = "/api/v1/orders/" + order.id() + "/events";
+        http.perform(get(events).with(as(other))).andExpect(status().isNotFound());
+        http.perform(get(events).with(as(driver))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[1].actorLabel").value("门店管理员"));
+        String inbox = "/api/v1/messages";
+        http.perform(get(inbox).with(as(other))).andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(0));
+        var response = http.perform(get(inbox + "?unread=true").with(as(driver))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(1)).andReturn().getResponse();
+        String message = inbox + "/" + json.readTree(response.getContentAsByteArray()).at("/data/items/0/id").asText();
+        http.perform(patch(message).with(as(other)).contentType("application/json").content("{\"read\":true}"))
+                .andExpect(status().isNotFound());
+        http.perform(patch(message).with(as(driver)).contentType("application/json").content("{\"read\":true}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.readAt").isNotEmpty());
+        http.perform(get("/api/v1/news")).andExpect(status().isOk());
+    }
+
+    @Test
+    void endpointsEnforceScope() throws Exception {
+        http.perform(get("/api/v1/orders")).andExpect(status().isUnauthorized());
+        http.perform(get("/api/v1/admin/tasks").with(as(driver))).andExpect(status().isForbidden());
+        http.perform(post("/api/v1/orders").with(as(admin)).contentType("application/json")
+                .content(json.writeValueAsBytes(booking)).header("Idempotency-Key", UUID.randomUUID()))
+                .andExpect(status().isForbidden());
+        var response = http.perform(post("/api/v1/orders").with(as(driver)).contentType("application/json")
+                .content(json.writeValueAsBytes(booking)).header("Idempotency-Key", UUID.randomUUID()))
+                .andExpect(status().isCreated()).andReturn().getResponse();
+        var id = json.readTree(response.getContentAsByteArray()).at("/data/id").asText();
+        http.perform(get("/api/v1/orders/" + id).with(as(other))).andExpect(status().isNotFound());
+        http.perform(get("/api/v1/admin/orders/" + id).with(as(admin))).andExpect(status().isOk());
+        http.perform(get("/api/v1/orders").with(as(driver))).andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(1));
+        http.perform(get("/api/v1/admin/tasks").with(as(admin))).andExpect(status().isOk());
+        http.perform(get("/api/v1/admin/orders/" + id + "/process").with(as(admin)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.currentNode").value("review"));
+        http.perform(post("/api/v1/orders/" + id + "/cancel").with(as(driver)).contentType("application/json")
+                .content("{\"reason\":\"调整\"}").header("Idempotency-Key", UUID.randomUUID()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("CANCELLED"));
+    }
+}

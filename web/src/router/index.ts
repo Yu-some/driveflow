@@ -4,6 +4,7 @@ import AppLayout from '../layouts/AppLayout.vue'
 import LoginView from '../views/LoginView.vue'
 
 const router = createRouter({
+  scrollBehavior: () => ({ top: 0 }),
   history: createWebHistory(),
   routes: [
     { path: '/login', name: 'login', component: LoginView },
@@ -11,6 +12,12 @@ const router = createRouter({
       path: '/', component: AppLayout,
       children: [
         { path: 'portal', component: () => import('../views/portal/PortalHome.vue') },
+        { path: 'portal/vehicles', component: () => import('../views/portal/PortalHome.vue') },
+        { path: 'portal/:section(offers|help|news|messages)', component: () => import('../views/portal/PortalInfo.vue') },
+        { path: 'portal/book', component: () => import('../views/portal/order/BookingView.vue') },
+        { path: 'portal/orders', component: () => import('../views/portal/order/OrdersView.vue') },
+        { path: 'admin/orders', meta: { admin: true }, component: () => import('../views/portal/order/OrdersView.vue') },
+        { path: 'admin/tasks', meta: { admin: true }, component: () => import('../views/admin/workflow/TasksView.vue') },
         { path: 'admin', meta: { admin: true }, component: () => import('../views/admin/AdminHome.vue') },
       ],
     },

@@ -1,0 +1,18 @@
+.error { color: #ab382c; padding: 12px 0; }
+.status { font-size: 13px; color: var(--muted); }
+.status i { display:inline-block; width:8px; height:8px; margin-right:8px; border-radius:50%; background:#d99023; }
+.online i { background: #26b356; }
+.offline, .offline i { color: #ab382c; }
+.offline i { background: currentColor; }
+.page-title { overflow-wrap: anywhere; }
+.page-title h2 { min-width: 0; }
+.box { overflow-wrap:anywhere; }
+.pagination { margin: 18px 0; }
+.calendar-key { font-size:13px; color:var(--muted); }
+.note.warning { background:#fff0e9; color:#913c1c; }
+.tag.negative { background:#ffefed; color:#9f352b; }
+@media(max-width:600px) {
+  .page-title h2 { font-size: 18px; }
+  .title button { font-size:13px; padding:7px 10px; }
+  .two { gap: 14px; }
+}

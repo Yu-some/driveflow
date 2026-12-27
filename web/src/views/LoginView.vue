@@ -9,7 +9,6 @@ import { User, Lock, Right } from '@element-plus/icons-vue'
 import { useSession } from '../stores/session'
 import BrandMark from '../components/BrandMark.vue'
 import ServiceStatus from '../components/ServiceStatus.vue'
-import road from '../assets/journey.svg'
 
 const session = useSession()
 const username = ref('')
@@ -37,13 +36,11 @@ async function submit() {
 
 <template>
   <div class="login">
-    <header><BrandMark /><ServiceStatus /></header>
+    <header><div class="wrap split"><BrandMark /><ServiceStatus /></div></header>
     <main>
       <section class="scene">
-        <img :src="road" alt="青绿色汽车行驶在滨海公路上">
         <div class="slogan">
-          <span class="kicker">DRIVEFLOW　 /　汽车租赁</span>
-          <h1>下一站，随心出发</h1>
+          <h1>随心租车 · <em>畅行无忧</em></h1>
           <p>从预约到还车，随时查看每一步进度。</p>
         </div>
       </section>
@@ -63,6 +60,27 @@ async function submit() {
         <small>登录后将根据账号权限进入对应工作区</small>
       </form>
     </main>
-    <footer>天津中心店 <span>DriveFlow　·　驭途汽车租赁</span></footer>
+    <footer class="wrap split sub">天津中心店 <span>DriveFlow　·　驭途出行</span></footer>
   </div>
 </template>
+<style scoped>
+.login { min-height:100dvh; display:flex; flex-direction:column; }
+header .wrap { height:64px; }
+main { display:grid; grid-template-columns: 1.45fr 1fr; width:min(1120px,94%); margin:auto; background:white;
+  border:1px solid var(--line); border-radius:20px; overflow:hidden; box-shadow:var(--shadow); }
+.scene { padding:50px 7%; background:linear-gradient(#e6f4ff 13%,transparent 55%),url(../assets/coast.webp) 85% bottom/auto 83% no-repeat; }
+.slogan p, .login-form p { margin-top:10px; }
+.login-form { padding:clamp(28px,4vw,60px); --el-color-primary:var(--blue); --el-border-radius-base:10px; }
+.login-form label { margin:20px 0 5px; font-weight:600; }
+.login-form :deep(.el-input__wrapper) { min-height:48px; }
+.login-form :deep(.el-input__inner) { border:0; padding:0; min-height:0; }
+.login-form .el-button { height:46px; width:100%; font-size:16px; }
+.login-form svg { width:18px; margin-left:12px; }
+.login-form small { display:block; margin-top:16px; color:var(--muted); text-align:center; }
+.error { min-height:42px; font-size:13px; }
+@media(max-width:800px) {
+  main { grid-template-columns:1fr; margin:18px auto; max-width:520px; }
+  .scene { height:200px; padding:18px; background-size:100% 100%,cover; }
+  .slogan p { display:none; }
+}
+</style>
