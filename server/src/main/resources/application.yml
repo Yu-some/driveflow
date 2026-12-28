@@ -15,6 +15,7 @@ spring:
   servlet:
     multipart:
       max-file-size: 5MB
+      max-request-size: 6MB
 flowable:
   database-schema-update: true
   async-executor-activate: false
@@ -31,3 +32,5 @@ server:
 driveflow:
   jwt-secret: ${JWT_SECRET}
   demo-enabled: ${DEMO_ENABLED:false}
+  # 上传图片的受控目录；数据库仅保存随机存储名，不保存绝对路径。
+  file-storage-dir: ${FILE_STORAGE_DIR:./data/files}

@@ -9,6 +9,8 @@ import org.springframework.web.ErrorResponse;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
 import org.springframework.web.server.ResponseStatusException;
 
 @RestControllerAdvice
@@ -24,6 +26,16 @@ public class ApiExceptionHandler {
     @ExceptionHandler({MethodArgumentTypeMismatchException.class, HttpMessageNotReadableException.class})
     ResponseEntity<?> invalidInput() {
         return ResponseEntity.badRequest().body(ApiResponse.error("HTTP_400", message(400)));
+    }
+
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    ResponseEntity<?> uploadTooLarge() {
+        return ResponseEntity.status(413).body(ApiResponse.error("FILE_TOO_LARGE", message(413)));
+    }
+
+    @ExceptionHandler(MultipartException.class)
+    ResponseEntity<?> invalidUpload() {
+        return ResponseEntity.badRequest().body(ApiResponse.error("INVALID_UPLOAD", message(400)));
     }
 
     @ExceptionHandler(Exception.class)

@@ -53,7 +53,8 @@ public class InboxController {
         return ApiResponse.ok(new Page<>(items, page, size, total));
     }
 
-    @PatchMapping("/{id}")
+    // 仅匹配数字主键，避免与同前缀下的 WebSocket 刷新连接 /messages/stream 争夺路径。
+    @PatchMapping("/{id:\\d+}")
     public ApiResponse<Message> read(@AuthenticationPrincipal UserView user, @PathVariable long id,
                                      @Valid @RequestBody Read input) {
         db.sql("UPDATE notification SET read_at=COALESCE(read_at,CURRENT_TIMESTAMP(3)) WHERE id=? AND recipient_id=?")

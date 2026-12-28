@@ -20,6 +20,11 @@ export function setSession(accessToken: string, expired: () => void) {
   onExpired = expired
 }
 
+/** 仅用于建立需要自行携带令牌的 WebSocket 首帧认证；令牌不进入 URL。 */
+export function sessionToken() {
+  return token
+}
+
 export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers)
   if (typeof init.body === 'string') headers.set('Content-Type', 'application/json')
