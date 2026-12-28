@@ -35,6 +35,14 @@ public class Availability {
         }
     }
 
+    // 下架或维保前，调用方已锁车。租期上限不能用作预约提前量上限。
+    public boolean hasActiveOrders(long vehicleId) {
+        return db.sql("""
+                SELECT EXISTS(SELECT 1 FROM rental_order WHERE vehicle_id=? AND
+                  (status='RENTING' OR (status IN ('PENDING','APPROVED') AND start_date>=?)))
+                """).params(vehicleId, today()).query(Boolean.class).single();
+    }
+
     // B 的日历和下单使用同一查询。逾期未还将阻止所有新约。
     public Set<Long> occupied(Collection<Long> ids, LocalDate start, LocalDate end) {
         return periods(ids, start, end).stream().map(Period::vehicleId).collect(Collectors.toSet());
