@@ -102,7 +102,7 @@ public class VehicleAdmin {
         Status next = input.status();
         boolean advancing = next != null && VehicleStatusRules.changed(current, next);
         if (advancing) {
-            VehicleStatusRules.requireLeavable(current, next, hasActiveOrders(id));
+            VehicleStatusRules.requireLeavable(current, next, availability.hasActiveOrders(id));
             sets.add("status=?");
             args.add(next.name());
         }
@@ -133,10 +133,6 @@ public class VehicleAdmin {
     private AdminVehicle require(long id) {
         return cars(db.sql(SELECT + " WHERE v.id=?").param(id)).stream().findFirst()
                 .orElseThrow(() -> new ResponseStatusException(NOT_FOUND, "VEHICLE_NOT_FOUND"));
-    }
-
-    private boolean hasActiveOrders(long id) {
-        return !availability.occupied(List.of(id), availability.today(), availability.today().plusDays(90)).isEmpty();
     }
 
     private void requirePlateFree(String plate, long self) {

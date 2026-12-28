@@ -8,6 +8,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -182,8 +184,9 @@ class VehicleAdminTest {
         assertEquals("300.00", db.queryForObject("SELECT daily_price FROM vehicle WHERE id=?", String.class, id));
     }
 
-    @Test
-    void statusHistoryAdvancesAndBusyVehicleCannotLeaveListing() throws Exception {
+    @ParameterizedTest
+    @CsvSource({"1,PENDING,OFFLINE", "90,PENDING,OFFLINE", "100,APPROVED,MAINTENANCE", "-7,RENTING,OFFLINE"})
+    void statusHistoryAdvancesAndBusyVehicleCannotLeaveListing(int leadDays, String state, String target) throws Exception {
         long id = listed("300.00");
         http.perform(patch("/api/v1/admin/vehicles/" + id).with(as(admin)).contentType("application/json")
                         .content("{\"status\":\"MAINTENANCE\"}"))
@@ -202,14 +205,14 @@ class VehicleAdminTest {
                 SELECT COALESCE(MAX(version_no),0)+1,1.2,'[{"minDays":7,"rate":0.90}]',? FROM pricing_version
                 """, Long.valueOf(admin.id()));
         long pricing = db.queryForObject("SELECT MAX(id) FROM pricing_version", Long.class);
-        var start = availability.today().with(TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY));
+        var start = availability.today().plusDays(leadDays);
         db.update("""
                 INSERT INTO rental_order(order_no,user_id,vehicle_id,pricing_id,start_date,end_date,status,
-                  vehicle_snapshot,quote_snapshot,rent_amount) VALUES (?,?,?,?,?,?,'PENDING','{}','{}',1998.00)
-                """, "T" + tag, Long.valueOf(driver.id()), id, pricing, start, start.plusDays(7));
+                  vehicle_snapshot,quote_snapshot,rent_amount) VALUES (?,?,?,?,?,?,?,'{}','{}',1998.00)
+                """, "T" + tag, Long.valueOf(driver.id()), id, pricing, start, start.plusDays(7), state);
 
         http.perform(patch("/api/v1/admin/vehicles/" + id).with(as(admin)).contentType("application/json")
-                        .content("{\"status\":\"OFFLINE\"}"))
+                        .content(json.writeValueAsBytes(Map.of("status", target))))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("VEHICLE_BUSY"));
         assertEquals("LISTED", db.queryForObject("SELECT status FROM vehicle WHERE id=?", String.class, id));
