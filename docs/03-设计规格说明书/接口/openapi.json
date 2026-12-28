@@ -2,8 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "驭途租赁服务接口设计",
-    "version": "1.0.0",
-    "description": "设计稿。日期含取不含还，金额单位元，所有示例均为虚构。"
+    "version": "1.1.0",
+    "description": "多门店与异地取还设计。租期含取不含还，预约时段按北京时间，金额以元计。"
   },
   "servers": [
     {
@@ -317,7 +317,7 @@
     "/admin/users": {
       "get": {
         "summary": "筛选账号",
-        "description": "访问范围为管理员",
+        "description": "访问范围为总部",
         "parameters": [
           {
             "name": "username",
@@ -427,7 +427,7 @@
     "/admin/users/{id}": {
       "patch": {
         "summary": "维护账号",
-        "description": "访问范围为管理员",
+        "description": "访问范围为总部",
         "parameters": [
           {
             "name": "id",
@@ -717,6 +717,26 @@
               "maximum": 100,
               "default": 20
             }
+          },
+          {
+            "name": "pickupStoreId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "returnStoreId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
           }
         ],
         "responses": {
@@ -926,7 +946,7 @@
     "/admin/vehicles": {
       "get": {
         "summary": "车辆后台",
-        "description": "访问范围为管理员",
+        "description": "访问范围为当前店或总部",
         "parameters": [
           {
             "name": "status",
@@ -1026,7 +1046,7 @@
       },
       "post": {
         "summary": "添加车辆",
-        "description": "访问范围为管理员",
+        "description": "访问范围为当前店或总部",
         "parameters": [],
         "responses": {
           "201": {
@@ -1085,7 +1105,7 @@
     "/admin/vehicles/{id}": {
       "patch": {
         "summary": "维护车辆",
-        "description": "访问范围为管理员",
+        "description": "访问范围为当前店或总部",
         "parameters": [
           {
             "name": "id",
@@ -1345,7 +1365,7 @@
     "/admin/news": {
       "get": {
         "summary": "查询资讯",
-        "description": "访问范围为管理员",
+        "description": "访问范围为总部",
         "parameters": [
           {
             "name": "page",
@@ -1437,7 +1457,7 @@
       },
       "post": {
         "summary": "添加资讯",
-        "description": "访问范围为管理员",
+        "description": "访问范围为总部",
         "parameters": [],
         "responses": {
           "201": {
@@ -1516,7 +1536,7 @@
     "/admin/news/{id}": {
       "get": {
         "summary": "资讯详情",
-        "description": "访问范围为管理员",
+        "description": "访问范围为总部",
         "parameters": [
           {
             "name": "id",
@@ -1572,7 +1592,7 @@
       },
       "patch": {
         "summary": "编辑发布",
-        "description": "访问范围为管理员",
+        "description": "访问范围为总部",
         "parameters": [
           {
             "name": "id",
@@ -1669,7 +1689,7 @@
     "/admin/pricing-rules": {
       "get": {
         "summary": "现行规则",
-        "description": "访问范围为管理员",
+        "description": "访问范围为总部",
         "parameters": [],
         "responses": {
           "200": {
@@ -1716,7 +1736,7 @@
       },
       "put": {
         "summary": "发布规则",
-        "description": "访问范围为管理员",
+        "description": "访问范围为总部",
         "parameters": [],
         "responses": {
           "200": {
@@ -1900,6 +1920,16 @@
                   "endDate": {
                     "type": "string",
                     "format": "date"
+                  },
+                  "pickupStoreId": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 1
+                  },
+                  "returnStoreId": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 1
                   }
                 },
                 "required": [
@@ -1990,6 +2020,16 @@
                   },
                   "quoteFingerprint": {
                     "type": "string"
+                  },
+                  "pickupStoreId": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 1
+                  },
+                  "returnStoreId": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 1
                   }
                 },
                 "required": [
@@ -2322,7 +2362,7 @@
     "/admin/orders": {
       "get": {
         "summary": "查看订单",
-        "description": "访问范围为管理员",
+        "description": "访问范围为取还店或总部",
         "parameters": [
           {
             "name": "status",
@@ -2432,7 +2472,7 @@
     "/admin/orders/{id}": {
       "get": {
         "summary": "订单详情",
-        "description": "访问范围为管理员",
+        "description": "访问范围为取还店或总部",
         "parameters": [
           {
             "name": "id",
@@ -2490,7 +2530,7 @@
     "/admin/orders/{id}/events": {
       "get": {
         "summary": "查看轨迹",
-        "description": "访问范围为管理员",
+        "description": "访问范围为取还店或总部",
         "parameters": [
           {
             "name": "id",
@@ -2551,7 +2591,7 @@
     "/admin/orders/{id}/cancel": {
       "post": {
         "summary": "取消预约",
-        "description": "访问范围为管理员",
+        "description": "访问范围为取车店或总部",
         "parameters": [
           {
             "name": "id",
@@ -2639,7 +2679,7 @@
     "/admin/tasks": {
       "get": {
         "summary": "审批任务",
-        "description": "访问范围为管理员",
+        "description": "访问范围为总部",
         "parameters": [
           {
             "name": "scope",
@@ -2745,7 +2785,7 @@
     "/admin/orders/{id}/process": {
       "get": {
         "summary": "流程历史",
-        "description": "访问范围为管理员",
+        "description": "访问范围为取还店或总部",
         "parameters": [
           {
             "name": "id",
@@ -2803,7 +2843,7 @@
     "/admin/orders/{id}/decision": {
       "post": {
         "summary": "审批",
-        "description": "访问范围为管理员",
+        "description": "访问范围为取车店或总部",
         "parameters": [
           {
             "name": "id",
@@ -2922,7 +2962,7 @@
     "/admin/orders/{id}/checkout": {
       "post": {
         "summary": "交车",
-        "description": "访问范围为管理员",
+        "description": "访问范围为取车店或总部",
         "parameters": [
           {
             "name": "id",
@@ -3018,7 +3058,7 @@
     "/admin/orders/{id}/return": {
       "post": {
         "summary": "还车",
-        "description": "访问范围为管理员",
+        "description": "访问范围为约定还车店或总部",
         "parameters": [
           {
             "name": "id",
@@ -3098,6 +3138,11 @@
                     "items": {
                       "type": "string"
                     }
+                  },
+                  "maintenance": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "验收异常时转维保"
                   }
                 },
                 "required": [
@@ -3114,7 +3159,7 @@
     "/admin/orders/{id}/settle": {
       "post": {
         "summary": "结算",
-        "description": "访问范围为管理员",
+        "description": "访问范围为约定还车店或总部",
         "parameters": [
           {
             "name": "id",
@@ -3363,7 +3408,7 @@
     "/admin/statistics": {
       "get": {
         "summary": "统计分析",
-        "description": "访问范围为管理员",
+        "description": "访问范围为总部",
         "parameters": [
           {
             "name": "startDate",
@@ -3427,6 +3472,872 @@
           }
         }
       }
+    },
+    "/stores": {
+      "get": {
+        "summary": "查看网点",
+        "description": "访问范围为公开",
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Store"
+                      }
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "requestId",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数、401 身份、403 权限、404 资源、409 冲突、500 失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/admin/stores": {
+      "post": {
+        "summary": "新增或修改门店",
+        "description": "访问范围为总部",
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/StoreId"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "requestId",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数、401 身份、403 权限、404 资源、409 冲突、500 失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StoreInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/store-managers": {
+      "post": {
+        "summary": "分配或解除管理门店",
+        "description": "访问范围为总部",
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Assignment"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "requestId",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数、401 身份、403 权限、404 资源、409 冲突、500 失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Assignment"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/store-fees": {
+      "get": {
+        "summary": "查询异地费率",
+        "description": "访问范围为总部",
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/StoreFees"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "requestId",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数、401 身份、403 权限、404 资源、409 冲突、500 失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "发布异地费率",
+        "description": "访问范围为总部",
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/StoreFees"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "requestId",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数、401 身份、403 权限、404 资源、409 冲突、500 失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StoreFees"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/transfers": {
+      "get": {
+        "summary": "查询流转记录",
+        "description": "访问范围为涉及门店或总部",
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Transfer"
+                      }
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "requestId",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数、401 身份、403 权限、404 资源、409 冲突、500 失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "申请调度",
+        "description": "访问范围为当前店或总部",
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TransferStatus"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "requestId",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数、401 身份、403 权限、404 资源、409 冲突、500 失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/transfers/{id}/decision": {
+      "post": {
+        "summary": "确认调度或拒绝",
+        "description": "访问范围为总部",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TransferId"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "requestId",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数、401 身份、403 权限、404 资源、409 冲突、500 失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferReview"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/orders/{id}/return-slots": {
+      "get": {
+        "summary": "查询还车余位",
+        "description": "访问范围为本人",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "storeId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ReturnOptions"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "requestId",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数、401 身份、403 权限、404 资源、409 冲突、500 失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/orders/{id}/return-appointments": {
+      "post": {
+        "summary": "提交或修改还车预约",
+        "description": "访问范围为本人",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/OrderDetail"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "requestId",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数、401 身份、403 权限、404 资源、409 冲突、500 失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReturnRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/orders/{id}/return-appointments/{appointmentId}/cancel": {
+      "post": {
+        "summary": "撤销还车时段",
+        "description": "访问范围为本人",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "appointmentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/OrderDetail"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "requestId",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数、401 身份、403 权限、404 资源、409 冲突、500 失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/returns": {
+      "get": {
+        "summary": "查询还车工作台",
+        "description": "访问范围为目标店或总部",
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ReturnVisit"
+                      }
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "requestId",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数、401 身份、403 权限、404 资源、409 冲突、500 失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/orders/{id}/return-appointments/{appointmentId}/decision": {
+      "post": {
+        "summary": "审核还车预约",
+        "description": "访问范围为目标店或总部",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "appointmentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ReviewResult"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "requestId",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数、401 身份、403 权限、404 资源、409 冲突、500 失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReturnReview"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/network": {
+      "get": {
+        "summary": "查询网点经营与流向",
+        "description": "访问范围为本店或总部",
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Network"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "requestId",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数、401 身份、403 权限、404 资源、409 冲突、500 失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3466,6 +4377,12 @@
           },
           "phone": {
             "type": "string"
+          },
+          "storeId": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "description": "ADMIN 未分配门店时为总部，USER 不可分配"
           }
         },
         "required": [
@@ -3548,6 +4465,16 @@
           "plateNo": {
             "type": "string",
             "description": "仅车辆管理接口返回，用户选车不展示车牌"
+          },
+          "homeStoreId": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "currentStoreId": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
           }
         },
         "required": [
@@ -3598,6 +4525,11 @@
               "MAINTENANCE",
               "OFFLINE"
             ]
+          },
+          "storeId": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
           }
         },
         "required": [
@@ -3750,7 +4682,22 @@
           "total": {
             "type": "string",
             "pattern": "^\\d+\\.\\d{2}$",
-            "example": "1998.00"
+            "example": "1998.00",
+            "description": "折后租金加异地费，不含逾期补收。保留原报价"
+          },
+          "pickupStoreId": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "returnStoreId": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "relocationFee": {
+            "type": "string",
+            "pattern": "^\\d+\\.\\d{2}$"
           }
         },
         "required": [
@@ -3802,7 +4749,7 @@
             "type": "string",
             "pattern": "^\\d+\\.\\d{2}$",
             "example": "1998.00",
-            "description": "预约成交租金，保持下单时金额。应收为成交租金加冻结补收。"
+            "description": "折后租金加异地费，不含逾期补收。按当前已确认门店计算"
           },
           "quote": {
             "allOf": [
@@ -3841,6 +4788,23 @@
                 "$ref": "#/components/schemas/SettlementSummary"
               }
             ]
+          },
+          "pickupStoreId": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "returnStoreId": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "relocationFee": {
+            "type": "string",
+            "pattern": "^\\d+\\.\\d{2}$"
+          },
+          "appointment": {
+            "$ref": "#/components/schemas/Appointment"
           }
         },
         "required": [
@@ -3870,10 +4834,18 @@
                 "properties": {
                   "status": {
                     "type": "string",
-                    "not": { "enum": ["SETTLED"] }
+                    "not": {
+                      "enum": [
+                        "SETTLED"
+                      ]
+                    }
                   }
                 },
-                "not": { "required": ["settlement"] }
+                "not": {
+                  "required": [
+                    "settlement"
+                  ]
+                }
               }
             ]
           }
@@ -3889,10 +4861,15 @@
             "properties": {
               "status": {
                 "type": "string",
-                "enum": ["SETTLED"]
+                "enum": [
+                  "SETTLED"
+                ]
               }
             },
-            "required": ["paidAmount", "settlement"]
+            "required": [
+              "paidAmount",
+              "settlement"
+            ]
           }
         ]
       },
@@ -4001,7 +4978,13 @@
             "description": "已完成的 BPMN 节点，排除因取消、过期被删除的审批任务",
             "items": {
               "type": "string",
-              "enum": ["submit", "review", "decision", "approve", "reject"]
+              "enum": [
+                "submit",
+                "review",
+                "decision",
+                "approve",
+                "reject"
+              ]
             }
           },
           "history": {
@@ -4225,6 +5208,595 @@
           "code",
           "message",
           "requestId"
+        ]
+      },
+      "Store": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "city": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "address": {
+            "type": "string"
+          },
+          "phone": {
+            "type": "string"
+          },
+          "openHour": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 23
+          },
+          "closeHour": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 24
+          },
+          "capacities": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            }
+          }
+        },
+        "required": [
+          "id",
+          "city",
+          "name",
+          "address",
+          "phone",
+          "openHour",
+          "closeHour",
+          "capacities"
+        ]
+      },
+      "StoreInput": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "city": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "address": {
+            "type": "string"
+          },
+          "phone": {
+            "type": "string"
+          },
+          "openHour": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 23
+          },
+          "closeHour": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 24
+          },
+          "capacities": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            }
+          }
+        },
+        "required": [
+          "city",
+          "name",
+          "address",
+          "phone",
+          "openHour",
+          "closeHour",
+          "capacities"
+        ]
+      },
+      "StoreId": {
+        "type": "integer",
+        "format": "int64",
+        "minimum": 1
+      },
+      "TransferId": {
+        "type": "integer",
+        "format": "int64",
+        "minimum": 1
+      },
+      "Assignment": {
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "storeId": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "nullable": true
+          }
+        },
+        "required": [
+          "userId",
+          "storeId"
+        ]
+      },
+      "StoreFees": {
+        "type": "object",
+        "properties": {
+          "localFee": {
+            "type": "number",
+            "minimum": 0,
+            "multipleOf": 0.01
+          },
+          "remoteFee": {
+            "type": "number",
+            "minimum": 0,
+            "multipleOf": 0.01
+          }
+        },
+        "required": [
+          "localFee",
+          "remoteFee"
+        ]
+      },
+      "Transfer": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "fromId": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "toId": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "orderId": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "nullable": true
+          },
+          "plateNo": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "REJECTED",
+              "COMPLETED"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "fromId",
+          "toId",
+          "plateNo",
+          "createdAt",
+          "status"
+        ]
+      },
+      "TransferInput": {
+        "type": "object",
+        "properties": {
+          "vehicleId": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "toStoreId": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "vehicleId",
+          "toStoreId"
+        ]
+      },
+      "TransferReview": {
+        "type": "object",
+        "properties": {
+          "approve": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "approve"
+        ]
+      },
+      "TransferStatus": {
+        "type": "string",
+        "enum": [
+          "PENDING"
+        ]
+      },
+      "ReturnOptions": {
+        "type": "object",
+        "properties": {
+          "fee": {
+            "type": "string",
+            "pattern": "^\\d+\\.\\d{2}$"
+          },
+          "slots": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "hour": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 23
+                },
+                "remaining": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "hour",
+                "remaining"
+              ]
+            }
+          }
+        },
+        "required": [
+          "fee",
+          "slots"
+        ]
+      },
+      "ReturnRequest": {
+        "type": "object",
+        "properties": {
+          "storeId": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "hour": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 23
+          },
+          "abnormal": {
+            "type": "boolean"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "fee": {
+            "type": "string",
+            "pattern": "^\\d+\\.\\d{2}$"
+          },
+          "previousId": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "description": "再次提交须传最近一次预约编号"
+          }
+        },
+        "required": [
+          "storeId",
+          "date",
+          "hour",
+          "abnormal",
+          "fee"
+        ]
+      },
+      "Appointment": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "storeId": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "appointmentDate": {
+            "type": "string",
+            "format": "date"
+          },
+          "startHour": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 23
+          },
+          "abnormal": {
+            "type": "boolean"
+          },
+          "note": {
+            "type": "string"
+          },
+          "fee": {
+            "type": "string",
+            "pattern": "^\\d+\\.\\d{2}$"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "APPROVED",
+              "CANCELLED",
+              "REJECTED",
+              "COMPLETED"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "storeId",
+          "appointmentDate",
+          "startHour",
+          "abnormal",
+          "note",
+          "fee",
+          "status"
+        ]
+      },
+      "ReturnVisit": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "orderId": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "orderNo": {
+            "type": "string"
+          },
+          "storeId": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "day": {
+            "type": "string",
+            "format": "date"
+          },
+          "hour": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 23
+          },
+          "note": {
+            "type": "string"
+          },
+          "abnormal": {
+            "type": "boolean"
+          },
+          "fee": {
+            "type": "number",
+            "minimum": 0,
+            "multipleOf": 0.01
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "APPROVED"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "orderId",
+          "orderNo",
+          "storeId",
+          "day",
+          "hour",
+          "note",
+          "abnormal",
+          "fee",
+          "status"
+        ]
+      },
+      "ReturnReview": {
+        "type": "object",
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": [
+              "APPROVE",
+              "REJECT"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 300,
+            "description": "拒绝时必填"
+          }
+        },
+        "required": [
+          "decision"
+        ]
+      },
+      "ReviewResult": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "APPROVED",
+              "REJECTED"
+            ]
+          }
+        },
+        "required": [
+          "resourceId",
+          "status"
+        ]
+      },
+      "Network": {
+        "type": "object",
+        "properties": {
+          "branches": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 1
+                },
+                "name": {
+                  "type": "string"
+                },
+                "city": {
+                  "type": "string"
+                },
+                "fleet": {
+                  "type": "integer"
+                },
+                "renting": {
+                  "type": "integer"
+                },
+                "free": {
+                  "type": "integer"
+                },
+                "pickups": {
+                  "type": "integer"
+                },
+                "due": {
+                  "type": "integer"
+                },
+                "returned": {
+                  "type": "integer"
+                },
+                "crossReturns": {
+                  "type": "integer"
+                },
+                "revenue": {
+                  "type": "number",
+                  "minimum": 0,
+                  "multipleOf": 0.01
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "city",
+                "fleet",
+                "renting",
+                "free",
+                "pickups",
+                "due",
+                "returned",
+                "crossReturns",
+                "revenue"
+              ]
+            }
+          },
+          "slots": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "storeId": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 1
+                },
+                "hour": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 23
+                },
+                "amount": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "storeId",
+                "hour",
+                "amount"
+              ]
+            }
+          },
+          "flows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "fromId": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 1
+                },
+                "toId": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 1
+                },
+                "amount": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "fromId",
+                "toId",
+                "amount"
+              ]
+            }
+          }
+        },
+        "required": [
+          "branches",
+          "slots",
+          "flows"
         ]
       }
     }

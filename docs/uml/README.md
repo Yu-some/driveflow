@@ -2,7 +2,7 @@
 
 [项目首页](../../README.md) · [文档总览](../README.md) · [开发清单](../../BACKLOG.md)
 
-按图号查正文，点图源查看可编辑文件。SVG 直接保存对象和连线，Mermaid 使用 .mmd 文本，审批流程另附可编辑 BPMN 模型。各类型的 out 子目录存同名 PNG。样式依据见 [课件对照](../03-设计规格说明书/用例实现与课件对照.md)。
+按图号查正文，点图源查看可编辑文件。SVG 直接保存对象和连线，Mermaid 使用 .mmd 文本，审批流程另附可编辑 BPMN 模型。SVG 和文内 Mermaid 按正文引用查看，已有位图在 out 子目录。样式依据见 [课件对照](../03-设计规格说明书/用例实现与课件对照.md)。
 
 | 图号 | 图名 | 编辑源 | 插图 | 正文 |
 | --- | --- | --- | --- | --- |
@@ -14,8 +14,10 @@
 | 3-2 | 域模型类图 | [SVG](class/domain-model.svg) | [PNG](class/out/domain-model.png) | [设计规格说明书](../03-设计规格说明书/设计规格说明书.md) |
 | 3-3 | 设计类图 | [SVG](class/design-class.svg) | [PNG](class/out/design-class.png) | [设计规格说明书](../03-设计规格说明书/设计规格说明书.md) |
 | 3-3b | 审批与结算类协作 | [SVG](class/fulfillment-class.svg) | [PNG](class/out/fulfillment-class.png) | [设计规格说明书](../03-设计规格说明书/设计规格说明书.md) |
+| 3-3c | 门店与还车预约类图 | [SVG](class/store-returns.svg) | [PNG](class/out/store-returns.png) | [设计说明](../03-设计规格说明书/设计规格说明书.md) |
 | 3-4 | 预约与审批活动图 | [SVG](activity/booking.svg) | [PNG](activity/out/booking.png) | [设计规格说明书](../03-设计规格说明书/设计规格说明书.md) |
 | 3-5 | 订单状态图 | [MMD](state/order.mmd) | [PNG](state/out/order.png) | [设计规格说明书](../03-设计规格说明书/设计规格说明书.md) |
+| 3-5b | 还车预约状态 | Mermaid | 正文内嵌 | [设计说明](../03-设计规格说明书/设计规格说明书.md) |
 | 3-6 | 审批流程 BPMN | [SVG](workflow/approval.svg) · [BPMN](workflow/approval.bpmn) | [PNG](workflow/out/approval.png) | [设计规格说明书](../03-设计规格说明书/设计规格说明书.md) |
 | 3-7 | 物理部署图 | [SVG](deployment/physical-arch.svg) | [PNG](deployment/out/physical-arch.png) | [设计规格说明书](../03-设计规格说明书/设计规格说明书.md) |
 | 3-8 | 提交预约鲁棒图 | [SVG](robustness/reserve.svg) | [PNG](robustness/out/reserve.png) | [用例实现与课件对照](../03-设计规格说明书/用例实现与课件对照.md) |
@@ -24,10 +26,13 @@
 | 3-11 | 审批通过序列图 | [SVG](sequence/approve.svg) | [PNG](sequence/out/approve.png) | [用例实现与课件对照](../03-设计规格说明书/用例实现与课件对照.md) |
 | 3-12 | 确认收款鲁棒图 | [SVG](robustness/settle.svg) | [PNG](robustness/out/settle.png) | [用例实现与课件对照](../03-设计规格说明书/用例实现与课件对照.md) |
 | 3-13 | 确认收款序列图 | [SVG](sequence/settle.svg) | [PNG](sequence/out/settle.png) | [用例实现与课件对照](../03-设计规格说明书/用例实现与课件对照.md) |
+| 3-13b | 预约还车鲁棒图 | [SVG](robustness/return-appointment.svg) | [PNG](robustness/out/return-appointment.png) | [课件对照](../03-设计规格说明书/用例实现与课件对照.md) |
+| 3-13c | 预约还车序列图 | [SVG](sequence/return-appointment.svg) | [PNG](sequence/out/return-appointment.png) | [课件对照](../03-设计规格说明书/用例实现与课件对照.md) |
 | 3-14 | 构件依赖图 | [SVG](component/services.svg) | [PNG](component/out/services.png) | [用例实现与课件对照](../03-设计规格说明书/用例实现与课件对照.md) |
 | 3-15 | 租赁与凭证 E-R 图 | [MMD](er/rental.mmd) | [PNG](er/out/rental.png) | [关系模型](../03-设计规格说明书/数据库/关系模型.md) |
 | 3-16 | 车辆与运营 E-R 图 | [MMD](er/operations.mmd) | [PNG](er/out/operations.png) | [关系模型](../03-设计规格说明书/数据库/关系模型.md) |
 | 3-17 | 履约操作人与消息收件人 E-R 图 | [SVG](er/actors.svg) | [PNG](er/out/actors.png) | [关系模型](../03-设计规格说明书/数据库/关系模型.md) |
+| 3-18 | 门店与跨店流转 | Mermaid | 正文内嵌 | [关系模型](../03-设计规格说明书/数据库/关系模型.md) |
 
 ## 其他图表
 
