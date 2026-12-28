@@ -1,0 +1,1239 @@
+{
+  "requirement": "NFR23 / P04（C 负责的 50 并发持续阶段）",
+  "apiBase": "http://127.0.0.1:18239/api/v1",
+  "database": "driveflow_perf_a",
+  "startedAt": "2026-12-28T07:10:01.463Z",
+  "endedAt": "2026-12-28T07:40:07.144Z",
+  "actualSeconds": 1805.015,
+  "parameters": {
+    "clients": 50,
+    "durationSec": 1800,
+    "thinkMs": 250,
+    "refreshLeadSec": 360,
+    "refreshBatches": 5,
+    "refreshGapSec": 10,
+    "monitorEverySec": 5,
+    "errorRateLimitPercent": 1,
+    "requireNonEmptyOrders": true,
+    "requestSequence": [
+      "vehicles",
+      "calendar",
+      "quotes",
+      "orders"
+    ],
+    "workload": {
+      "vehicleId": "101",
+      "vehicleCategory": "SUV",
+      "startDate": "2026-12-29",
+      "quoteEnd": "2027-01-05",
+      "calendarEnd": "2027-01-28"
+    }
+  },
+  "datasetSample": {
+    "accountsSelected": 50,
+    "accountsAvailable": 9999,
+    "orderRowsForSelectedWorkers": 601,
+    "ordersPerWorkerMin": 8,
+    "ordersPerWorkerMax": 209
+  },
+  "overall": {
+    "total": 336534,
+    "success": 336534,
+    "meanMs": 14.34,
+    "p90Ms": 28.28,
+    "p99Ms": 44.6,
+    "maxMs": 120.08,
+    "tps": 186.96,
+    "successTps": 186.96,
+    "technicalErrors": 0,
+    "unexpectedResponses": 0,
+    "technicalErrorRatePercent": 0
+  },
+  "operations": {
+    "vehicles": {
+      "total": 84132,
+      "success": 84132,
+      "meanMs": 27.31,
+      "p90Ms": 37.96,
+      "p99Ms": 53.23,
+      "maxMs": 120.08,
+      "tps": 46.74,
+      "successTps": 46.74,
+      "technicalErrors": 0,
+      "unexpectedErrors": 0,
+      "technicalErrorRatePercent": 0
+    },
+    "calendar": {
+      "total": 84136,
+      "success": 84136,
+      "meanMs": 7.68,
+      "p90Ms": 14.61,
+      "p99Ms": 26.67,
+      "maxMs": 73.14,
+      "tps": 46.74,
+      "successTps": 46.74,
+      "technicalErrors": 0,
+      "unexpectedErrors": 0,
+      "technicalErrorRatePercent": 0
+    },
+    "quotes": {
+      "total": 84132,
+      "success": 84132,
+      "meanMs": 9.12,
+      "p90Ms": 14.21,
+      "p99Ms": 23.73,
+      "maxMs": 55.92,
+      "tps": 46.74,
+      "successTps": 46.74,
+      "technicalErrors": 0,
+      "unexpectedErrors": 0,
+      "technicalErrorRatePercent": 0
+    },
+    "orders": {
+      "total": 84134,
+      "success": 84134,
+      "meanMs": 13.25,
+      "p90Ms": 19.96,
+      "p99Ms": 33.46,
+      "maxMs": 81.26,
+      "tps": 46.74,
+      "successTps": 46.74,
+      "technicalErrors": 0,
+      "unexpectedErrors": 0,
+      "technicalErrorRatePercent": 0,
+      "nonEmptyOrders": 84134
+    }
+  },
+  "extra": {
+    "tokenRefreshes": 50,
+    "vehiclesEmptyResponses": 0
+  },
+  "authentication": {
+    "total": 100,
+    "success": 100,
+    "failures": 0,
+    "technicalErrors": 0,
+    "initial": {
+      "total": 50,
+      "success": 50,
+      "meanMs": 459.3,
+      "p90Ms": 549.05,
+      "p99Ms": 564.46,
+      "maxMs": 564.46,
+      "tps": 50,
+      "successTps": 50
+    },
+    "refresh": {
+      "total": 50,
+      "success": 50,
+      "meanMs": 132.38,
+      "p90Ms": 151.56,
+      "p99Ms": 173.45,
+      "maxMs": 173.45,
+      "tps": 50,
+      "successTps": 50
+    },
+    "samples": [
+      {
+        "phase": "initial",
+        "workerId": 4,
+        "ms": 238.46,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 3,
+        "ms": 242.5,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 15,
+        "ms": 250.62,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 16,
+        "ms": 265.78,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 20,
+        "ms": 288.98,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 9,
+        "ms": 330.9,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 25,
+        "ms": 330.13,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 1,
+        "ms": 361.32,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 7,
+        "ms": 394.21,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 47,
+        "ms": 411.18,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 21,
+        "ms": 424.27,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 11,
+        "ms": 430.95,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 6,
+        "ms": 434.83,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 10,
+        "ms": 436.97,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 46,
+        "ms": 438.75,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 48,
+        "ms": 439.55,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 2,
+        "ms": 448.63,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 14,
+        "ms": 448.67,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 12,
+        "ms": 457.37,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 50,
+        "ms": 453.1,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 18,
+        "ms": 473.65,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 27,
+        "ms": 473.23,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 29,
+        "ms": 477.02,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 28,
+        "ms": 479.86,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 5,
+        "ms": 485.28,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 39,
+        "ms": 482.81,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 13,
+        "ms": 489.22,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 30,
+        "ms": 493.92,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 22,
+        "ms": 496.33,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 8,
+        "ms": 500.93,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 34,
+        "ms": 498.17,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 45,
+        "ms": 498.03,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 19,
+        "ms": 502.41,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 33,
+        "ms": 501.31,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 36,
+        "ms": 502.58,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 31,
+        "ms": 505.8,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 24,
+        "ms": 511.8,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 17,
+        "ms": 515.4,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 23,
+        "ms": 520.62,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 26,
+        "ms": 525.73,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 32,
+        "ms": 540.89,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 38,
+        "ms": 545.87,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 37,
+        "ms": 548.35,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 35,
+        "ms": 549.05,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 40,
+        "ms": 548.86,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 44,
+        "ms": 550.28,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 42,
+        "ms": 550.97,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 41,
+        "ms": 551.44,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 49,
+        "ms": 553.54,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "initial",
+        "workerId": 43,
+        "ms": 564.46,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 1,
+        "ms": 108.17,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 16,
+        "ms": 108.43,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 26,
+        "ms": 108.52,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 36,
+        "ms": 108.61,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 11,
+        "ms": 110.04,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 6,
+        "ms": 112.37,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 41,
+        "ms": 112.53,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 31,
+        "ms": 113.09,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 21,
+        "ms": 115.33,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 46,
+        "ms": 117.47,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 42,
+        "ms": 139.11,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 2,
+        "ms": 140.94,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 32,
+        "ms": 141.16,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 37,
+        "ms": 145.04,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 27,
+        "ms": 148.84,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 12,
+        "ms": 149.19,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 7,
+        "ms": 150.67,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 22,
+        "ms": 151.56,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 17,
+        "ms": 157.07,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 47,
+        "ms": 157.76,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 3,
+        "ms": 122.44,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 43,
+        "ms": 122.18,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 48,
+        "ms": 122.36,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 18,
+        "ms": 123.49,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 38,
+        "ms": 123.57,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 33,
+        "ms": 124.27,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 23,
+        "ms": 130.35,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 28,
+        "ms": 130.81,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 8,
+        "ms": 133.11,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 13,
+        "ms": 135.79,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 4,
+        "ms": 121.87,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 29,
+        "ms": 123.09,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 9,
+        "ms": 126.01,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 49,
+        "ms": 133.25,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 39,
+        "ms": 136.7,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 44,
+        "ms": 143.21,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 14,
+        "ms": 145.58,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 34,
+        "ms": 150.38,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 24,
+        "ms": 158.29,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 19,
+        "ms": 173.45,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 15,
+        "ms": 123.73,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 50,
+        "ms": 124.49,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 5,
+        "ms": 127.1,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 40,
+        "ms": 130.23,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 25,
+        "ms": 135.3,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 30,
+        "ms": 135.49,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 10,
+        "ms": 136.66,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 35,
+        "ms": 137.13,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 45,
+        "ms": 138.61,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      },
+      {
+        "phase": "refresh",
+        "workerId": 20,
+        "ms": 154.35,
+        "ok": true,
+        "technical": false,
+        "status": 200,
+        "code": "OK",
+        "reason": null
+      }
+    ]
+  },
+  "monitoring": {
+    "requestedSamples": 361,
+    "successfulSamples": 361,
+    "failedSamples": 0,
+    "firstAtSec": 0,
+    "lastAtSec": 1800,
+    "pid": 37028,
+    "distinctPids": [
+      37028
+    ],
+    "uptimeFirstMs": 503057,
+    "uptimeLastMs": 2302980,
+    "restarted": false,
+    "processCpuPercent": {
+      "min": 3.16,
+      "mean": 5.57,
+      "p90": 6.24,
+      "max": 18.75
+    },
+    "systemCpuPercent": {
+      "min": 15.3,
+      "mean": 20.67,
+      "p90": 23.47,
+      "max": 81.3
+    },
+    "heapUsedBytes": {
+      "min": 51331536,
+      "mean": 97280597.96,
+      "p90": 137407616,
+      "max": 148589520
+    },
+    "heapCommittedBytes": {
+      "min": 167772160,
+      "mean": 167772160,
+      "p90": 167772160,
+      "max": 167772160
+    },
+    "heapMaxBytes": 8015314944,
+    "nonHeapUsedBytes": {
+      "min": 96528840,
+      "mean": 99214429.21,
+      "p90": 102669632,
+      "max": 103384208
+    },
+    "threadsLive": {
+      "min": 72,
+      "mean": 72.02,
+      "p90": 72,
+      "max": 73
+    },
+    "threadsPeak": 73,
+    "poolActive": {
+      "min": 0,
+      "mean": 1.3,
+      "p90": 8,
+      "max": 10
+    },
+    "poolIdle": {
+      "min": 0,
+      "mean": 8.7,
+      "p90": 10,
+      "max": 10
+    },
+    "poolTotal": {
+      "min": 10,
+      "mean": 10,
+      "p90": 10,
+      "max": 10
+    },
+    "poolAwaiting": {
+      "min": 0,
+      "mean": 0.48,
+      "p90": 0,
+      "max": 13
+    },
+    "poolMax": 10,
+    "monitorAuth": {
+      "calls": 2,
+      "failures": 0,
+      "samples": [
+        {
+          "atSec": 0.07,
+          "ms": 72.83,
+          "ok": true,
+          "status": 200,
+          "code": "OK",
+          "technical": false
+        },
+        {
+          "atSec": 1745.1,
+          "ms": 87.03,
+          "ok": true,
+          "status": 200,
+          "code": "OK",
+          "technical": false
+        }
+      ]
+    }
+  },
+  "passed": true
+}

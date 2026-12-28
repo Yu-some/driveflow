@@ -36,3 +36,49 @@ node --env-file=.env tests/acceptance/approval.cjs
 ```
 
 该脚本从明天起创建四笔相邻七日订单。重新运行需使用全新演示库或用 START_DAY 指定未占用的起始日偏移量。UI_PORT 默认 15178，截图默认保存到 server/target/shots。计时从管理员点击确认前开始，到用户站内消息可见为止。断线用例从恢复网络开始计时，最后再等一次轮询核对去重。
+
+## C 线：容量、登录、持续运行与图片上传
+
+[Issue #1](https://github.com/Yu-some/driveflow/issues/1) · [性能验收计划](../../docs/05-系统测试报告/测试计划与用例.md#性能验收计划) · [C 线性能验收记录](../../docs/05-系统测试报告/C-账号文件消息性能验收.md)
+
+以下脚本对应新增 NFR09、NFR19、NFR23、NFR25 与 P06，仅访问隔离库和本机服务。先准备一个全新的 `driveflow_perf` 数据库，按[部署说明](../../deploy/README.md)配置数据库与 `JWT_SECRET`，再以 `DEMO_ENABLED=true` 启动后端，设置虚构的 `DEMO_USER_PASSWORD`、`DEMO_ADMIN_PASSWORD`（至少 12 个字符），并把 `FILE_STORAGE_DIR` 指向独立目录。测试终端设置同一组 `DB_*`、`PERF_DB=driveflow_perf`、`PERF_PORT`（示例使用 18103）、`MYSQL`（mysql 客户端路径）以及这两个演示口令。脚本默认输出到被忽略的 `server/target/perf-c/<名称>-<时间>/`。
+
+### 复用 A 组正式历史快照（推荐）
+
+A 在最新 `origin/main` 提供 [lab.mjs](lab.mjs)、[history.sql](history.sql) 与[历史订单实验复现](历史订单实验.md)，其中 `lab.seed(100000)` 生成 10,000 普通用户（`perfuser0…`）、1,000 辆车、100,000 笔历史订单及对应事件/交接/入账，并有 1 笔真实预约。C 的脚本已兼容该命名与数据形状；在 A 的 `driveflow_perf_a`（默认 `PERF_PORT=18239`）上复用时，**不要运行 `c-seed.mjs` 或 `c-local-snapshot.mjs`**，只设置：
+
+```powershell
+$env:PERF_DB='driveflow_perf_a'
+$env:PERF_PORT='18239'
+$env:PERF_USER_PREFIX='perfuser'
+# 同一组 DB_* / DB_PASSWORD / DEMO_USER_PASSWORD / DEMO_ADMIN_PASSWORD / MYSQL 环境变量
+node tests/perf/c-login.mjs
+$env:PERF_REQUIRE_NONEMPTY_ORDERS='true'
+node tests/perf/c-stability.mjs
+Remove-Item Env:PERF_REQUIRE_NONEMPTY_ORDERS
+node tests/perf/c-upload.mjs
+```
+
+`c-login.mjs`/`c-stability.mjs` 会从 `user_account` 读取所有匹配 `^${PERF_USER_PREFIX}[0-9]+$` 的有效普通账号，`c-upload.mjs` 自动按账号长度与字典序选 `perfuser0`、`perfuser1` 作为所属/非所属回读账号。若从空演示库只准备 C 测试数据，可执行 `node --input-type=module -e "import {seed} from './tests/perf/lab.mjs'; await seed(100000)"`（需 A 脚本要求的 `DB_NAME=driveflow_perf_a` 等环境）；若同时要 A 的 P03/P04 正式数据，按[历史订单实验](历史订单实验.md)运行 `capacity.mjs`。C 已在本机按 A 的 `lab.seed(100000)` 重建正式形状快照，并在干净 `driveflow_perf_a` 上用上述命令完成正式 `c-login.mjs` 三轮（P90 624.847/631.897/636.767 ms，0 错误）和 `c-stability.mjs` 默认 50 并发 30 分钟（336,534 请求全部成功、0% 技术错误、无重启）；脱敏汇总归档为 `a-official-login-summary.json`、`a-official-stability-summary.json`，详见 [C 线性能验收报告](../../docs/05-系统测试报告/C-账号文件消息性能验收.md)。`c-upload.mjs` 会为回读写入 P06 临时订单/交接/照片，建议放在只读实验之后，或重新从干净快照再跑；完整 P06 数值仍是本地预演，固定局域网正式复跑另行执行。
+
+从仓库根目录按顺序运行（默认均采用正式压力口径；跑前不要同时做测试/构建，以免污染耗时）：
+
+```sh
+node tests/perf/c-seed.mjs
+# 可选：仅用于 C 的本地 P04 预演，生成 1,000 辆车与 100,000 笔 SETTLED 历史订单；
+# 不是 A/B 的正式 P03 容量种子。正式实验应换用团队统一最大档快照。
+node tests/perf/c-local-snapshot.mjs
+node tests/perf/c-login.mjs
+node tests/perf/c-stability.mjs
+node tests/perf/c-upload.mjs
+```
+
+- `c-seed.mjs`：默认写入 10,000 个 `perf00000`… 的虚构 ACTIVE/USER 账号，复用 `driver` 的测试密码摘要；不输出明文口令或令牌。核对总行数、ACTIVE/USER 行数、唯一用户名、复制摘要行数与 ID 范围，结果写 `seed-summary.json`。`PERF_USERS` 可调整规模。
+- `c-login.mjs`：默认 50 个并发请求独立账号，预热 30 秒、采样 120 秒、重复 3 轮。每轮轮转 10,000 个账号，逐响应核对 HTTP 200、`code=OK`、用户 ID/用户名/角色/状态与请求账号一致、无 `passwordHash`/`tokenVersion`/`phone`，并解码 JWT 核对 `sub`、`version` 与有效期；不保存令牌。输出每轮 `round-N.json`、只含耗时/状态/账号索引的 `round-N-samples.jsonl` 及 `login-summary.json`。判定：无技术错误或异常响应、P90 ≤ 1,000 ms。快速预演可设 `PERF_CLIENTS=10 PERF_WARM_SEC=2 PERF_SAMPLE_SEC=6 PERF_ROUNDS=1`，正式记录不得使用预演数据。
+- `c-stability.mjs`：默认 50 个不同普通账号、持续 1,800 秒；每人按顺序读取带日期筛选的车辆列表、30 天日历、七日试算、本人订单，每次请求前等待 250 ms。逐响应核对字段、日历 30 天、试算七日明细和本人订单总数与数据库快照一致。默认在还剩 360 秒时把 50 个用户分 5 批、每批间隔 10 秒重新登录，认证耗时单独记录。每 5 秒读取管理员监测接口，保存 `monitor.ndjson`、`requests.ndjson` 与 `stability-summary.json`。判定：无技术/非预期错误、技术错误率 <1%、进程 PID 不变且 uptime 连续增长（无崩溃/重启）、认证和监测成功且持续时长满足。快速预演可用 `PERF_STABILITY_CLIENTS=10 PERF_STABILITY_SEC=45 PERF_REFRESH_LEAD_SEC=30 PERF_REFRESH_GAP_SEC=1 PERF_MONITOR_SEC=2`；正式验收必须用默认 30 分钟。
+- `c-upload.mjs`：默认 30 个各 5,242,880 字节的有效文件（PNG/JPEG 交替，前 15 个车辆图、后 15 个交接凭证），管理员逐个上传并记录耗时。随后匿名回读车辆图，按 P06 临时订单→交接单→`handover_photo` 关联后以所属普通用户回读交接照，分别核对 MIME、字节数、SHA-256 并单列耗时；另抽查匿名/非所属用户读交接照为 401/404。输出 `upload-summary.json`，判定 P90 ≤ 3,000 ms、30 个全成功且回读全部一致。快速预演可用 `PERF_UPLOAD_FILES=4`。脚本创建的 P06 订单/交接/照片和上传文件只用于本地权限与回读验证，重复运行请重建隔离库。
+- `c-local-snapshot.mjs`：仅在 C 本地预演时补齐最大档读取面（1,000 辆车，其中 999 辆上架；100,000 笔已结算历史订单分配给 10,000 个用户，每人 10 笔），只删除并重建 `order_no LIKE 'PF%'` 的演练订单。正式 P04 的 100 并发组合及 P01/P02/P03 仍由 A/B/D 的牵头脚本与统一快照记录；C 的报告应注明两种数据的来源区别。
+
+`GET /api/v1/admin/monitor` 是 C 新增的管理员稳定性监测快照：返回 PID、启动时刻、uptime、可用 CPU 数、进程/系统 CPU、JVM 堆与非堆内存、线程数和 Hikari 连接池 active/idle/total/awaiting/max。匿名 401、普通用户 403；不返回数据库 URL、凭据、线程栈或请求内容。它只用于采样，不代替业务健康检查或正式 APM。
+
+原始 `*.jsonl` 只留在本机 `server/target/perf-c` 供复查，不提交；凭证、令牌和数据库口令不得写入测试结果或 Issue。当前仓库中保存的是汇总表、环境、数据规模、判定和脱敏证据，见 [C 线性能验收记录](../../docs/05-系统测试报告/C-账号文件消息性能验收.md)。

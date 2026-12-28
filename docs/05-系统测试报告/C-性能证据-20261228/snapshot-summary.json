@@ -1,0 +1,25 @@
+{
+  "requirement": "C 本地 NFR23/P04 预演辅助快照（非正式 P03 种子）",
+  "database": "driveflow_perf",
+  "note": "仅含本地预演数据，供 C 的稳定性脚本使用；正式最大档应合并 A/B/D 的种子。",
+  "generatedAt": "2026-12-28T03:00:40.821Z",
+  "requested": {
+    "userCount": 10000,
+    "vehicleTarget": 1000,
+    "orderTarget": 100000
+  },
+  "totals": {
+    "users": 10002,
+    "vehicleRows": 1000,
+    "listedVehicles": 999,
+    "orderRows": 100000,
+    "syntheticHistoricalOrders": 100000,
+    "usersWithSyntheticOrders": 10000,
+    "distinctSyntheticOrderNumbers": 100000,
+    "settledSyntheticOrders": 100000,
+    "minRent": 1998,
+    "maxRent": 1998,
+    "ordersPerUserMin": 10,
+    "ordersPerUserMax": 10
+  }
+}
