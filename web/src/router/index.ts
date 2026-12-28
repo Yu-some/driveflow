@@ -26,6 +26,8 @@ const router = createRouter({
         { path: 'admin/users', meta: { admin: true }, component: () => import('../views/admin/user/UsersView.vue') },
         { path: 'admin/news', meta: { admin: true }, component: () => import('../views/admin/news/AdminNewsView.vue') },
         { path: 'admin/files', meta: { admin: true }, component: () => import('../views/admin/user/FileUploadView.vue') },
+        { path: 'admin/vehicles', meta: { admin: true }, component: () => import('../views/admin/vehicle/VehicleAdminView.vue') },
+        { path: 'admin/pricing', meta: { admin: true }, component: () => import('../views/admin/pricing/PricingRuleView.vue') },
         { path: 'admin', meta: { admin: true }, component: () => import('../views/admin/AdminHome.vue') },
       ],
     },
