@@ -87,9 +87,13 @@ P06 完整 30 文件实测仍来自 A 上传前的独立 `driveflow_perf` 预演
 - 权限抽查：匿名读交接凭证 401、非所属 `perf00001` 404、所属 `perf00000` 200；车辆图公开可读。P06 的临时 `P06-…` 订单/交接/`handover_photo` 关联仅是回读权限夹具，不是 D 的正式交接业务验收。
 - 上传 P90 **62.49 ms ≤3,000 ms**、0 错误；但客户端与服务端同机回环、**未经过固定局域网独立客户端**，不能当作正式 LAN 带宽结论。正式 P06 需在固定局域网复跑（脚本可设 `PERF_HOST`）并由 B、D 分别确认回读。
 
+## 交接凭证跨模块边界补丁（后续）
+
+D 的交接代码合入后，C 审查发现其 `linkPhotos` 直接查 `file_asset.scope`，且 D 的测试与压测用直接 INSERT 的伪文件元数据。已在本地分支 `fix/1-handover-photo-boundary` 补：`FileStorageService.requireHandoverPhoto` 统一校验非空、编号、存在、scope=HANDOVER 与真实落盘；D 的 `HandoverService` 改调用该方法，`photoIds` 按 OpenAPI 标为必填；D 的集成测试改为真实管理员上传并在 checkout 后以所属用户回读，补错误用途/缺失文件/空白/不存在编号/回滚用例；`tests/perf/handover.mjs` 改为每单真实 `POST /files`，不再写伪 `file_asset`。跨模块补丁细节和命令见 [M01 联调记录的补丁段](../04-系统实现及部署报告/M01-账号文件与资讯消息-联调.md#2026-12-28-交接凭证跨模块边界补丁ai-自检)。
+
 ## 回归与覆盖率
 
-- 本地快进合入 A 的 `eda9b79` 并保留 C 的 `AdminMonitorController` 后，在隔离 MySQL 执行 `test jacoco:report`：**49 项测试通过，0 失败 0 错误 0 跳过**（含新增 `AdminMonitorIntegrationTest` 1 项、A 的远期订单下架回归、B 的车辆/计价测试等）。JaCoCo：总行覆盖 **1,101 / 1,217 = 90.5%**；`common` 102/111=91.9%、`modules.message` 101/127=79.5%、`modules.news` 143/144=99.3%、`modules.user.*` 合计 250/270=92.6%。[覆盖率截图](c-jacoco-20261228.png)
+- 合入 A 的 `eda9b79`、D 的 PR #19 与 C 的 PR #20 后，在本地补丁分支 `fix/1-handover-photo-boundary` 的隔离 MySQL 上执行 `test jacoco:report`：**58 项测试通过，0 失败 0 错误 0 跳过**（含新增 `AdminMonitorIntegrationTest` 1 项、D 模块出还车/结算/统计/追溯与新增照片边界用例）。JaCoCo：总行覆盖 **1,249 / 1,381 = 90.4%**；`common` 102/111=91.9%、`modules.message` 99/127=78.0%、`modules.news` 143/144=99.3%、`modules.handover` 54/59=91.5%、`modules.settlement` 26/27=96.3%、`modules.statistics` 52/62=83.9%、`modules.trace` 27/28=96.4%、`modules.user.*` 合计 266/286=93.0%。[覆盖率截图](c-jacoco-20261228.png)
 - 前端 `vue-tsc --noEmit`、`eslint src --max-warnings 0`、`vite build` 均退出 0。
 - 正式复测原始逐请求/监测样本在本地 `server/target/perf-c/`（被忽略、不提交、不含令牌）；仓库归档脱敏汇总 JSON 与覆盖率截图。最终复测日志在 `server/target/perf-c-a-official-login.log`、`perf-c-a-official-stability.log`。本轮未提交、未推送。
 - 早前在 C 本地预演快照上测得三轮 P90 666.684/701.497/706.243 ms、30 分钟 340,046 请求 P90 18.20 ms、资源 PID 34476；该历史记录保留于旧证据和过程记录，本报告最终数值以 A 正式快照的上述结果为准。兼容性小冒烟（10 并发/45 秒/4 文件）只用于接口适配核查，不替代正式数字。

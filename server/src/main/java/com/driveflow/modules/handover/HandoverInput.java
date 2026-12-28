@@ -6,8 +6,8 @@ import jakarta.validation.constraints.NotNull;
 
 import java.util.List;
 
-/** 出车 / 还车交接表单。photoIds 为已上传的交接凭证文件编号，可空。 */
+/** 出车 / 还车交接表单。photoIds 为已上传的交接凭证文件编号，字段必填但可为空数组。 */
 public record HandoverInput(@NotNull @Min(0) Integer mileageKm,
                             @NotBlank String condition,
-                            List<String> photoIds) {
+                            @NotNull List<String> photoIds) {
 }

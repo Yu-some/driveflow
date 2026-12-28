@@ -8,6 +8,7 @@ import com.driveflow.modules.order.OrderService;
 import com.driveflow.modules.settlement.SettlementService;
 import com.driveflow.modules.statistics.StatisticsService;
 import com.driveflow.modules.user.entity.Account.UserView;
+import com.driveflow.modules.user.file.FileStorageService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.flowable.engine.HistoryService;
 import org.flowable.engine.RuntimeService;
@@ -19,13 +20,18 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
 
@@ -33,7 +39,7 @@ import static com.driveflow.modules.order.OrderStatus.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.doReturn;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -42,7 +48,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * 仅在提供隔离 MySQL（RUN_MYSQL_TESTS=true）时执行，未连库时跳过。
  */
 @EnabledIfEnvironmentVariable(named = "RUN_MYSQL_TESTS", matches = "true")
-@SpringBootTest(properties = {"DB_NAME=driveflow_test", "driveflow.demo-enabled=false"})
+@SpringBootTest(properties = {
+        "DB_NAME=driveflow_test", "driveflow.demo-enabled=false",
+        "driveflow.file-storage-dir=target/d-test-files"
+})
 @AutoConfigureMockMvc
 class DModuleIntegrationTest {
 
@@ -51,6 +60,7 @@ class DModuleIntegrationTest {
     @Autowired HandoverService handovers;
     @Autowired SettlementService settlements;
     @Autowired StatisticsService statistics;
+    @Autowired FileStorageService files;
     @Autowired RuntimeService runtime;
     @Autowired HistoryService history;
     @MockitoSpyBean Availability calendar;
@@ -58,6 +68,10 @@ class DModuleIntegrationTest {
     @Autowired ObjectMapper json;
 
     final String tag = UUID.randomUUID().toString().substring(0, 12);
+    static final byte[] TINY_PNG = Base64.getDecoder().decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAANUlEQVR4nGPkyP7FgAoed7IyMDAwYRVFl4CLokggiyIk0EShEpiiDAwMjK+//McUxeIqOAAA6EsNAFH60G4AAAAASUVORK5CYII=");
+    final Path storage = Path.of("target/d-test-files").toAbsolutePath().normalize();
+    final List<Long> uploadedFiles = new ArrayList<>();
     UserView driver, other, admin;
     long car;
     Booking booking;
@@ -109,17 +123,28 @@ class DModuleIntegrationTest {
         db.update("DELETE FROM vehicle WHERE id=?", car);
         db.update("DELETE FROM pricing_version WHERE publisher_id=?", admin.id());
         db.update("DELETE k FROM idempotency_record k JOIN user_account u ON k.actor_id=u.id WHERE u.username LIKE ?", tag + "%");
-        db.update("DELETE FROM file_asset WHERE storage_key LIKE 'test-handover-%'");
+        for (long fileId : uploadedFiles) {
+            var keys = db.queryForList("SELECT storage_key FROM file_asset WHERE id=?", String.class, fileId);
+            for (String key : keys) {
+                try {
+                    Files.deleteIfExists(storage.resolve(key).normalize());
+                } catch (Exception ignored) {
+                    // target 下的隔离夹具清理失败不覆盖断言结果。
+                }
+            }
+            db.update("DELETE FROM handover_photo WHERE file_id=?", fileId);
+            db.update("DELETE FROM admin_audit WHERE target_type='FILE' AND target_id=?", fileId);
+            db.update("DELETE FROM file_asset WHERE id=?", fileId);
+        }
+        db.update("DELETE FROM admin_audit WHERE actor_id=?", Long.parseLong(admin.id()));
         db.update("DELETE FROM user_account WHERE username LIKE ?", tag + "%");
     }
 
-    private long seedHandoverPhoto() {
-        String key = "test-handover-" + UUID.randomUUID();
-        db.update("""
-                INSERT INTO file_asset(uploader_id,storage_key,mime_type,byte_size,scope)
-                VALUES (?,?,?,?,?)
-                """, Long.parseLong(admin.id()), key, "image/png", 128, "HANDOVER");
-        return db.queryForObject("SELECT id FROM file_asset WHERE storage_key=?", Long.class, key);
+    private long uploadPhoto(String scope) {
+        var uploaded = files.upload(admin, scope,
+                new MockMultipartFile("file", "fixture.png", "image/png", TINY_PNG));
+        uploadedFiles.add(uploaded.id());
+        return uploaded.id();
     }
 
     private int count(String sql, long id) {
@@ -132,9 +157,9 @@ class DModuleIntegrationTest {
         long id = Long.parseLong(order.id());
         orders.decide(id, admin, UUID.randomUUID(), new Review(Decision.APPROVE, null));
 
-        long photoId = seedHandoverPhoto();
+        long photoId = uploadPhoto("HANDOVER");
         var out = handovers.checkout(admin, id, UUID.randomUUID(),
-                new HandoverInput(12580, "出车车况良好", List.of(String.valueOf(photoId))));
+                new HandoverInput(12580, "出车车况良好", List.of(String.valueOf(photoId), String.valueOf(photoId))));
         assertEquals(RENTING, out.status());
         assertEquals(1, count("handover WHERE order_id=? AND kind='OUT'", id));
         int photos = db.queryForObject("""
@@ -160,6 +185,65 @@ class DModuleIntegrationTest {
         // 已结算为终态，再次确认不产生第二笔收款。
         assertThrows(ResponseStatusException.class, () -> settlements.settle(admin, id, UUID.randomUUID()));
         assertEquals(1, count("settlement WHERE order_id=?", id));
+    }
+
+    @Test
+    void invalidHandoverPhotosAreRejectedWithoutPartialState() {
+        var order = orders.book(driver, UUID.randomUUID(), booking);
+        long id = Long.parseLong(order.id());
+        orders.decide(id, admin, UUID.randomUUID(), new Review(Decision.APPROVE, null));
+        long vehiclePhoto = uploadPhoto("VEHICLE");
+
+        // 元数据存在但磁盘文件缺失的 HANDOVER 记录也必须被拒绝。
+        String missingKey = "missing-" + UUID.randomUUID() + ".png";
+        db.update("""
+                INSERT INTO file_asset(uploader_id,storage_key,mime_type,byte_size,scope)
+                VALUES (?,?,?,?,?)
+                """, Long.parseLong(admin.id()), missingKey, "image/png", TINY_PNG.length, "HANDOVER");
+        long missingFile = db.queryForObject("SELECT id FROM file_asset WHERE storage_key=?", Long.class, missingKey);
+        uploadedFiles.add(missingFile);
+
+        for (String bad : List.of(String.valueOf(vehiclePhoto), String.valueOf(missingFile),
+                "", "   ", "not-a-number", "999999999")) {
+            var error = assertThrows(ResponseStatusException.class, () -> handovers.checkout(admin, id,
+                    UUID.randomUUID(), new HandoverInput(12580, "出车", List.of(bad))));
+            assertEquals(400, error.getStatusCode().value());
+            assertEquals("INVALID_PHOTO", error.getReason());
+            assertEquals(APPROVED, orders.detail(id, admin, true).status());
+            assertEquals(0, count("handover WHERE order_id=?", id));
+        }
+        var nullList = assertThrows(ResponseStatusException.class, () -> handovers.checkout(admin, id,
+                UUID.randomUUID(), new HandoverInput(12580, "出车", null)));
+        assertEquals("INVALID_PHOTO", nullList.getReason());
+        assertEquals(APPROVED, orders.detail(id, admin, true).status());
+        assertEquals(0, count("handover_photo hp JOIN handover h ON h.id=hp.handover_id WHERE h.order_id=?", id));
+    }
+
+    @Test
+    void uploadedHandoverPhotoIsLinkedByCheckoutAndReadableByOwner() throws Exception {
+        var order = orders.book(driver, UUID.randomUUID(), booking);
+        long id = Long.parseLong(order.id());
+        orders.decide(id, admin, UUID.randomUUID(), new Review(Decision.APPROVE, null));
+
+        var uploaded = http.perform(multipart("/api/v1/files")
+                        .file(new MockMultipartFile("file", "real-handover.png", "image/png", TINY_PNG))
+                        .param("scope", "HANDOVER").with(as(admin)))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String photoId = json.readTree(uploaded.getResponse().getContentAsByteArray()).at("/data/id").asText();
+        uploadedFiles.add(Long.parseLong(photoId));
+
+        var out = handovers.checkout(admin, id, UUID.randomUUID(),
+                new HandoverInput(12580, "出车车况良好", List.of(photoId)));
+        assertEquals(RENTING, out.status());
+        assertEquals(List.of(photoId), out.receipts().get(0).photoIds());
+
+        var ownerRead = http.perform(get("/api/v1/files/" + photoId).with(as(driver)))
+                .andExpect(status().isOk()).andReturn();
+        assertEquals("image/png", ownerRead.getResponse().getContentType());
+        assertArrayEquals(TINY_PNG, ownerRead.getResponse().getContentAsByteArray());
+        http.perform(get("/api/v1/files/" + photoId).with(as(other))).andExpect(status().isNotFound());
+        http.perform(get("/api/v1/files/" + photoId)).andExpect(status().isUnauthorized());
     }
 
     @Test

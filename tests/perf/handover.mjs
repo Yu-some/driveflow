@@ -43,6 +43,23 @@ async function get(path, token) {
 const login = async (username, admin = false) =>
   (await post('auth/login', { username, password: admin ? env.DEMO_ADMIN_PASSWORD : env.DEMO_USER_PASSWORD })).accessToken
 
+const TINY_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAANUlEQVR4nGPkyP7FgAoed7IyMDAwYRVFl4CLokggiyIk0EShEpiiDAwMjK+//McUxeIqOAAA6EsNAFH60G4AAAAASUVORK5CYII=', 'base64')
+async function uploadHandoverPhoto(token, name) {
+  const form = new FormData()
+  form.append('scope', 'HANDOVER')
+  form.append('file', new Blob([TINY_PNG], { type: 'image/png' }), name)
+  const response = await fetch('http://127.0.0.1:' + port + '/api/v1/files', {
+    method: 'POST', redirect: 'error', headers: { Authorization: 'Bearer ' + token }, body: form,
+  })
+  const result = await response.json()
+  assert.equal(response.status, 201, 'upload: HTTP ' + response.status + ' ' + result.code)
+  assert.equal(result.code, 'OK')
+  assert.ok(Number.isSafeInteger(result.data.id), 'uploaded file id must be integer')
+  assert.equal(result.data.scope, 'HANDOVER')
+  assert.equal(result.data.mimeType, 'image/png')
+  return String(result.data.id)
+}
+
 const day = n => new Date(Date.now() + (8 + n * 24) * 3600000).toISOString().slice(0, 10)
 
 // 造一台独立车辆，避免多笔订单在同一台车上冲突；口径与 consistency 场景一致。
@@ -59,19 +76,8 @@ async function prepare(n) {
   const admin = await login('admin', true)
   const tag = randomUUID().slice(0, 8)
 
-  // 交接凭证编号：直接在隔离库落一条 HANDOVER 文件记录，复用现有集成测试的造数口径。
-  const adminId = sql('SELECT id FROM user_account WHERE username=\'admin\'')
-  const exists = sql(`SELECT COUNT(*) FROM file_asset WHERE scope='HANDOVER' AND storage_key LIKE 'perf-handover-%'`)
-  let photoId
-  if (exists === '0') {
-    sql(`INSERT INTO file_asset(uploader_id,storage_key,mime_type,byte_size,scope)
-      VALUES (${adminId}, 'perf-handover-${tag}', 'image/png', 128, 'HANDOVER')`)
-    photoId = sql(`SELECT id FROM file_asset WHERE storage_key='perf-handover-${tag}'`)
-  } else {
-    photoId = sql(`SELECT id FROM file_asset WHERE scope='HANDOVER' LIMIT 1`)
-  }
-
   const ids = []
+  const photoIds = []
   for (let i = 0; i < n; i++) {
     const car = cloneCar(tag, i)
     // 出车只允许在取车日当天办理，故起租日取今天；每单独立车辆避免占用冲突。
@@ -80,8 +86,10 @@ async function prepare(n) {
     const order = await post('orders', { ...dates, quoteFingerprint: quote.quoteFingerprint }, driver)
     await post('admin/orders/' + order.id + '/decision', { decision: 'APPROVE', reason: '资料已核对' }, admin)
     ids.push(order.id)
+    // 每单使用一次真实管理员上传，走与生产相同的 POST /files 与磁盘落盘；不使用伪造表记录。
+    photoIds.push(await uploadHandoverPhoto(admin, `perf-handover-${tag}-${i}.png`))
   }
-  return { driver, admin, ids, photoId }
+  return { driver, admin, ids, photoIds }
 }
 
 function measure(name, clients, rows, method, scenario, thresholdMs) {
@@ -108,11 +116,11 @@ function measure(name, clients, rows, method, scenario, thresholdMs) {
 
 const n = Number(env.PERF_ORDERS || 50)
 const prep = await prepare(n)
-console.log('prepared', prep.ids.length, 'approved orders, photoId', prep.photoId)
+console.log('prepared', prep.ids.length, 'approved orders,', prep.photoIds.length, 'really uploaded handover photos')
 
 // NFR15 出车交接：50 并发，P90 ≤ 1000ms。
-const checkoutRows = prep.ids.map(id => [prep.admin, randomUUID(), 'admin/orders/' + id + '/checkout',
-  JSON.stringify({ mileageKm: 12000 + Number(id), condition: '出车车况良好', photoIds: [prep.photoId] }), '-', '-'])
+const checkoutRows = prep.ids.map((id, i) => [prep.admin, randomUUID(), 'admin/orders/' + id + '/checkout',
+  JSON.stringify({ mileageKm: 12000 + Number(id), condition: '出车车况良好', photoIds: [prep.photoIds[i]] }), '-', '-'])
 const checkout = measure('checkout', n, checkoutRows, 'POST', 'checkout', 1000)
 
 // NFR15 还车交接：50 并发，P90 ≤ 1000ms。
@@ -144,6 +152,10 @@ const final = sql(`SELECT
   (SELECT COUNT(*) FROM handover WHERE kind='IN'),
   (SELECT COUNT(*) FROM handover_photo)`)
 console.log('DB RENTING/RETURNED/SETTLED/settlement/OUT/IN/photos =', final)
+const linked = sql(`SELECT COUNT(*),COUNT(DISTINCT file_id) FROM handover_photo
+  WHERE file_id IN (${prep.photoIds.join(',')})`).split('\t').map(Number)
+console.log('uploaded photo links =', linked)
+assert.deepEqual(linked, [n, n], 'each uploaded handover photo must be linked exactly once')
 
 const all = { checkout, back, settle, stats, timeline }
 writeFileSync(join(output, 'summary.json'), JSON.stringify(all, null, 2))
