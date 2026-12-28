@@ -156,6 +156,33 @@ class VehicleAdminTest {
     }
 
     @Test
+    void nonPositiveDailyPriceIsRejected() throws Exception {
+        for (String price : List.of("0", "-1.00", "0.001")) {
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("plateNo", tag + "p");
+            body.put("brand", "远山");
+            body.put("model", "青屿 S7");
+            body.put("category", "SUV");
+            body.put("seats", 5);
+            body.put("dailyPrice", price);
+            body.put("status", "LISTED");
+            body.put("imageIds", List.of());
+            http.perform(post("/api/v1/admin/vehicles").with(as(admin))
+                            .contentType("application/json").content(json.writeValueAsBytes(body)))
+                    .andExpect(status().isBadRequest());
+        }
+        assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM vehicle WHERE plate_no=?", Integer.class, tag + "p"));
+
+        long id = listed("300.00");
+        for (String price : List.of("0", "-50.00")) {
+            http.perform(patch("/api/v1/admin/vehicles/" + id).with(as(admin)).contentType("application/json")
+                            .content("{\"dailyPrice\":\"" + price + "\"}"))
+                    .andExpect(status().isBadRequest());
+        }
+        assertEquals("300.00", db.queryForObject("SELECT daily_price FROM vehicle WHERE id=?", String.class, id));
+    }
+
+    @Test
     void statusHistoryAdvancesAndBusyVehicleCannotLeaveListing() throws Exception {
         long id = listed("300.00");
         http.perform(patch("/api/v1/admin/vehicles/" + id).with(as(admin)).contentType("application/json")
