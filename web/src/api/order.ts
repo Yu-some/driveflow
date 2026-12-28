@@ -14,6 +14,7 @@ export interface Quote {
   discount: string
   total: string
 }
+export interface Receipt { kind: string, occurredAt: string, mileageKm: number, condition: string }
 export interface Order {
   id: string
   orderNo: string
@@ -26,7 +27,9 @@ export interface Order {
   quote: Quote
   reason?: string
   overdueAmount?: string
+  paidAmount?: string
   settlement?: { receiptNo: string, paidAmount: string, paidAt: string }
+  receipts?: Receipt[]
 }
 export interface Page<T> { items: T[], total: number }
 export interface Dates { vehicleId: string, startDate: string, endDate: string }
@@ -54,6 +57,7 @@ export function orderError(error: unknown) {
   const messages: Record<string, string> = {
     VEHICLE_UNAVAILABLE: '车辆未上架或所选日期不可用，请换车或调整租期。',
     INVALID_STATE: '订单状态已改变，请刷新后再试。',
+    MILEAGE_BACKWARD: '归还里程不能小于出车里程，请核对后再提交。',
     INVALID_DATES: '请从今天起选择 1 至 90 天的租期。',
     INVALID_REASON: '请填写 1 至 300 字的原因。',
     PRICING_UNAVAILABLE: '门店尚未发布计价规则。',

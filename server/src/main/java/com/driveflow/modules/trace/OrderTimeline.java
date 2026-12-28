@@ -33,7 +33,7 @@ public class OrderTimeline {
         return ApiResponse.ok(db.sql("""
                 SELECT e.*,u.nickname FROM order_event e LEFT JOIN user_account u ON e.actor_id=u.id
                 WHERE order_id=? ORDER BY seq
-                """).param(id).query((rs,n) -> {
+                """).param(id).query((rs, n) -> {
             String role = rs.getString("actor_role");
             String label = switch (role) {
                 case "SYSTEM" -> "系统";

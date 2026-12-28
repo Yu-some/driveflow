@@ -18,7 +18,7 @@ const links = [
   ['首页', '/portal'], ['车辆租赁', '/portal/vehicles'], ['优惠活动', '/portal/offers'],
   ['新闻资讯', '/portal/news'], ['帮助中心', '/portal/help'],
 ]
-const adminLinks = [['业务工作台', '/admin'], ['审批任务', '/admin/tasks'], ['订单管理', '/admin/orders']]
+const adminLinks = [['业务工作台', '/admin'], ['审批任务', '/admin/tasks'], ['订单管理', '/admin/orders'], ['经营大屏', '/admin/dashboard']]
 async function exit() {
   busy.value = true
   try { await session.signOut() }

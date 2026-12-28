@@ -18,6 +18,7 @@ const router = createRouter({
         { path: 'portal/orders', component: () => import('../views/portal/order/OrdersView.vue') },
         { path: 'admin/orders', meta: { admin: true }, component: () => import('../views/portal/order/OrdersView.vue') },
         { path: 'admin/tasks', meta: { admin: true }, component: () => import('../views/admin/workflow/TasksView.vue') },
+        { path: 'admin/dashboard', meta: { admin: true }, component: () => import('../views/dashboard/DashboardView.vue') },
         { path: 'admin', meta: { admin: true }, component: () => import('../views/admin/AdminHome.vue') },
       ],
     },
