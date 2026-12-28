@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useSession } from '../../stores/session'
 import { fleet, today, plus, categories, samples, type Vehicle } from '../../api/vehicle'
 import { orderError } from '../../api/order'
+import { categoryLabels, formatDateTime, publicNews, type News } from '../../api/news'
 import DriveIcon from '../../components/DriveIcon.vue'
 import CarPhoto from '../../components/CarPhoto.vue'
 
@@ -37,6 +38,7 @@ function favorite(id: string) {
 const cars = ref<Vehicle[]>([])
 const loading = ref(false)
 const error = ref('')
+const latestNews = ref<News[]>([])
 const results = computed(() => {
   const list = cars.value.filter(c => (!brand.value || c.brand === brand.value)
     && (!category.value || c.category === category.value) && (!limit.value || Number(c.dailyPrice) <= limit.value)
@@ -70,6 +72,11 @@ function open(id?: string) {
   router.push({ path: id ? '/portal/book' : '/portal/vehicles',
     query: { vehicleId:id, startDate:start.value, endDate:end.value, category:category.value || undefined } })
 }
+async function loadNews() {
+  try { latestNews.value = (await publicNews(1, 3)).items }
+  catch { latestNews.value = [] }
+}
+onMounted(() => void loadNews())
 </script>
 <template>
   <section v-if="home" class="hero">
@@ -126,5 +133,28 @@ function open(id?: string) {
         </div>
       </section>
     </div>
+    <section v-if="home && latestNews.length" class="home-news">
+      <div class="split"><div><h2>最新资讯</h2><p class="sub">新闻与活动仅作展示，不自动改变车辆报价。</p></div>
+        <button class="soft" @click="router.push('/portal/news')">查看全部资讯</button></div>
+      <div class="grid">
+        <article v-for="story in latestNews" :key="story.id" class="box home-news-card">
+          <div class="row"><span class="tag">{{ categoryLabels[story.category] }}</span>
+            <time class="sub" :datetime="story.publishAt">{{ formatDateTime(story.publishAt) }}</time></div>
+          <h3>{{ story.title }}</h3>
+          <p class="preview">{{ story.body }}</p>
+          <button class="soft" @click="router.push('/portal/news/' + story.id)">阅读全文</button>
+        </article>
+      </div>
+    </section>
   </div>
 </template>
+<style scoped>
+.home-news { margin-top:26px; }
+.home-news > .split { margin-bottom:12px; align-items:flex-end; }
+.home-news-card { display:flex; flex-direction:column; align-items:flex-start; }
+.home-news-card h3 { font-size:19px; overflow-wrap:anywhere; }
+.home-news-card .row { margin-bottom:4px; }
+.home-news-card .preview { white-space:pre-wrap; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:3;
+  -webkit-box-orient:vertical; overflow:hidden; }
+.home-news-card .soft { margin-top:auto; }
+</style>

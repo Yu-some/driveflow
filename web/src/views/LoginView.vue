@@ -57,6 +57,8 @@ async function submit() {
         <ElButton type="primary" native-type="submit" :loading="busy">
           {{ busy ? '正在登录' : '登 录' }} <Right v-if="!busy" />
         </ElButton>
+        <p class="switch">还没有账号？<RouterLink to="/register">注册普通用户</RouterLink></p>
+        <p class="switch peek"><RouterLink to="/portal/news">先浏览已发布资讯</RouterLink></p>
         <small>登录后将根据账号权限进入对应工作区</small>
       </form>
     </main>
@@ -77,6 +79,10 @@ main { display:grid; grid-template-columns: 1.45fr 1fr; width:min(1120px,94%); m
 .login-form .el-button { height:46px; width:100%; font-size:16px; }
 .login-form svg { width:18px; margin-left:12px; }
 .login-form small { display:block; margin-top:16px; color:var(--muted); text-align:center; }
+.switch { text-align:center; font-size:14px; }
+.switch a { color:var(--blue); font-weight:600; text-decoration:none; }
+.peek { margin-top:6px; font-size:13px; }
+.peek a { font-weight:500; }
 .error { min-height:42px; font-size:13px; }
 @media(max-width:800px) {
   main { grid-template-columns:1fr; margin:18px auto; max-width:520px; }

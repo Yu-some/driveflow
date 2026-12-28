@@ -1,0 +1,195 @@
+package com.driveflow.modules.user.file;
+
+import com.driveflow.modules.user.entity.Account.UserView;
+import com.driveflow.modules.user.file.FileData.Download;
+import com.driveflow.modules.user.file.FileData.Scope;
+import com.driveflow.modules.user.file.FileData.Stored;
+import com.driveflow.modules.user.file.FileData.Uploaded;
+import com.driveflow.modules.user.service.AdminAuditService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardOpenOption;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * M01 文件服务：上传仅限管理员，按文件头识别真实类型，文件随机命名并放在受控目录。
+ * 公开车图匿名可读；交接凭证由 handover_photo → handover → rental_order.user_id 反查归属。
+ */
+@Service
+public class FileStorageService {
+    private static final Logger LOG = LoggerFactory.getLogger(FileStorageService.class);
+    public static final long MAX_BYTES = 5L * 1024 * 1024;
+
+    private final JdbcClient db;
+    private final AdminAuditService audit;
+    private final Path root;
+
+    public FileStorageService(JdbcClient db, AdminAuditService audit,
+                              @Value("${driveflow.file-storage-dir:./data/files}") String directory) {
+        this.db = db;
+        this.audit = audit;
+        this.root = Paths.get(directory).toAbsolutePath().normalize();
+    }
+
+    @Transactional
+    public Uploaded upload(UserView actor, String scopeValue, MultipartFile file) {
+        requireAdmin(actor);
+        if (file == null || file.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "EMPTY_FILE");
+        }
+        Scope scope = parseScope(scopeValue);
+        if (file.getSize() > MAX_BYTES) {
+            throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "FILE_TOO_LARGE");
+        }
+        byte[] bytes;
+        try {
+            bytes = file.getBytes();
+        } catch (IOException ex) {
+            throw new IllegalStateException("无法读取上传文件", ex);
+        }
+        if (bytes.length == 0) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "EMPTY_FILE");
+        if (bytes.length > MAX_BYTES) throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "FILE_TOO_LARGE");
+        String mimeType = detectMime(bytes);
+        if (mimeType == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "INVALID_FILE_TYPE");
+
+        String extension = "image/png".equals(mimeType) ? ".png" : ".jpg";
+        String storageKey = UUID.randomUUID().toString().replace("-", "") + extension;
+        Path target = root.resolve(storageKey).normalize();
+        if (!target.startsWith(root)) throw new IllegalStateException("非法的文件存储路径");
+
+        boolean written = false;
+        try {
+            Files.createDirectories(root);
+            Files.write(target, bytes, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+            written = true;
+            db.sql("""
+                    INSERT INTO file_asset(uploader_id, storage_key, mime_type, byte_size, scope)
+                    VALUES (?,?,?,?,?)
+                    """)
+                    .params(Long.parseLong(actor.id()), storageKey, mimeType, bytes.length, scope.name()).update();
+            long id = db.sql("SELECT id FROM file_asset WHERE storage_key = ?").param(storageKey)
+                    .query(Long.class).single();
+            Map<String, Object> summary = new LinkedHashMap<>();
+            summary.put("scope", scope.name());
+            summary.put("mimeType", mimeType);
+            summary.put("byteSize", bytes.length);
+            summary.put("originalName", safeName(file.getOriginalFilename()));
+            audit.record(Long.parseLong(actor.id()), "FILE_UPLOAD", "FILE", id, summary);
+            // 事务在提交前失败或回滚时，清理已经落盘的随机文件，避免孤立文件被当作有效凭证。
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCompletion(int status) {
+                        if (status != STATUS_COMMITTED) deleteQuietly(target);
+                    }
+                });
+            }
+            return new Uploaded(id, scope, mimeType, bytes.length);
+        } catch (IOException ex) {
+            deleteQuietly(target);
+            throw new IllegalStateException("无法保存上传文件", ex);
+        } catch (RuntimeException ex) {
+            if (written) deleteQuietly(target);
+            throw ex;
+        }
+    }
+
+    public Download download(UserView actor, long id) {
+        Stored stored = db.sql("""
+                        SELECT id, uploader_id, storage_key, mime_type, byte_size, scope
+                        FROM file_asset WHERE id = ?
+                        """).param(id)
+                .query((rs, n) -> new Stored(rs.getLong("id"), rs.getLong("uploader_id"),
+                        rs.getString("storage_key"), rs.getString("mime_type"), rs.getInt("byte_size"),
+                        rs.getString("scope")))
+                .optional().orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "FILE_NOT_FOUND"));
+        if (!"VEHICLE".equals(stored.scope())) {
+            if (actor == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED");
+            if (!"ADMIN".equals(actor.role())) {
+                long owned = db.sql("""
+                                SELECT COUNT(*) FROM handover_photo hp
+                                JOIN handover h ON h.id = hp.handover_id
+                                JOIN rental_order o ON o.id = h.order_id
+                                WHERE hp.file_id = ? AND o.user_id = ?
+                                """)
+                        .params(id, Long.parseLong(actor.id())).query(Long.class).single();
+                if (owned == 0) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "FILE_NOT_FOUND");
+            }
+        }
+        Path target = root.resolve(stored.storageKey()).normalize();
+        if (!target.startsWith(root) || !Files.isRegularFile(target)) {
+            LOG.warn("文件记录存在但存储内容缺失 fileId={}", id);
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "FILE_NOT_FOUND");
+        }
+        try {
+            byte[] bytes = Files.readAllBytes(target);
+            String extension = "image/png".equals(stored.mimeType()) ? ".png" : ".jpg";
+            return new Download(bytes, stored.mimeType(), "file-" + id + extension, "VEHICLE".equals(stored.scope()));
+        } catch (IOException ex) {
+            throw new IllegalStateException("无法读取文件内容", ex);
+        }
+    }
+
+    public static String detectMime(byte[] bytes) {
+        if (bytes != null && bytes.length >= 8
+                && (bytes[0] & 0xFF) == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47
+                && bytes[4] == 0x0D && bytes[5] == 0x0A && bytes[6] == 0x1A && bytes[7] == 0x0A) {
+            return "image/png";
+        }
+        if (bytes != null && bytes.length >= 3
+                && (bytes[0] & 0xFF) == 0xFF && (bytes[1] & 0xFF) == 0xD8 && (bytes[2] & 0xFF) == 0xFF) {
+            return "image/jpeg";
+        }
+        return null;
+    }
+
+    private static Scope parseScope(String value) {
+        if (value == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "INVALID_SCOPE");
+        try {
+            return Scope.valueOf(value.strip());
+        } catch (IllegalArgumentException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "INVALID_SCOPE");
+        }
+    }
+
+    private static void requireAdmin(UserView actor) {
+        if (actor == null || !"ADMIN".equals(actor.role())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "FORBIDDEN");
+        }
+    }
+
+    private static String safeName(String name) {
+        if (name == null) return null;
+        String clean = name.replace('\\', '/');
+        int slash = clean.lastIndexOf('/');
+        if (slash >= 0) clean = clean.substring(slash + 1);
+        // 仅保留展示用途，限制长度并去掉控制字符；存储和访问始终使用随机名。
+        clean = clean.replaceAll("[\\p{Cntrl}]", "");
+        return clean.length() > 120 ? clean.substring(0, 120) : clean;
+    }
+
+    private static void deleteQuietly(Path path) {
+        try {
+            Files.deleteIfExists(path);
+        } catch (IOException ex) {
+            LOG.warn("清理未提交文件失败 {}", path.getFileName(), ex);
+        }
+    }
+}

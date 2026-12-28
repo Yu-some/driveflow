@@ -18,6 +18,7 @@ coverage/
 *.jtl
 *.tsbuildinfo
 /data/
+/server/data/
 /uploads/
 /backups/
 .idea/
