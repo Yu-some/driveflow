@@ -1,77 +1,109 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1060" height="823" viewBox="0 0 1060 823"><rect width="100%" height="100%" fill="white"/><g stroke="#182830" fill="white" stroke-width="1.7" stroke-linejoin="round">
-<rect x="145" y="15" width="770" height="793" rx="0" fill="white"/>
-<text x="530" y="49" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="21" font-weight="700" fill="#182830" stroke="none" text-decoration="none">驭途汽车租赁服务平台</text>
-<ellipse cx="65" cy="100" rx="11" ry="11" fill="white"/>
-<polyline points="65,111 65,138" fill="none"  stroke-width="1.7"/>
-<polyline points="45,123 85,123" fill="none"  stroke-width="1.7"/>
-<polyline points="49,159 65,138 81,159" fill="none"  stroke-width="1.7"/>
-<text x="65" y="184" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">访客</text>
-<ellipse cx="65" cy="402" rx="11" ry="11" fill="white"/>
-<polyline points="65,413 65,440" fill="none"  stroke-width="1.7"/>
-<polyline points="45,425 85,425" fill="none"  stroke-width="1.7"/>
-<polyline points="49,461 65,440 81,461" fill="none"  stroke-width="1.7"/>
-<text x="65" y="486" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">租车人</text>
-<ellipse cx="989" cy="305" rx="11" ry="11" fill="white"/>
-<polyline points="989,316 989,343" fill="none"  stroke-width="1.7"/>
-<polyline points="969,328 1009,328" fill="none"  stroke-width="1.7"/>
-<polyline points="973,364 989,343 1005,364" fill="none"  stroke-width="1.7"/>
-<text x="989" y="389" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">管理员</text>
-<polyline points="86,123 220,95" fill="none"  stroke-width="1.7"/>
-<ellipse cx="349" cy="95" rx="129" ry="26" fill="white"/>
-<text x="349" y="101" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">注册账号</text>
-<polyline points="86,123 220,165" fill="none"  stroke-width="1.7"/>
-<ellipse cx="349" cy="165" rx="129" ry="26" fill="white"/>
-<text x="349" y="171" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">浏览资讯</text>
-<polyline points="86,425 220,235" fill="none"  stroke-width="1.7"/>
-<ellipse cx="349" cy="235" rx="129" ry="26" fill="white"/>
-<text x="349" y="241" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">登录账号</text>
-<polyline points="86,425 220,305" fill="none"  stroke-width="1.7"/>
-<ellipse cx="349" cy="305" rx="129" ry="26" fill="white"/>
-<text x="349" y="311" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">检索车辆</text>
-<polyline points="86,425 220,375" fill="none"  stroke-width="1.7"/>
-<ellipse cx="349" cy="375" rx="129" ry="26" fill="white"/>
-<text x="349" y="381" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">试算租金</text>
-<polyline points="86,425 220,445" fill="none"  stroke-width="1.7"/>
-<ellipse cx="349" cy="445" rx="129" ry="26" fill="white"/>
-<text x="349" y="451" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">提交预约</text>
-<polyline points="86,425 220,515" fill="none"  stroke-width="1.7"/>
-<ellipse cx="349" cy="515" rx="129" ry="26" fill="white"/>
-<text x="349" y="521" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">查看消息</text>
-<polyline points="86,425 220,585" fill="none"  stroke-width="1.7"/>
-<ellipse cx="349" cy="585" rx="129" ry="26" fill="white"/>
-<text x="349" y="591" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">维护资料</text>
-<polyline points="967,328 841,95" fill="none"  stroke-width="1.7"/>
-<ellipse cx="712" cy="95" rx="129" ry="26" fill="white"/>
-<text x="712" y="101" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">维护用户</text>
-<polyline points="967,328 841,158" fill="none"  stroke-width="1.7"/>
-<ellipse cx="712" cy="158" rx="129" ry="26" fill="white"/>
-<text x="712" y="164" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">管理车辆</text>
-<polyline points="967,328 841,221" fill="none"  stroke-width="1.7"/>
-<ellipse cx="712" cy="221" rx="129" ry="26" fill="white"/>
-<text x="712" y="227" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">配置价格</text>
-<polyline points="967,328 841,284" fill="none"  stroke-width="1.7"/>
-<ellipse cx="712" cy="284" rx="129" ry="26" fill="white"/>
-<text x="712" y="290" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">发布资讯</text>
-<polyline points="967,328 841,347" fill="none"  stroke-width="1.7"/>
-<ellipse cx="712" cy="347" rx="129" ry="26" fill="white"/>
-<text x="712" y="353" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">审批预约</text>
-<polyline points="967,328 841,410" fill="none"  stroke-width="1.7"/>
-<ellipse cx="712" cy="410" rx="129" ry="26" fill="white"/>
-<text x="712" y="416" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">登记出车</text>
-<polyline points="967,328 841,473" fill="none"  stroke-width="1.7"/>
-<ellipse cx="712" cy="473" rx="129" ry="26" fill="white"/>
-<text x="712" y="479" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">登记归还</text>
-<polyline points="967,328 841,536" fill="none"  stroke-width="1.7"/>
-<ellipse cx="712" cy="536" rx="129" ry="26" fill="white"/>
-<text x="712" y="542" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">确认结算</text>
-<polyline points="967,328 841,599" fill="none"  stroke-width="1.7"/>
-<ellipse cx="712" cy="599" rx="129" ry="26" fill="white"/>
-<text x="712" y="605" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">分析经营指标</text>
-<ellipse cx="530" cy="670" rx="137" ry="27" fill="white"/>
-<text x="530" y="676" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">取消预约</text>
-<polyline points="86,425 176,670 393,670" fill="none"  stroke-width="1.7"/>
-<polyline points="967,328 884,670 667,670" fill="none"  stroke-width="1.7"/>
-<ellipse cx="530" cy="752" rx="137" ry="27" fill="white"/>
-<text x="530" y="758" text-anchor="middle" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" font-weight="400" fill="#182830" stroke="none" text-decoration="none">追溯订单</text>
-<polyline points="86,425 155,752 393,752" fill="none"  stroke-width="1.7"/>
-<polyline points="967,328 905,752 667,752" fill="none"  stroke-width="1.7"/></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="1220" height="1140" viewBox="0 0 1220 1140"><rect width="100%" height="100%" fill="white"/><g stroke="#182830" fill="white" stroke-width="1.7" stroke-linejoin="round">
+<rect x="164" y="14" width="892" height="1110"/>
+<text x="610" y="52" font-family="Microsoft YaHei,Arial,sans-serif" font-size="24" text-anchor="middle" font-weight="700" fill="#182830" stroke="none">驭途多门店汽车租赁管理系统</text>
+<g transform="translate(0 35)">
+<circle cx="77" cy="125" r="11"/>
+<polyline points="77,136 77,169" fill="none"/>
+<polyline points="55,150 99,150" fill="none"/>
+<polyline points="60,191 77,169 94,191" fill="none"/>
+<text x="77" y="219" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" text-anchor="middle" font-weight="700" fill="#182830" stroke="none">访客</text>
+<polyline points="99,150 227,77.0" fill="none"/>
+<ellipse cx="394" cy="77.0" rx="167" ry="28"/>
+<text x="394" y="83.0" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" text-anchor="middle" font-weight="400" fill="#182830" stroke="none">注册账号</text>
+<polyline points="99,150 227,150.0" fill="none"/>
+<ellipse cx="394" cy="150.0" rx="167" ry="28"/>
+<text x="394" y="156.0" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" text-anchor="middle" font-weight="400" fill="#182830" stroke="none">浏览门店与资讯</text>
+<polyline points="99,150 227,223.0" fill="none"/>
+<ellipse cx="394" cy="223.0" rx="167" ry="28"/>
+<text x="394" y="229.0" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" text-anchor="middle" font-weight="400" fill="#182830" stroke="none">登录系统</text>
+</g>
+<g transform="translate(0 96)">
+<circle cx="77" cy="482" r="11"/>
+<polyline points="77,493 77,526" fill="none"/>
+<polyline points="55,507 99,507" fill="none"/>
+<polyline points="60,548 77,526 94,548" fill="none"/>
+<text x="77" y="576" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" text-anchor="middle" font-weight="700" fill="#182830" stroke="none">租车人</text>
+<polyline points="99,507 227,251.5" fill="none"/>
+<ellipse cx="394" cy="251.5" rx="167" ry="28"/>
+<text x="394" y="257.5" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" text-anchor="middle" font-weight="400" fill="#182830" stroke="none">UC01 检索可租车辆</text>
+<polyline points="99,507 227,324.5" fill="none"/>
+<ellipse cx="394" cy="324.5" rx="167" ry="28"/>
+<text x="394" y="330.5" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" text-anchor="middle" font-weight="400" fill="#182830" stroke="none">UC02 确认报价并预约</text>
+<polyline points="99,507 227,397.5" fill="none"/>
+<ellipse cx="394" cy="397.5" rx="167" ry="28"/>
+<text x="394" y="403.5" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" text-anchor="middle" font-weight="400" fill="#182830" stroke="none">UC04 取消租车预约</text>
+<polyline points="99,507 227,470.5" fill="none"/>
+<ellipse cx="394" cy="470.5" rx="167" ry="28"/>
+<text x="394" y="476.5" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" text-anchor="middle" font-weight="400" fill="#182830" stroke="none">UC11 预约还车</text>
+<polyline points="99,507 227,543.5" fill="none"/>
+<ellipse cx="394" cy="543.5" rx="167" ry="28"/>
+<text x="394" y="549.5" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" text-anchor="middle" font-weight="400" fill="#182830" stroke="none">UC11 修改或撤销时段</text>
+<polyline points="99,507 227,616.5" fill="none"/>
+<ellipse cx="394" cy="616.5" rx="167" ry="28"/>
+<text x="394" y="622.5" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" text-anchor="middle" font-weight="400" fill="#182830" stroke="none">UC06 查看订单与凭证</text>
+<polyline points="99,507 227,689.5" fill="none"/>
+<ellipse cx="394" cy="689.5" rx="167" ry="28"/>
+<text x="394" y="695.5" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" text-anchor="middle" font-weight="400" fill="#182830" stroke="none">查看站内消息</text>
+<polyline points="99,507 227,762.5" fill="none"/>
+<ellipse cx="394" cy="762.5" rx="167" ry="28"/>
+<text x="394" y="768.5" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" text-anchor="middle" font-weight="400" fill="#182830" stroke="none">维护个人资料</text>
+</g>
+<g transform="translate(0 38)">
+<circle cx="1143" cy="305" r="11"/>
+<polyline points="1143,316 1143,349" fill="none"/>
+<polyline points="1121,330 1165,330" fill="none"/>
+<polyline points="1126,371 1143,349 1160,371" fill="none"/>
+<text x="1143" y="399" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" text-anchor="middle" font-weight="700" fill="#182830" stroke="none">门店管理员</text>
+<polyline points="1121,330 993,74.5" fill="none"/>
+<ellipse cx="826" cy="74.5" rx="167" ry="28"/>
+<text x="826" y="80.5" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" text-anchor="middle" font-weight="400" fill="#182830" stroke="none">UC03 审批租车预约</text>
+<polyline points="1121,330 993,147.5" fill="none"/>
+<ellipse cx="826" cy="147.5" rx="167" ry="28"/>
+<text x="826" y="153.5" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" text-anchor="middle" font-weight="400" fill="#182830" stroke="none">UC05 办理出车</text>
+<polyline points="1121,330 993,220.5" fill="none"/>
+<ellipse cx="826" cy="220.5" rx="167" ry="28"/>
+<text x="826" y="226.5" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" text-anchor="middle" font-weight="400" fill="#182830" stroke="none">UC11 审核还车预约</text>
+<polyline points="1121,330 993,293.5" fill="none"/>
+<ellipse cx="826" cy="293.5" rx="167" ry="28"/>
+<text x="826" y="299.5" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" text-anchor="middle" font-weight="400" fill="#182830" stroke="none">UC05 验车入库</text>
+<polyline points="1121,330 993,366.5" fill="none"/>
+<ellipse cx="826" cy="366.5" rx="167" ry="28"/>
+<text x="826" y="372.5" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" text-anchor="middle" font-weight="400" fill="#182830" stroke="none">UC05 确认收款</text>
+<polyline points="1121,330 993,439.5" fill="none"/>
+<ellipse cx="826" cy="439.5" rx="167" ry="28"/>
+<text x="826" y="445.5" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" text-anchor="middle" font-weight="400" fill="#182830" stroke="none">UC08 维护本店车辆</text>
+<polyline points="1121,330 993,512.5" fill="none"/>
+<ellipse cx="826" cy="512.5" rx="167" ry="28"/>
+<text x="826" y="518.5" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" text-anchor="middle" font-weight="400" fill="#182830" stroke="none">UC13 申请调度车辆</text>
+<polyline points="1121,330 993,585.5" fill="none"/>
+<ellipse cx="826" cy="585.5" rx="167" ry="28"/>
+<text x="826" y="591.5" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" text-anchor="middle" font-weight="400" fill="#182830" stroke="none">UC06 查看本店经营</text>
+</g>
+<g transform="translate(0 117)">
+<circle cx="1143" cy="741" r="11"/>
+<polyline points="1143,752 1143,785" fill="none"/>
+<polyline points="1121,766 1165,766" fill="none"/>
+<polyline points="1126,807 1143,785 1160,807" fill="none"/>
+<text x="1143" y="835" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" text-anchor="middle" font-weight="700" fill="#182830" stroke="none">总部管理员</text>
+<polyline points="1121,766 993,583.5" fill="none"/>
+<ellipse cx="826" cy="583.5" rx="167" ry="28"/>
+<text x="826" y="589.5" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" text-anchor="middle" font-weight="400" fill="#182830" stroke="none">UC12 配置门店与容量</text>
+<polyline points="1121,766 993,656.5" fill="none"/>
+<ellipse cx="826" cy="656.5" rx="167" ry="28"/>
+<text x="826" y="662.5" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" text-anchor="middle" font-weight="400" fill="#182830" stroke="none">UC07 分配管理权限</text>
+<polyline points="1121,766 993,729.5" fill="none"/>
+<ellipse cx="826" cy="729.5" rx="167" ry="28"/>
+<text x="826" y="735.5" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" text-anchor="middle" font-weight="400" fill="#182830" stroke="none">UC09 发布资讯</text>
+<polyline points="1121,766 993,802.5" fill="none"/>
+<ellipse cx="826" cy="802.5" rx="167" ry="28"/>
+<text x="826" y="808.5" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" text-anchor="middle" font-weight="400" fill="#182830" stroke="none">UC10 配置租金与异地费</text>
+<polyline points="1121,766 993,875.5" fill="none"/>
+<ellipse cx="826" cy="875.5" rx="167" ry="28"/>
+<text x="826" y="881.5" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" text-anchor="middle" font-weight="400" fill="#182830" stroke="none">UC13 确认调度入库</text>
+<polyline points="1121,766 993,948.5" fill="none"/>
+<ellipse cx="826" cy="948.5" rx="167" ry="28"/>
+<text x="826" y="954.5" font-family="Microsoft YaHei,Arial,sans-serif" font-size="18" text-anchor="middle" font-weight="400" fill="#182830" stroke="none">UC06 汇总经营数据</text>
+</g>
+<text x="399" y="965" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" text-anchor="middle" font-weight="400" fill="#182830" stroke="none">门店按取车、预约接收和实际还车授权。</text>
+<text x="399" y="995" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" text-anchor="middle" font-weight="400" fill="#182830" stroke="none">总部可在全网范围办理门店业务。</text>
+</g></svg>

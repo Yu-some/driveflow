@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="628" viewBox="0 0 1280 628"><rect width="100%" height="100%" fill="white"/><g stroke="#182830" fill="white" stroke-width="1.7" stroke-linejoin="round">
+<rect x="20" y="52" width="296" height="159"/>
+<text x="168" y="80" font-family="Microsoft YaHei,Arial,sans-serif" font-size="19" text-anchor="middle" font-weight="700" fill="#182830" stroke="none">Store　门店</text>
+<polyline points="20,95 316,95" fill="none"/>
+<polyline points="20,162 316,162" fill="none"/>
+<text x="33" y="120" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" text-anchor="start" font-weight="400" fill="#182830" stroke="none">− city : String</text>
+<text x="33" y="146" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" text-anchor="start" font-weight="400" fill="#182830" stroke="none">− openHour, closeHour : int</text>
+<text x="33" y="191" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" text-anchor="start" font-weight="400" fill="#182830" stroke="none">+ accepts(hour) : boolean</text>
+<rect x="492" y="52" width="296" height="159"/>
+<text x="640" y="80" font-family="Microsoft YaHei,Arial,sans-serif" font-size="19" text-anchor="middle" font-weight="700" fill="#182830" stroke="none">TimeSlot　接待时段</text>
+<polyline points="492,95 788,95" fill="none"/>
+<polyline points="492,162 788,162" fill="none"/>
+<text x="505" y="120" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" text-anchor="start" font-weight="400" fill="#182830" stroke="none">− startHour : int</text>
+<text x="505" y="146" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" text-anchor="start" font-weight="400" fill="#182830" stroke="none">− capacity : int</text>
+<text x="505" y="191" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" text-anchor="start" font-weight="400" fill="#182830" stroke="none">+ remaining(day) : int</text>
+<rect x="964" y="52" width="296" height="159"/>
+<text x="1112" y="80" font-family="Microsoft YaHei,Arial,sans-serif" font-size="19" text-anchor="middle" font-weight="700" fill="#182830" stroke="none">Appointment　还车预约</text>
+<polyline points="964,95 1260,95" fill="none"/>
+<polyline points="964,162 1260,162" fill="none"/>
+<text x="977" y="120" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" text-anchor="start" font-weight="400" fill="#182830" stroke="none">− date : Date</text>
+<text x="977" y="146" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" text-anchor="start" font-weight="400" fill="#182830" stroke="none">− status : String</text>
+<text x="977" y="191" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" text-anchor="start" font-weight="400" fill="#182830" stroke="none">+ review(decision) : void</text>
+<rect x="20" y="423" width="296" height="159"/>
+<text x="168" y="451" font-family="Microsoft YaHei,Arial,sans-serif" font-size="19" text-anchor="middle" font-weight="700" fill="#182830" stroke="none">Vehicle　车辆</text>
+<polyline points="20,466 316,466" fill="none"/>
+<polyline points="20,533 316,533" fill="none"/>
+<text x="33" y="491" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" text-anchor="start" font-weight="400" fill="#182830" stroke="none">− homeStoreId : Long</text>
+<text x="33" y="517" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" text-anchor="start" font-weight="400" fill="#182830" stroke="none">− currentStoreId : Long</text>
+<text x="33" y="562" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" text-anchor="start" font-weight="400" fill="#182830" stroke="none">+ receive(store) : void</text>
+<rect x="492" y="423" width="296" height="159"/>
+<text x="640" y="451" font-family="Microsoft YaHei,Arial,sans-serif" font-size="19" text-anchor="middle" font-weight="700" fill="#182830" stroke="none">Transfer　流转记录</text>
+<polyline points="492,466 788,466" fill="none"/>
+<polyline points="492,533 788,533" fill="none"/>
+<text x="505" y="491" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" text-anchor="start" font-weight="400" fill="#182830" stroke="none">− fromStoreId, toStoreId : Long</text>
+<text x="505" y="517" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" text-anchor="start" font-weight="400" fill="#182830" stroke="none">− movedAt : Instant</text>
+<text x="505" y="562" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" text-anchor="start" font-weight="400" fill="#182830" stroke="none">+ complete() : void</text>
+<rect x="964" y="423" width="296" height="159"/>
+<text x="1112" y="451" font-family="Microsoft YaHei,Arial,sans-serif" font-size="19" text-anchor="middle" font-weight="700" fill="#182830" stroke="none">Order　租赁订单</text>
+<polyline points="964,466 1260,466" fill="none"/>
+<polyline points="964,533 1260,533" fill="none"/>
+<text x="977" y="491" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" text-anchor="start" font-weight="400" fill="#182830" stroke="none">− pickupId, returnId : Long</text>
+<text x="977" y="517" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" text-anchor="start" font-weight="400" fill="#182830" stroke="none">− relocationFee : Decimal</text>
+<text x="977" y="562" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" text-anchor="start" font-weight="400" fill="#182830" stroke="none">+ changeReturn(store, fee) : void</text>
+<polyline points="316,134 492,134" fill="none"/>
+<text x="325" y="124" font-family="Microsoft YaHei,Arial,sans-serif" font-size="15" text-anchor="start" font-weight="400" fill="#182830" stroke="none">所属店 1</text>
+<text x="483" y="156" font-family="Microsoft YaHei,Arial,sans-serif" font-size="15" text-anchor="end" font-weight="400" fill="#182830" stroke="none">时段 0..*</text>
+<polyline points="788,134 964,134" fill="none"/>
+<text x="797" y="124" font-family="Microsoft YaHei,Arial,sans-serif" font-size="15" text-anchor="start" font-weight="400" fill="#182830" stroke="none">时段 1</text>
+<text x="955" y="156" font-family="Microsoft YaHei,Arial,sans-serif" font-size="15" text-anchor="end" font-weight="400" fill="#182830" stroke="none">预约 0..*</text>
+<polyline points="316,501 492,501" fill="none"/>
+<text x="325" y="491" font-family="Microsoft YaHei,Arial,sans-serif" font-size="15" text-anchor="start" font-weight="400" fill="#182830" stroke="none">车辆 1</text>
+<text x="483" y="523" font-family="Microsoft YaHei,Arial,sans-serif" font-size="15" text-anchor="end" font-weight="400" fill="#182830" stroke="none">流转 0..*</text>
+<polyline points="788,501 964,501" fill="none"/>
+<text x="797" y="491" font-family="Microsoft YaHei,Arial,sans-serif" font-size="15" text-anchor="start" font-weight="400" fill="#182830" stroke="none">跨店归还 0..1</text>
+<text x="955" y="523" font-family="Microsoft YaHei,Arial,sans-serif" font-size="15" text-anchor="end" font-weight="400" fill="#182830" stroke="none">来源订单 0..1</text>
+<polyline points="62,211 62,423" fill="none"/>
+<text x="73" y="240" font-family="Microsoft YaHei,Arial,sans-serif" font-size="15" text-anchor="start" font-weight="400" fill="#182830" stroke="none">所属店 1</text>
+<text x="73" y="409" font-family="Microsoft YaHei,Arial,sans-serif" font-size="15" text-anchor="start" font-weight="400" fill="#182830" stroke="none">资产 0..*</text>
+<polyline points="280,211 280,423" fill="none"/>
+<text x="269" y="240" font-family="Microsoft YaHei,Arial,sans-serif" font-size="15" text-anchor="end" font-weight="400" fill="#182830" stroke="none">当前店 1</text>
+<text x="269" y="409" font-family="Microsoft YaHei,Arial,sans-serif" font-size="15" text-anchor="end" font-weight="400" fill="#182830" stroke="none">车辆 0..*</text>
+<polyline points="1112,211 1112,423" fill="none"/>
+<text x="1123" y="240" font-family="Microsoft YaHei,Arial,sans-serif" font-size="15" text-anchor="start" font-weight="400" fill="#182830" stroke="none">历次预约 0..*</text>
+<text x="1123" y="409" font-family="Microsoft YaHei,Arial,sans-serif" font-size="15" text-anchor="start" font-weight="400" fill="#182830" stroke="none">订单 1</text>
+<polyline points="316,163 390,163 390,288 993,288 993,423" fill="none"/>
+<text x="403" y="279" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" text-anchor="start" font-weight="400" fill="#182830" stroke="none">取车店 1</text>
+<text x="981" y="279" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" text-anchor="end" font-weight="400" fill="#182830" stroke="none">取车订单 0..*</text>
+<polyline points="316,192 355,192 355,348 1045,348 1045,423" fill="none"/>
+<text x="375" y="340" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" text-anchor="start" font-weight="400" fill="#182830" stroke="none">还车店 1</text>
+<text x="1032" y="340" font-family="Microsoft YaHei,Arial,sans-serif" font-size="16" text-anchor="end" font-weight="400" fill="#182830" stroke="none">还车订单 0..*</text>
+</g></svg>

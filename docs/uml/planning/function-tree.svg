@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1220" height="374" viewBox="0 0 1220 374"><rect width="100%" height="100%" fill="white"/><g stroke="#182830" fill="white" stroke-width="1.7" stroke-linejoin="round">
+<rect x="417" y="18" width="386" height="56"/>
+<text x="610" y="54" font-family="Microsoft YaHei,Arial,sans-serif" font-size="22" text-anchor="middle" font-weight="700" fill="#182830" stroke="none">驭途多门店汽车租赁管理系统</text>
+<polyline points="610,74 610,104" fill="none"/>
+<polyline points="156,104 1064,104" fill="none"/>
+<polyline points="156,104 156,139" fill="none"/>
+<rect x="16" y="139" width="280" height="207"/>
+<text x="156" y="175" font-family="Microsoft YaHei,Arial,sans-serif" font-size="21" text-anchor="middle" font-weight="700" fill="#182830" stroke="none">用户服务</text>
+<polyline points="16,196 296,196" fill="none"/>
+<text x="156" y="234" font-family="Microsoft YaHei,Arial,sans-serif" font-size="17" text-anchor="middle" font-weight="400" fill="#182830" stroke="none">账号资料 F01</text>
+<text x="156" y="274" font-family="Microsoft YaHei,Arial,sans-serif" font-size="17" text-anchor="middle" font-weight="400" fill="#182830" stroke="none">按城市和门店选车 F04</text>
+<text x="156" y="314" font-family="Microsoft YaHei,Arial,sans-serif" font-size="17" text-anchor="middle" font-weight="400" fill="#182830" stroke="none">跨店试算与下单 F06–F07</text>
+<polyline points="459,104 459,139" fill="none"/>
+<rect x="319" y="139" width="280" height="207"/>
+<text x="459" y="175" font-family="Microsoft YaHei,Arial,sans-serif" font-size="21" text-anchor="middle" font-weight="700" fill="#182830" stroke="none">连锁运营</text>
+<polyline points="319,196 599,196" fill="none"/>
+<text x="459" y="234" font-family="Microsoft YaHei,Arial,sans-serif" font-size="17" text-anchor="middle" font-weight="400" fill="#182830" stroke="none">账号与门店权限 F02</text>
+<text x="459" y="274" font-family="Microsoft YaHei,Arial,sans-serif" font-size="17" text-anchor="middle" font-weight="400" fill="#182830" stroke="none">车辆归属与调度 F03</text>
+<text x="459" y="314" font-family="Microsoft YaHei,Arial,sans-serif" font-size="17" text-anchor="middle" font-weight="400" fill="#182830" stroke="none">资讯及费率维护 F05–F06</text>
+<polyline points="761,104 761,139" fill="none"/>
+<rect x="621" y="139" width="280" height="207"/>
+<text x="761" y="175" font-family="Microsoft YaHei,Arial,sans-serif" font-size="21" text-anchor="middle" font-weight="700" fill="#182830" stroke="none">租赁履约</text>
+<polyline points="621,196 901,196" fill="none"/>
+<text x="761" y="234" font-family="Microsoft YaHei,Arial,sans-serif" font-size="17" text-anchor="middle" font-weight="400" fill="#182830" stroke="none">租车审批与通知 F08–F09</text>
+<text x="761" y="274" font-family="Microsoft YaHei,Arial,sans-serif" font-size="17" text-anchor="middle" font-weight="400" fill="#182830" stroke="none">取车交接 F10</text>
+<text x="761" y="314" font-family="Microsoft YaHei,Arial,sans-serif" font-size="17" text-anchor="middle" font-weight="400" fill="#182830" stroke="none">预约还车、验车与结算 F11</text>
+<polyline points="1064,104 1064,139" fill="none"/>
+<rect x="924" y="139" width="280" height="207"/>
+<text x="1064" y="175" font-family="Microsoft YaHei,Arial,sans-serif" font-size="21" text-anchor="middle" font-weight="700" fill="#182830" stroke="none">追溯与分析</text>
+<polyline points="924,196 1204,196" fill="none"/>
+<text x="1064" y="234" font-family="Microsoft YaHei,Arial,sans-serif" font-size="17" text-anchor="middle" font-weight="400" fill="#182830" stroke="none">改约与流转记录 F12</text>
+<text x="1064" y="274" font-family="Microsoft YaHei,Arial,sans-serif" font-size="17" text-anchor="middle" font-weight="400" fill="#182830" stroke="none">单店经营与总部汇总 F13</text>
+</g></svg>
