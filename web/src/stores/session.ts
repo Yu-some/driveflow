@@ -30,5 +30,9 @@ export const useSession = defineStore('session', () => {
     clear(false)
   }
 
-  return { user, signIn, signOut }
+  function setUser(value: api.User) {
+    user.value = value
+  }
+
+  return { user, signIn, signOut, setUser }
 })

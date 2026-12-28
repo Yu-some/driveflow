@@ -2,22 +2,30 @@ import { createRouter, createWebHistory } from 'vue-router'
 import { useSession } from '../stores/session'
 import AppLayout from '../layouts/AppLayout.vue'
 import LoginView from '../views/LoginView.vue'
+import RegisterView from '../views/RegisterView.vue'
 
 const router = createRouter({
   scrollBehavior: () => ({ top: 0 }),
   history: createWebHistory(),
   routes: [
     { path: '/login', name: 'login', component: LoginView },
+    { path: '/register', name: 'register', component: RegisterView },
     {
       path: '/', component: AppLayout,
       children: [
         { path: 'portal', component: () => import('../views/portal/PortalHome.vue') },
         { path: 'portal/vehicles', component: () => import('../views/portal/PortalHome.vue') },
-        { path: 'portal/:section(offers|help|news|messages)', component: () => import('../views/portal/PortalInfo.vue') },
+        { path: 'portal/profile', component: () => import('../views/portal/user/ProfileView.vue') },
+        { path: 'portal/news', meta: { public: true }, component: () => import('../views/portal/PortalInfo.vue') },
+        { path: 'portal/news/:id', meta: { public: true }, component: () => import('../views/portal/news/NewsDetailView.vue') },
+        { path: 'portal/:section(offers|help|messages)', component: () => import('../views/portal/PortalInfo.vue') },
         { path: 'portal/book', component: () => import('../views/portal/order/BookingView.vue') },
         { path: 'portal/orders', component: () => import('../views/portal/order/OrdersView.vue') },
         { path: 'admin/orders', meta: { admin: true }, component: () => import('../views/portal/order/OrdersView.vue') },
         { path: 'admin/tasks', meta: { admin: true }, component: () => import('../views/admin/workflow/TasksView.vue') },
+        { path: 'admin/users', meta: { admin: true }, component: () => import('../views/admin/user/UsersView.vue') },
+        { path: 'admin/news', meta: { admin: true }, component: () => import('../views/admin/news/AdminNewsView.vue') },
+        { path: 'admin/files', meta: { admin: true }, component: () => import('../views/admin/user/FileUploadView.vue') },
         { path: 'admin/dashboard', meta: { admin: true }, component: () => import('../views/dashboard/DashboardView.vue') },
         { path: 'admin', meta: { admin: true }, component: () => import('../views/admin/AdminHome.vue') },
       ],
@@ -28,8 +36,10 @@ const router = createRouter({
 
 router.beforeEach(to => {
   const { user } = useSession()
-  if (!user) return to.name === 'login' ? true : { name: 'login' }
-  if (to.name === 'login' || to.path === '/') return user.role === 'ADMIN' ? '/admin' : '/portal'
+  if (!user) return to.name === 'login' || to.name === 'register' || to.meta.public ? true : { name: 'login' }
+  if (to.name === 'login' || to.name === 'register' || to.path === '/') {
+    return user.role === 'ADMIN' ? '/admin' : '/portal'
+  }
   if (to.meta.admin && user.role !== 'ADMIN') return '/portal'
 })
 

@@ -1648,11 +1648,15 @@
                   },
                   "publishAt": {
                     "type": "string",
-                    "format": "date-time"
+                    "format": "date-time",
+                    "nullable": true,
+                    "description": "指定发布的时刻；省略则保持原值，显式传 null 可清除，但状态为 PUBLISHED 时必填。"
                   },
                   "expireAt": {
                     "type": "string",
-                    "format": "date-time"
+                    "format": "date-time",
+                    "nullable": true,
+                    "description": "可选到期时刻，须晚于发布时间；显式传 null 清除到期时间，省略则保持原值。"
                   }
                 },
                 "minProperties": 1
