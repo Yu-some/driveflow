@@ -107,27 +107,31 @@ public class HandoverService {
         return handoverId;
     }
 
-    // 关联交接凭证照片：校验文件存在且用途为 HANDOVER；同一请求内重复编号不重复插入。
+    // 关联交接凭证照片：空白编号直接判非法，不当成“没有照片”；文件须存在且用途为 HANDOVER；同一请求内重复编号不重复插入。
     private void linkPhotos(long handoverId, List<String> photoIds) {
-        if (photoIds == null) return;
+        if (photoIds == null) throw invalidPhoto();
         for (String raw : photoIds) {
-            if (raw == null || raw.isBlank()) continue;
+            if (raw == null || raw.isBlank()) throw invalidPhoto();
             long fileId;
             try {
                 fileId = Long.parseLong(raw.strip());
             } catch (NumberFormatException e) {
-                throw new ResponseStatusException(BAD_REQUEST, "INVALID_PHOTO");
+                throw invalidPhoto();
             }
             var scope = db.sql("SELECT scope FROM file_asset WHERE id=?").param(fileId)
                     .query(String.class).optional()
-                    .orElseThrow(() -> new ResponseStatusException(BAD_REQUEST, "INVALID_PHOTO"));
+                    .orElseThrow(HandoverService::invalidPhoto);
             if (!"HANDOVER".equals(scope)) {
-                throw new ResponseStatusException(BAD_REQUEST, "INVALID_PHOTO");
+                throw invalidPhoto();
             }
             db.sql("""
                     INSERT IGNORE INTO handover_photo(handover_id,file_id) VALUES (?,?)
                     """).params(handoverId, fileId).update();
         }
+    }
+
+    private static ResponseStatusException invalidPhoto() {
+        return new ResponseStatusException(BAD_REQUEST, "INVALID_PHOTO");
     }
 
     private Map<String, Object> evidence(Row row, long handoverId, Integer mileageKm) {

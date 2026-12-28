@@ -34,6 +34,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.doReturn;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -113,13 +114,30 @@ class DModuleIntegrationTest {
         db.update("DELETE FROM user_account WHERE username LIKE ?", tag + "%");
     }
 
-    private long seedHandoverPhoto() {
+    private long seedPhoto(String scope) {
         String key = "test-handover-" + UUID.randomUUID();
         db.update("""
                 INSERT INTO file_asset(uploader_id,storage_key,mime_type,byte_size,scope)
                 VALUES (?,?,?,?,?)
-                """, Long.parseLong(admin.id()), key, "image/png", 128, "HANDOVER");
+                """, Long.parseLong(admin.id()), key, "image/png", 128, scope);
         return db.queryForObject("SELECT id FROM file_asset WHERE storage_key=?", Long.class, key);
+    }
+
+    private long seedHandoverPhoto() {
+        return seedPhoto("HANDOVER");
+    }
+
+    // 凭证非法时整单回滚：不留下 handover、handover_photo，订单也不进入 RENTING。
+    private void assertCheckoutRejected(long orderId, List<String> photoIds, String expectedReason) {
+        var error = assertThrows(ResponseStatusException.class, () -> handovers.checkout(admin, orderId,
+                UUID.randomUUID(), new HandoverInput(12580, "出车车况良好", photoIds)));
+        assertEquals(expectedReason, error.getReason());
+        assertEquals(0, count("handover WHERE order_id=?", orderId));
+        assertEquals(0, db.queryForObject("""
+                SELECT COUNT(*) FROM handover_photo hp JOIN handover h ON hp.handover_id=h.id
+                WHERE h.order_id=?
+                """, Integer.class, orderId));
+        assertNotEquals(RENTING, orders.detail(orderId, admin, true).status());
     }
 
     private int count(String sql, long id) {
@@ -185,6 +203,52 @@ class DModuleIntegrationTest {
         assertNotNull(stats);
         assertTrue(stats.rentingCount() >= 0);
         assertTrue(stats.revenueByDay().stream().anyMatch(d -> Double.parseDouble(d.amount()) > 0));
+    }
+
+    @Test
+    void blankPhotoIdIsRejectedInsteadOfSilentlySkipped() {
+        var order = orders.book(driver, UUID.randomUUID(), booking);
+        long id = Long.parseLong(order.id());
+        orders.decide(id, admin, UUID.randomUUID(), new Review(Decision.APPROVE, null));
+
+        // 空数组仍是合法的“没有照片”；空白编号必须判非法，不能被当成“没有照片”继续交车。
+        assertCheckoutRejected(id, List.of(""), "INVALID_PHOTO");
+        assertCheckoutRejected(id, List.of(String.valueOf(seedHandoverPhoto()), "   "), "INVALID_PHOTO");
+    }
+
+    @Test
+    void unknownPhotoIdIsRejected() {
+        var order = orders.book(driver, UUID.randomUUID(), booking);
+        long id = Long.parseLong(order.id());
+        orders.decide(id, admin, UUID.randomUUID(), new Review(Decision.APPROVE, null));
+
+        assertCheckoutRejected(id, List.of("999999999"), "INVALID_PHOTO");
+    }
+
+    @Test
+    void photoOfWrongScopeIsRejected() {
+        var order = orders.book(driver, UUID.randomUUID(), booking);
+        long id = Long.parseLong(order.id());
+        orders.decide(id, admin, UUID.randomUUID(), new Review(Decision.APPROVE, null));
+
+        assertCheckoutRejected(id, List.of(String.valueOf(seedPhoto("VEHICLE"))), "INVALID_PHOTO");
+    }
+
+    @Test
+    void photoIdsIsRequiredByContract() throws Exception {
+        var order = orders.book(driver, UUID.randomUUID(), booking);
+        long id = Long.parseLong(order.id());
+        orders.decide(id, admin, UUID.randomUUID(), new Review(Decision.APPROVE, null));
+
+        // OpenAPI 把 photoIds 列为必填，省略该字段应是 400，而不是当成没有照片。
+        http.perform(post("/api/v1/admin/orders/" + id + "/checkout")
+                        .with(as(admin))
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content("{\"mileageKm\":12580,\"condition\":\"出车车况良好\"}"))
+                .andExpect(status().isBadRequest());
+
+        assertEquals(0, count("handover WHERE order_id=?", id));
     }
 
     private org.springframework.test.web.servlet.request.RequestPostProcessor as(UserView actor) {
