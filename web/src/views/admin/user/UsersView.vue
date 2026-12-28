@@ -5,6 +5,19 @@ import type { User } from '../../../api/session'
 import { useSession } from '../../../stores/session'
 import { listUsers, maskPhone, updateUser, userError, type AdminUserPatch } from '../../../api/user'
 
+import { request } from '../../../api/client'
+import { useStores } from '../../../api/stores'
+const { stores } = useStores()
+async function assign(user: User, event: Event) {
+  const select = event.target as HTMLSelectElement
+  const storeId = Number(select.value) || null
+  select.value = String(user.storeId || '')
+  if (!confirm('确认变更 ' + user.username + ' 的门店权限并使旧会话失效？')) return
+  try {
+    await request('/admin/store-managers', { method:'POST', body:JSON.stringify({ userId:user.id, storeId }) })
+    await load(page.value)
+  } catch (e) { error.value = userError(e) }
+}
 const session = useSession()
 const username = ref('')
 const status = ref<'' | 'ACTIVE' | 'DISABLED'>('')
@@ -162,7 +175,11 @@ async function toggleStatus() {
                 <td><strong>{{ user.username }}</strong><small class="sub block">编号 {{ user.id }}</small></td>
                 <td>{{ user.nickname }}</td>
                 <td>{{ maskPhone(user.phone) }}</td>
-                <td>{{ roleLabel(user.role) }}</td>
+                <td v-if="user.role === 'ADMIN' && !user.storeId">总部管理员</td>
+                <td v-else><select :value="user.storeId || ''" aria-label="分配门店管理权限" @change="assign(user,$event)">
+                  <option value="">普通用户</option>
+                  <option v-for="s in stores" :key="s.id" :value="s.id">{{ s.name }}管理员</option>
+                </select></td>
                 <td><span class="pill" :class="user.status === 'ACTIVE' ? 'active' : 'off'">
                   {{ user.status === 'ACTIVE' ? '正常' : '已停用' }}</span></td>
                 <td class="actions">
@@ -188,7 +205,7 @@ async function toggleStatus() {
     <dialog ref="editDialog" class="manage-dialog" aria-labelledby="user-edit-title" @close="editing = undefined">
       <form v-if="editing" @submit.prevent="saveEdit">
         <div class="split"><h3 id="user-edit-title">维护账号</h3><button type="button" class="line" @click="editDialog?.close()">收起</button></div>
-        <p class="note">正在维护 <b>{{ editing.username }}</b>（{{ roleLabel(editing.role) }}）。用户名和角色不可在此修改。</p>
+        <p class="note">正在维护 <b>{{ editing.username }}</b>（{{ editing.role === 'ADMIN' && !editing.storeId ? '总部管理员' : roleLabel(editing.role) }}）。用户名和角色不可在此修改。</p>
         <label for="user-edit-nickname">昵称</label>
         <input id="user-edit-nickname" v-model="editForm.nickname" maxlength="40" required />
         <label for="user-edit-phone">联系电话</label>

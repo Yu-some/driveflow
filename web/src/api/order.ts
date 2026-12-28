@@ -6,6 +6,9 @@ export const labels = {
 }
 export type State = keyof typeof labels
 export interface Quote {
+  pickupStoreId: number
+  returnStoreId: number
+  relocationFee: string
   rate: string
   ruleVersion: string
   quoteFingerprint: string
@@ -16,6 +19,10 @@ export interface Quote {
 }
 export interface Receipt { kind: string, occurredAt: string, mileageKm: number, condition: string, photoIds: string[] }
 export interface Order {
+  pickupStoreId: number
+  returnStoreId: number
+  relocationFee: string
+  appointment?: import('./stores').Appointment
   id: string
   orderNo: string
   model: string
@@ -32,7 +39,7 @@ export interface Order {
   receipts?: Receipt[]
 }
 export interface Page<T> { items: T[], total: number }
-export interface Dates { vehicleId: string, startDate: string, endDate: string }
+export interface Dates { pickupStoreId?: number, returnStoreId?: number, vehicleId: string, startDate: string, endDate: string }
 export function quote(input: Dates) {
   return request<Quote>('/quotes', { method: 'POST', body: JSON.stringify(input) })
 }
@@ -56,6 +63,9 @@ export function orderError(error: unknown) {
   if (!(error instanceof ApiError)) return '操作失败，请稍后重试'
   const messages: Record<string, string> = {
     VEHICLE_UNAVAILABLE: '车辆未上架或所选日期不可用，请换车或调整租期。',
+    SLOT_FULL: '时段已满或已过期，请改选。', SLOT_EXPIRED: '时段已结束，请刷新并选择新时段。',
+    FEE_CHANGED: '异地还车费有变化，请刷新后重新确认。', NEXT_PICKUP_CONFLICT: '后续订单需要在原门店取车，请保留原门店。',
+    ACTIVE_SLOTS: '已有未完成的预约，请保留相应时段和容量。', TRANSFER_CONFLICT: '请核实车辆位置及有效订单、调度申请。',
     INVALID_STATE: '订单状态已改变，请刷新后再试。',
     MILEAGE_BACKWARD: '归还里程不能小于出车里程，请核对后再提交。',
     INVALID_DATES: '请从今天起选择 1 至 90 天的租期。',

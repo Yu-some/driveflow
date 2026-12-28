@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import NetworkPanel from '../../components/NetworkPanel.vue'
 import { onBeforeUnmount, onMounted, nextTick, ref } from 'vue'
 import * as echarts from 'echarts/core'
 import { BarChart } from 'echarts/charts'
@@ -126,5 +127,6 @@ onBeforeUnmount(() => {
       <p class="sub" style="margin-top:14px;color:#435573">数据截止：{{ new Date(stats.asOf).toLocaleString('zh-CN') }}；收入仅统计已收款订单。</p>
     </template>
     <p v-else-if="!loading" class="box empty">暂无统计数据。</p>
+    <NetworkPanel />
   </section>
 </template>

@@ -25,7 +25,7 @@ public final class VehicleData {
             @NotNull @Min(1) @Max(9) Integer seats,
             @NotNull @DecimalMin("0.01") @Digits(integer = 10, fraction = 2) BigDecimal dailyPrice,
             @NotNull List<@NotBlank String> imageIds,
-            @NotNull Status status) {}
+            @NotNull Status status, Long storeId) {}
 
     public record Patch(
             @Size(max = 16) String plateNo,
@@ -43,5 +43,5 @@ public final class VehicleData {
     }
 
     public record AdminVehicle(String id, String plateNo, String brand, String model, String category,
-                               int seats, String dailyPrice, String status, List<String> imageIds) {}
+                               int seats, String dailyPrice, String status, long homeStoreId, long currentStoreId, List<String> imageIds) {}
 }

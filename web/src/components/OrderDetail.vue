@@ -11,10 +11,18 @@ import { events as loadEvents } from '../api/trace'
 import { uploadImage, loadAuthorizedPreview, uploadError } from '../api/file'
 import DriveIcon from './DriveIcon.vue'
 import CarPhoto from './CarPhoto.vue'
+import ReturnBooking from './ReturnBooking.vue'
+import { useSession } from '../stores/session'
+import { useStores } from '../api/stores'
 import ApprovalFlow from './ApprovalFlow.vue'
 
+const branch = useSession().user?.storeId
+const { name } = useStores()
+const maintenance = ref(false)
 interface EventItem { seq:number, action:string, afterStatus:string, actorLabel:string, createdAt:string, reason?:string }
-const actions: Record<string,string> = { SUBMIT:'提交预约', APPROVE:'审核通过', REJECT:'审核拒绝', EXPIRE:'预约过期',
+const actions: Record<string,string> = { RETURN_APPLY:'提交还车预约', RETURN_CANCEL:'撤销还车预约',
+  RETURN_APPROVE:'还车预约通过', RETURN_REJECT:'还车预约被拒绝', RETURN_EXPIRE:'还车预约过期',
+  SUBMIT:'提交预约', APPROVE:'审核通过', REJECT:'审核拒绝', EXPIRE:'预约过期',
   CANCEL:'取消预约', CHECKOUT:'办理出车', RETURN:'办理归还', SETTLE:'确认收款' }
 const props = defineProps<{ id: string, admin: boolean }>()
 const emit = defineEmits<{ updated: [], close: [] }>()
@@ -74,8 +82,8 @@ const nextAction = computed(() => {
   if (!o) return ''
   switch (o.status) {
     case 'PENDING': return '预约已提交，等待门店管理员审批。'
-    case 'APPROVED': return `请于 ${o.startDate} 到天津中心店办理取车手续。`
-    case 'RENTING': return `请于 ${o.endDate} 到天津中心店办理还车手续。`
+    case 'APPROVED': return `请于 ${o.startDate} 到${name(o.pickupStoreId)}办理取车手续。`
+    case 'RENTING': return `请于 ${o.endDate} 到${name(o.returnStoreId)}办理还车手续。`
     case 'RETURNED': return '车辆已归还，等待门店确认收款。'
     default: return ''
   }
@@ -124,6 +132,7 @@ watch(() => [props.id,props.admin], async (_,__,invalidate) => {
 }, { immediate:true })
 
 function choose(action:string) {
+  maintenance.value = false
   mode.value = action
   reason.value = error.value = photoError.value = ''
   mileageKm.value = undefined
@@ -172,7 +181,7 @@ async function submit() {
       const input = {
         mileageKm: Number(mileageKm.value),
         condition: note,
-        photoIds: photoIds.value,
+        photoIds: photoIds.value, maintenance: maintenance.value,
       }
       if (mode.value === 'CHECKOUT') await checkout(props.id, input)
       else await returnCar(props.id, input)
@@ -238,10 +247,11 @@ async function submit() {
           <div><dt>还车日期</dt><dd>{{ order.endDate }}</dd></div>
           <div><dt>租赁天数</dt><dd>{{ order.quote.dailyAmounts.length }} 天</dd></div>
           <div><dt>租赁类型</dt><dd>日租</dd></div>
-          <div v-for="label in ['取车门店','还车门店']" :key="label">
-            <dt>{{ label }}</dt><dd>天津中心店 <DriveIcon name="pin" /></dd>
+          <div v-for="(label,i) in ['取车门店','还车门店']" :key="label">
+            <dt>{{ label }}</dt><dd>{{ name(i ? order.returnStoreId : order.pickupStoreId) }} <DriveIcon name="pin" /></dd>
           </div>
         </dl>
+        <ReturnBooking v-if="order.status === 'RENTING'" :key="order.id" :order="order" :admin="admin" @updated="emit('updated')" />
       </section>
 
       <section ref="records" tabindex="-1" class="panel records">
@@ -251,7 +261,7 @@ async function submit() {
             <span class="marker"><DriveIcon :name="['EXPIRE','CANCEL','REJECT'].includes(e.action) ? 'cross' : 'tick'" /></span>
             <div><b>{{ actions[e.action] || statusLabel(e.afterStatus) }}</b><span>{{ e.actorLabel }}</span>
               <time :datetime="e.createdAt">{{ dateTime(e.createdAt) }}</time></div>
-            <p v-if="e.action === 'SUBMIT'">提交租车预约，租期 {{ order.startDate }} 至 {{ order.endDate }}，租金 {{ money(order.total) }}</p>
+            <p v-if="e.action === 'SUBMIT'">提交租车预约，租期 {{ order.startDate }} 至 {{ order.endDate }}，原报价 {{ money(order.quote.total) }}</p>
             <p v-else-if="e.reason">{{ e.action === 'APPROVE' ? '审批意见' : '原因' }}　{{ e.reason }}</p>
             <p v-else>订单状态更新为{{ statusLabel(e.afterStatus) }}</p>
           </li>
@@ -272,7 +282,7 @@ async function submit() {
         <div class="specs">
           <span v-if="car"><DriveIcon name="person" />{{ car.seats }} 座</span>
           <span v-if="car"><DriveIcon name="car" />品牌 {{ car.brand }}</span>
-          <span><DriveIcon name="pin" />天津中心店</span>
+          <span><DriveIcon name="pin" />{{ name(order.pickupStoreId) }} → {{ name(order.returnStoreId) }}</span>
         </div>
       </section>
 
@@ -292,7 +302,9 @@ async function submit() {
             {{ plus(order.startDate,i) }}<span>{{ money(amount) }}</span>
           </div>
         </details>
-        <div class="total split">租金合计<strong>{{ money(order.total) }}</strong></div>
+        <div class="charge">异地还车费<b>{{ money(order.relocationFee) }}</b></div>
+        <div v-if="order.quote.relocationFee && order.quote.relocationFee !== order.relocationFee" class="charge">下单时异地费<b>{{ money(order.quote.relocationFee) }}</b></div>
+        <div class="total split">费用合计<strong>{{ money(order.total) }}</strong></div>
         <div v-if="order.overdueAmount" class="charge">逾期补收<b>{{ money(order.overdueAmount) }}</b></div>
         <div v-if="order.settlement" class="charge">
           <span>已入账<small>凭证号 {{ order.settlement.receiptNo }}</small></span>
@@ -317,14 +329,14 @@ async function submit() {
       </section>
 
       <section class="panel operations">
-        <button v-if="['PENDING','APPROVED'].includes(order.status)" class="outline" @click="choose('CANCEL')"><DriveIcon name="close" />取消预约</button>
-        <template v-if="admin && order.status === 'PENDING'">
+        <button v-if="(!branch || branch === order.pickupStoreId) && ['PENDING','APPROVED'].includes(order.status)" class="outline" @click="choose('CANCEL')"><DriveIcon name="close" />取消预约</button>
+        <template v-if="admin && (!branch || branch === order.pickupStoreId) && order.status === 'PENDING'">
           <button class="danger" @click="choose('REJECT')">拒绝</button>
           <button class="go" @click="choose('APPROVE')"><DriveIcon name="check" />审核通过</button>
         </template>
-        <button v-if="admin && order.status === 'APPROVED'" class="go" @click="choose('CHECKOUT')">办理出车</button>
-        <button v-if="admin && order.status === 'RENTING'" class="go" @click="choose('RETURN')">办理还车</button>
-        <button v-if="admin && order.status === 'RETURNED'" class="go" @click="choose('SETTLE')">确认收款</button>
+        <button v-if="admin && (!branch || branch === order.pickupStoreId) && order.status === 'APPROVED'" class="go" @click="choose('CHECKOUT')">办理出车</button>
+        <button v-if="admin && (!branch || branch === order.returnStoreId) && order.status === 'RENTING'" class="go" @click="choose('RETURN')">办理还车</button>
+        <button v-if="admin && (!branch || branch === order.returnStoreId) && order.status === 'RETURNED'" class="go" @click="choose('SETTLE')">确认收款</button>
         <button class="soft" @click="showRecord"><DriveIcon name="order" />查看操作记录</button>
       </section>
     </div>
@@ -341,6 +353,7 @@ async function submit() {
         <label>里程表读数（km）
           <input v-model.number="mileageKm" type="number" min="0" :disabled="busy" required />
         </label>
+        <label v-if="mode === 'RETURN'">验车结果<select v-model="maintenance"><option :value="false">正常，可重新出租</option><option :value="true">异常，转入维保</option></select></label>
         <label>车况说明
           <textarea v-model="reason" rows="3" maxlength="500" :disabled="busy" required />
         </label>

@@ -19,12 +19,12 @@ const links = [
   ['新闻资讯', '/portal/news'], ['帮助中心', '/portal/help'],
 ]
 const visibleLinks = computed(() => session.user ? links : [['新闻资讯', '/portal/news']])
-const adminLinks = [
-  ['业务工作台', '/admin'], ['审批任务', '/admin/tasks'], ['订单管理', '/admin/orders'],
+const adminLinks = computed(() => [
+  ['工作台', '/admin'], ['门店与还车', '/admin/stores'], ['审批任务', '/admin/tasks'], ['订单管理', '/admin/orders'],
   ['车辆管理', '/admin/vehicles'], ['计价规则', '/admin/pricing'],
   ['账号管理', '/admin/users'], ['资讯管理', '/admin/news'], ['图片上传', '/admin/files'],
   ['经营大屏', '/admin/dashboard'],
-]
+].filter(([,path]) => !session.user?.storeId || ['/admin','/admin/orders','/admin/vehicles','/admin/stores','/admin/files'].includes(path)))
 function isActive(path: string) {
   return route.path === path || (path !== '/admin' && route.path.startsWith(path + '/'))
     || (route.path === '/portal/book' && path === '/portal/vehicles')
@@ -116,10 +116,10 @@ onUnmounted(() => {
     <RouterView />
   </main>
   <footer class="wrap sub split">
-    <span>驭途出行　·　天津中心店</span>
+    <span>驭途出行　·　多门店取还</span>
     <div>
       <button v-if="!route.meta.admin && session.user" @click="router.push('/portal/orders')">我的订单</button>
-      <ServiceStatus :key="route.path" :admin="!!route.meta.admin" />
+      <ServiceStatus :key="route.path" :admin="!!route.meta.admin && !session.user?.storeId" />
     </div>
   </footer>
 </template>

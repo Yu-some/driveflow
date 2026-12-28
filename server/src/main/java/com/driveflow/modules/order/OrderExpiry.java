@@ -11,16 +11,24 @@ public class OrderExpiry {
     private final JdbcClient db;
     private final Availability availability;
     private final OrderService orders;
+    private final ReturnAppointments returns;
 
-    public OrderExpiry(JdbcClient db, Availability availability, OrderService orders) {
+    public OrderExpiry(JdbcClient db, Availability availability, OrderService orders, ReturnAppointments returns) {
         this.db = db;
         this.availability = availability;
         this.orders = orders;
+        this.returns = returns;
     }
 
     @Scheduled(fixedDelay = 60000)
     public void scan() {
         scan(null, null);
+        var time = availability.localTime();
+        db.sql("""
+                SELECT order_id FROM return_appointment WHERE status IN ('PENDING','APPROVED')
+                  AND (appointment_date<:day OR (appointment_date=:day AND start_hour<:hour))
+                """).param("day", time.toLocalDate()).param("hour", time.getHour())
+                .query(Long.class).list().forEach(returns::expire);
     }
 
     void scan(Long owner, Long id) {

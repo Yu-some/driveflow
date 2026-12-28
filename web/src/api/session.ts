@@ -6,6 +6,7 @@ export interface User {
   nickname: string
   phone?: string
   role: 'USER' | 'ADMIN'
+  storeId?: number
   status: string
 }
 

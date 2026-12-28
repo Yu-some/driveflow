@@ -18,6 +18,7 @@
 | [M04 预约审批](docs/03-设计规格说明书/模块设计/M04-预约、审批与取消.md) | [workflow](server/src/main/java/com/driveflow/modules/workflow) | [admin/workflow](web/src/views/admin/workflow) | `workflow.ts` |
 | [M05 出车与还车](docs/03-设计规格说明书/模块设计/M05-出车、还车与结算.md) | [handover](server/src/main/java/com/driveflow/modules/handover) | [admin/handover](web/src/views/admin/handover) | `handover.ts` |
 | [M05 结算](docs/03-设计规格说明书/模块设计/M05-出车、还车与结算.md) | [settlement](server/src/main/java/com/driveflow/modules/settlement) | [admin/settlement](web/src/views/admin/settlement) | `settlement.ts` |
+| [多门店、调度与接待](docs/03-设计规格说明书/设计规格说明书.md#多门店构件与调用边界) | [store](server/src/main/java/com/driveflow/modules/store)、[还车预约](server/src/main/java/com/driveflow/modules/order/ReturnAppointments.java) | [门店工作台](web/src/views/admin/StoreDesk.vue)、[用户还车预约](web/src/components/ReturnBooking.vue) | `stores.ts`、`order.ts` |
 | [M06 事件与时间轴](docs/03-设计规格说明书/模块设计/M06-事件追溯与站内消息.md) | [trace](server/src/main/java/com/driveflow/modules/trace) | [portal/trace](web/src/views/portal/trace)、[admin/trace](web/src/views/admin/trace) | `trace.ts` |
 | [M06 站内信](docs/03-设计规格说明书/模块设计/M06-事件追溯与站内消息.md) | [message](server/src/main/java/com/driveflow/modules/message) | [portal/message](web/src/views/portal/message) | `message.ts` |
 | [M07 经营统计](docs/03-设计规格说明书/模块设计/M07-经营统计与数据大屏.md) | [statistics](server/src/main/java/com/driveflow/modules/statistics) | [dashboard](web/src/views/dashboard) | `statistics.ts` |

@@ -62,7 +62,7 @@ async function submit() {
         <small>登录后将根据账号权限进入对应工作区</small>
       </form>
     </main>
-    <footer class="wrap split sub">天津中心店 <span>DriveFlow　·　驭途出行</span></footer>
+    <footer class="wrap split sub">多门店取还 <span>DriveFlow　·　驭途出行</span></footer>
   </div>
 </template>
 <style scoped>

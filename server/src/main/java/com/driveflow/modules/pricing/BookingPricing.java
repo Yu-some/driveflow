@@ -25,7 +25,8 @@ public class BookingPricing {
     public record Tier(int minDays, BigDecimal rate) {}
     public record Offers(int versionNo, BigDecimal weekendRate, Tier[] tiers) {}
     public record Quote(String ruleVersion, String quoteFingerprint, List<String> dailyAmounts,
-                        String subtotal, String discount, String total, String dailyPrice, int minDays, String rate) {}
+                        String subtotal, String discount, String total, String dailyPrice, int minDays, String rate,
+                        Long pickupStoreId, Long returnStoreId, String relocationFee) {}
     public record Priced(long pricingId, Quote quote) {}
     private record Version(long id, int versionNo, BigDecimal weekendRate, String tiers) {}
 
@@ -49,6 +50,39 @@ public class BookingPricing {
         if (!"LISTED".equals(vehicle.status())) throw new ResponseStatusException(CONFLICT, "VEHICLE_UNAVAILABLE");
         var version = latest(true);
         return new Priced(version.id(), calculate(vehicle, start, end, version.versionNo(), version.weekendRate(), tiers(version)));
+    }
+
+    public record Fees(BigDecimal localFee, BigDecimal remoteFee) {}
+
+    public Fees fees() {
+        return db.sql("SELECT local_fee,remote_fee FROM relocation_fee_rule ORDER BY id DESC LIMIT 1")
+                .query(Fees.class).single();
+    }
+
+    public BigDecimal fee(long pickup, long destination) {
+        boolean local = db.sql("SELECT a.city=b.city FROM store a JOIN store b ON b.id=? WHERE a.id=?")
+                .params(destination, pickup).query(Boolean.class).optional()
+                .orElseThrow(() -> new ResponseStatusException(CONFLICT, "INVALID_STORE"));
+        if (pickup == destination) return new BigDecimal("0.00");
+        Fees rule = fees();
+        return local ? rule.localFee() : rule.remoteFee();
+    }
+
+    public long location(long vehicleId) {
+        return db.sql("SELECT current_store_id FROM vehicle WHERE id=?").param(vehicleId).query(Long.class).single();
+    }
+
+    public Priced route(Vehicle vehicle, LocalDate start, LocalDate end, Long pickup, Long destination) {
+        long current = location(vehicle.id());
+        if (pickup != null && current != pickup) throw new ResponseStatusException(CONFLICT, "VEHICLE_UNAVAILABLE");
+        long target = destination == null ? current : destination;
+        BigDecimal amount = fee(current, target);
+        Priced base = price(vehicle, start, end);
+        Quote q = base.quote();
+        String fingerprint = q.quoteFingerprint() + "-" + current + "-" + target + "-" + amount;
+        return new Priced(base.pricingId(), new Quote(q.ruleVersion(), fingerprint, q.dailyAmounts(),
+                q.subtotal(), q.discount(), new BigDecimal(q.total()).add(amount).toPlainString(), q.dailyPrice(),
+                q.minDays(), q.rate(), current, target, amount.toPlainString()));
     }
 
     public Offers offers() {
@@ -86,7 +120,7 @@ public class BookingPricing {
             var digest = MessageDigest.getInstance("SHA-256").digest(material.getBytes(StandardCharsets.UTF_8));
             return new Quote(String.valueOf(version), HexFormat.of().formatHex(digest), daily,
                     subtotal.toPlainString(), subtotal.subtract(total).toPlainString(), total.toPlainString(),
-                    vehicle.dailyPrice().toPlainString(), tier.minDays(), tier.rate().toPlainString());
+                    vehicle.dailyPrice().toPlainString(), tier.minDays(), tier.rate().toPlainString(), null, null, "0.00");
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }

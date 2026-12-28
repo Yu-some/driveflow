@@ -63,12 +63,15 @@ public class SecurityConfig {
         return http.csrf(csrf -> csrf.disable())
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(HttpMethod.GET, "/api/v1/health").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/health", "/api/v1/stores").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/news", "/api/v1/news/*").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/files/*").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/messages/stream").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/auth/login", "/api/v1/auth/register").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/api/v1/files").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/files").hasAnyRole("ADMIN", "BRANCH")
+                        .requestMatchers("/api/v1/admin/orders/**", "/api/v1/admin/vehicles/**",
+                                "/api/v1/admin/transfers", "/api/v1/admin/returns", "/api/v1/admin/network")
+                            .hasAnyRole("ADMIN", "BRANCH")
                         .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
                         .anyRequest().authenticated())
                 .exceptionHandling(e -> e.authenticationEntryPoint(unauthorized).accessDeniedHandler(forbidden))
@@ -81,7 +84,7 @@ public class SecurityConfig {
                                 throw new InvalidBearerTokenException("会话失效");
                             }
                             return UsernamePasswordAuthenticationToken.authenticated(account.view(), null,
-                                    List.of(new SimpleGrantedAuthority("ROLE_" + account.role())));
+                                    List.of(new SimpleGrantedAuthority(account.storeId() == null ? "ROLE_" + account.role() : "ROLE_BRANCH")));
                         })))
                 .build();
     }

@@ -113,3 +113,13 @@
 ### 2026-12-28 交接压测上传响应断言修正（AI 自检）
 
 用户随后要求将补丁推送，分支已提交 `7700785` 并合入 `origin/main` 的 `cd18c21`（PR #21）。D 的交接反馈指出：`HandoverService` 实现已对齐 main，但 `tests/perf/handover.mjs` 的 `uploadHandoverPhoto` 错把 `FileController.upload` 响应当作直返 `FileData.Uploaded`；实际控制器返回 `ApiResponse<FileData.Result>`，`data` 只有字符串 `id`。AI 核对 `FileController.java` 与 `FileData.Result(String id)` 属实，在新本地分支 `fix/handover-upload-result`（基于 `cd18c21`，未提交、未推送）把三处断言改为检查 `result.data.id` 为正整数字符串后直接返回，不再读取 `data.scope`/`data.mimeType`；控制器契约不改，既有 Java 跨模块测试仍按字符串读取 id。`node --check` 通过，本轮未由 C 重跑五场景。D 反馈其在仅改这三处断言的本地副本上按真实上传口径重跑：checkout 50并发平均132.44/P90 181 ms/TPS 271.74，return 50并发122.74/171/282.49，settle 50并发112.72/159/297.62，统计50并发112.56/114/438.60，时间轴100并发91.17/117/787.40，错误率均0%；落库0在租、0待结算、50已结算、50结算单、出/还车事件各50、凭证关联50，`uploaded photo links=[50,50]`。该组为 D 反馈数据，已注明来源写入 M01 与 C 报告补丁段，不当作 C 本轮亲测；仍需 D 将原始报告/结果归档、学生人工复核与评审。
+
+## 前三章评审后的多门店补充
+
+Codex 依据课程指导书和组内多门店草稿，补齐了授权解除与会话、按路线查可用日历、还车预约到期、组件依赖、升级恢复和验收安排。采用隔离副本验证，保留已有车辆分页检索实现。
+
+自动验证记录如下。
+
+- MySQL 8.4.13 的全量后端验证通过 64 项测试，零失败、零错误、零跳过。Windows 本机用 JDK 21 编译 Java 17 目标。使用 `mvn -o -B -ntp -Djacoco.skip=true -DforkCount=0 verify`，设置 `RUN_MYSQL_TESTS=true` 并连接空测试库，Flyway 自动执行 V1、V2。
+- 另在隔离库创建 V1 历史样本并执行 V2。7 项断言通过，核对 20 张业务表、原单店归属、报价快照与待审流程引用、交接照片引用、历史结算和原总部账号。
+- 前端 lint、类型检查与 Vite 生产构建通过。打包应用在空演示库启动后成功读取 6 家门店与 54 个营业时段。专项性能 P07–P10、数据库与文件的完整恢复演练，以及成员人工评审仍需按实际情况记录。

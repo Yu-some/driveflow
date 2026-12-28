@@ -155,14 +155,16 @@ public class FileStorageService {
         if (stored == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "FILE_NOT_FOUND");
         if (!"VEHICLE".equals(stored.scope())) {
             if (actor == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED");
-            if (!"ADMIN".equals(actor.role())) {
+            if (!"ADMIN".equals(actor.role()) || (actor.storeId() != null &&
+                    db.sql("SELECT uploader_id FROM file_asset WHERE id=?").param(id).query(Long.class).single()
+                            != Long.parseLong(actor.id()))) {
                 long owned = db.sql("""
                                 SELECT COUNT(*) FROM handover_photo hp
                                 JOIN handover h ON h.id = hp.handover_id
                                 JOIN rental_order o ON o.id = h.order_id
-                                WHERE hp.file_id = ? AND o.user_id = ?
+                                WHERE hp.file_id = ? AND (o.user_id = ? OR ? IN (o.pickup_store_id,o.return_store_id))
                                 """)
-                        .params(id, Long.parseLong(actor.id())).query(Long.class).single();
+                        .params(id, Long.parseLong(actor.id()), actor.storeId()).query(Long.class).single();
                 if (owned == 0) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "FILE_NOT_FOUND");
             }
         }

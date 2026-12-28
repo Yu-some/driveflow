@@ -8,7 +8,11 @@ import { today, plus, vehicle, calendar, type Vehicle, type Day } from '../../..
 import QuoteDetails from '../../../components/QuoteDetails.vue'
 import CarPhoto from '../../../components/CarPhoto.vue'
 
+import { useStores } from '../../../api/stores'
+const { name } = useStores()
 const route = useRoute()
+const trip = { pickupStoreId: Number(route.query.pickupStoreId) || undefined,
+  returnStoreId: Number(route.query.returnStoreId) || undefined }
 const router = useRouter()
 const session = useSession()
 const id = String(route.query.vehicleId || '101')
@@ -21,7 +25,7 @@ const busy = ref(false)
 const error = ref('')
 const write = orderWriter()
 function back() {
-  router.push({ path:'/portal/vehicles', query:{startDate:start.value,endDate:end.value,category:route.query.category} })
+  router.push({ path:'/portal/vehicles', query:{...trip,startDate:start.value,endDate:end.value,category:route.query.category} })
 }
 watch([start,end], () => { price.value = undefined; error.value = '' })
 async function refresh() {
@@ -31,8 +35,8 @@ async function refresh() {
   price.value = undefined
   try {
     car.value = await vehicle(id)
-    price.value = await quote({ vehicleId:id, startDate:start.value, endDate:end.value })
-    days.value = await calendar(id, start.value)
+    days.value = await calendar(id, start.value, trip)
+    price.value = await quote({ ...trip, vehicleId:id, startDate:start.value, endDate:end.value })
   } catch (e) { error.value = orderError(e) }
   finally { busy.value = false }
 }
@@ -42,14 +46,14 @@ async function submit() {
   busy.value = true
   error.value = ''
   try {
-    const result = await write('/orders', { vehicleId:id, startDate:start.value, endDate:end.value,
+    const result = await write('/orders', { ...trip, vehicleId:id, startDate:start.value, endDate:end.value,
       quoteFingerprint:price.value.quoteFingerprint })
     await router.push({ path:'/portal/orders', query:{id:result.id} })
   } catch (e) {
     if (e instanceof ApiError && e.code === 'PRICE_CHANGED') price.value = e.data as Quote
     error.value = orderError(e)
     if (e instanceof ApiError && e.code === 'VEHICLE_UNAVAILABLE') {
-      days.value = await calendar(id,start.value).catch(() => [])
+      days.value = await calendar(id, start.value, trip).catch(() => [])
     }
   } finally { busy.value = false }
 }
@@ -63,7 +67,7 @@ async function submit() {
         <CarPhoto :model="car.model" />
         <div class="split">{{ car.brand }}　{{ car.category }}　{{ car.seats }} 座<strong>基础日租 ¥{{ Number(car.dailyPrice) }}</strong></div>
         <h3>可用日历</h3>
-        <p class="sub">选中区间为蓝色，划线日期已占用。归还日不计费。</p>
+        <p class="sub">按当前取还门店显示每日可租情况，划线日期不可用。完整租期以报价和提交校验为准。</p>
         <div class="cal">
           <span v-for="day in days" :key="day.date" :class="{taken: !day.available,sel:day.available && day.date >= start && day.date < end}">
             {{ day.date.slice(5) }}
@@ -80,7 +84,7 @@ async function submit() {
         <p v-if="error" role="alert" class="note warning">{{ error }}</p>
         <template v-if="price">
           <QuoteDetails :quote="price" :start="start" />
-          <p class="note">取还车地点均为天津中心店。提前归还按原租金结算，超期按原基础日租补收。</p>
+          <p class="note">{{ name(price.pickupStoreId) }} 取车 → {{ name(price.returnStoreId) }} 还车。提前归还按原租金结算，超期按原基础日租补收。</p>
           <p v-if="session.user?.role === 'ADMIN'">管理员可试算费用，预约由租车用户本人提交。</p>
           <button v-else type="button" class="go full" :disabled="busy" @click="submit">预约这辆车</button>
         </template>

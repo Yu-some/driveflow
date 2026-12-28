@@ -85,7 +85,7 @@ async function submit() {
         <small>已有账号？<RouterLink to="/login">返回登录</RouterLink></small>
       </form>
     </main>
-    <footer class="wrap split sub">天津中心店 <span>DriveFlow　·　驭途出行</span></footer>
+    <footer class="wrap split sub">多门店取还 <span>DriveFlow　·　驭途出行</span></footer>
   </div>
 </template>
 
