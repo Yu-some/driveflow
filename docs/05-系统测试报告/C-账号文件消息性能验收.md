@@ -89,7 +89,7 @@ P06 完整 30 文件实测仍来自 A 上传前的独立 `driveflow_perf` 预演
 
 ## 交接凭证跨模块边界补丁（后续）
 
-D 的交接代码合入后，C 审查发现其 `linkPhotos` 直接查 `file_asset.scope`，且 D 的测试与压测用直接 INSERT 的伪文件元数据。已在本地分支 `fix/1-handover-photo-boundary` 补：`FileStorageService.requireHandoverPhoto` 统一校验非空、编号、存在、scope=HANDOVER 与真实落盘；D 的 `HandoverService` 改调用该方法，`photoIds` 按 OpenAPI 标为必填；D 的集成测试改为真实管理员上传并在 checkout 后以所属用户回读，补错误用途/缺失文件/空白/不存在编号/回滚用例；`tests/perf/handover.mjs` 改为每单真实 `POST /files`，不再写伪 `file_asset`。跨模块补丁细节和命令见 [M01 联调记录的补丁段](../04-系统实现及部署报告/M01-账号文件与资讯消息-联调.md#2026-12-28-交接凭证跨模块边界补丁ai-自检)。
+D 的交接代码合入后，C 审查发现其 `linkPhotos` 直接查 `file_asset.scope`，且 D 的测试与压测用直接 INSERT 的伪文件元数据。已在分支 `fix/1-handover-photo-boundary` 补并合入 main：`FileStorageService.requireHandoverPhoto` 统一校验非空、编号、存在、scope=HANDOVER 与真实落盘；D 的 `HandoverService` 改调用该方法，`photoIds` 按 OpenAPI 标为必填；D 的集成测试改为真实管理员上传并在 checkout 后以所属用户回读，补错误用途/缺失文件/空白/不存在编号/回滚用例；`tests/perf/handover.mjs` 改为每单真实 `POST /files`，不再写伪 `file_asset`。随后在分支 `fix/handover-upload-result` 按实际 `FileController.upload → FileData.Result(String id)` 修正脚本三处响应断言，D 用该口径复跑的真实上传 P02 结果与细节见 [M01 联调记录的补丁段](../04-系统实现及部署报告/M01-账号文件与资讯消息-联调.md#2026-12-28-交接凭证跨模块边界补丁ai-自检)。
 
 ## 回归与覆盖率
 

@@ -54,10 +54,9 @@ async function uploadHandoverPhoto(token, name) {
   const result = await response.json()
   assert.equal(response.status, 201, 'upload: HTTP ' + response.status + ' ' + result.code)
   assert.equal(result.code, 'OK')
-  assert.ok(Number.isSafeInteger(result.data.id), 'uploaded file id must be integer')
-  assert.equal(result.data.scope, 'HANDOVER')
-  assert.equal(result.data.mimeType, 'image/png')
-  return String(result.data.id)
+  // FileController 的 upload 返回 ApiResponse<FileData.Result>，data 只有字符串 id。
+  assert.match(result.data.id, /^[1-9][0-9]{0,17}$/, 'uploaded file id must be a positive integer string')
+  return result.data.id
 }
 
 const day = n => new Date(Date.now() + (8 + n * 24) * 3600000).toISOString().slice(0, 10)
