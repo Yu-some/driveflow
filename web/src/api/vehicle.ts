@@ -1,4 +1,4 @@
-import { request } from './client'
+import { ApiError, request } from './client'
 import type { Page } from './order'
 
 export interface Vehicle {
@@ -31,4 +31,51 @@ export async function fleet(startDate: string, endDate: string) {
     cars.push(...batch.items)
     if (cars.length >= batch.total || !batch.items.length) return cars
   }
+}
+
+export const statuses = [
+  ['DRAFT', '草稿'], ['LISTED', '已上架'], ['MAINTENANCE', '维保中'], ['OFFLINE', '已下架'],
+] as const
+
+export interface AdminVehicle extends Vehicle {
+  plateNo: string
+  status: string
+}
+export interface VehicleInput {
+  plateNo: string
+  brand: string
+  model: string
+  category: string
+  seats: number
+  dailyPrice: string
+  status: string
+  imageIds: string[]
+}
+
+export function adminFleet(status: string, page: number) {
+  const params = new URLSearchParams({ page: String(page), size: '10' })
+  if (status) params.set('status', status)
+  return request<Page<AdminVehicle>>('/admin/vehicles?' + params)
+}
+export function createVehicle(input: VehicleInput) {
+  return request<AdminVehicle>('/admin/vehicles', { method: 'POST', body: JSON.stringify(input) })
+}
+export function patchVehicle(id: string, input: Partial<VehicleInput>) {
+  return request<AdminVehicle>('/admin/vehicles/' + encodeURIComponent(id),
+    { method: 'PATCH', body: JSON.stringify(input) })
+}
+export function vehicleError(error: unknown) {
+  if (!(error instanceof ApiError)) return '操作失败，请稍后重试'
+  const messages: Record<string, string> = {
+    PLATE_TAKEN: '车牌号已存在，请核对后重试。',
+    VEHICLE_BUSY: '该车仍有待取车或在租订单，请先处理订单再下架或转维保。',
+    INVALID_IMAGE: '车图编号不可用，请重新关联。',
+    VEHICLE_NOT_FOUND: '车辆不存在，请刷新列表。',
+    EMPTY_PATCH: '请至少修改一项内容。',
+    INVALID_RULE: '计价规则不合法，请检查周末系数与折扣档位。',
+    PRICING_UNAVAILABLE: '尚未发布计价规则。',
+    INVALID_FILTER: '筛选条件不正确。',
+    HTTP_400: '请求格式或参数不正确。',
+  }
+  return messages[error.code] || error.message
 }
