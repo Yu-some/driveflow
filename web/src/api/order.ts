@@ -14,7 +14,7 @@ export interface Quote {
   discount: string
   total: string
 }
-export interface Receipt { kind: string, occurredAt: string, mileageKm: number, condition: string }
+export interface Receipt { kind: string, occurredAt: string, mileageKm: number, condition: string, photoIds: string[] }
 export interface Order {
   id: string
   orderNo: string

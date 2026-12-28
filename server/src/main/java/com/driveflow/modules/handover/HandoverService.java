@@ -21,6 +21,7 @@ import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -101,7 +102,32 @@ public class HandoverService {
                 VALUES (?,?,?,?,?,?,?)
                 """).params(row.id(), kind, Long.parseLong(actor.id()), Timestamp.from(clock.instant()),
                 input.mileageKm(), input.condition().strip(), row.model()).update();
-        return db.sql("SELECT LAST_INSERT_ID()").query(Long.class).single();
+        long handoverId = db.sql("SELECT LAST_INSERT_ID()").query(Long.class).single();
+        linkPhotos(handoverId, input.photoIds());
+        return handoverId;
+    }
+
+    // 关联交接凭证照片：校验文件存在且用途为 HANDOVER；同一请求内重复编号不重复插入。
+    private void linkPhotos(long handoverId, List<String> photoIds) {
+        if (photoIds == null) return;
+        for (String raw : photoIds) {
+            if (raw == null || raw.isBlank()) continue;
+            long fileId;
+            try {
+                fileId = Long.parseLong(raw.strip());
+            } catch (NumberFormatException e) {
+                throw new ResponseStatusException(BAD_REQUEST, "INVALID_PHOTO");
+            }
+            var scope = db.sql("SELECT scope FROM file_asset WHERE id=?").param(fileId)
+                    .query(String.class).optional()
+                    .orElseThrow(() -> new ResponseStatusException(BAD_REQUEST, "INVALID_PHOTO"));
+            if (!"HANDOVER".equals(scope)) {
+                throw new ResponseStatusException(BAD_REQUEST, "INVALID_PHOTO");
+            }
+            db.sql("""
+                    INSERT IGNORE INTO handover_photo(handover_id,file_id) VALUES (?,?)
+                    """).params(handoverId, fileId).update();
+        }
     }
 
     private Map<String, Object> evidence(Row row, long handoverId, Integer mileageKm) {

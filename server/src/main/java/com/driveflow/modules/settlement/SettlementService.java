@@ -45,7 +45,7 @@ public class SettlementService {
             row.status().requireNext(OrderStatus.SETTLED);
             BigDecimal overdue = row.overdueAmount() == null ? BigDecimal.ZERO : row.overdueAmount();
             BigDecimal paid = settledPaid(row.rentAmount(), overdue);
-            String receiptNo = receiptNo();
+            String receiptNo = receiptNo(id);
             db.sql("""
                     INSERT INTO settlement(order_id, receipt_no, paid_amount, paid_at, operator_id)
                     VALUES (?,?,?,?,?)
@@ -56,11 +56,10 @@ public class SettlementService {
         });
     }
 
-    private String receiptNo() {
+    // 凭证号以订单号为后缀天然唯一，避免并发结算按当日序号撞唯一键。
+    private String receiptNo(long id) {
         String day = LocalDate.now(clock).format(DAY);
-        Long count = db.sql("SELECT COUNT(*) FROM settlement WHERE receipt_no LIKE ?")
-                .param("RCPT-" + day + "-%").query(Long.class).single();
-        return "RCPT-" + day + "-" + String.format("%03d", count + 1);
+        return "RCPT-" + day + "-" + String.format("%03d", id);
     }
 
     // 实收 = 成交租金 + 冻结补收，不把成交租金与实收重复相加。

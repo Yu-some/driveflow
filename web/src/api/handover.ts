@@ -4,6 +4,7 @@ import type { Order } from './order'
 export interface HandoverInput {
   mileageKm: number
   condition: string
+  photoIds: string[]
 }
 
 // 每次提交生成新的幂等键；同一意图的网络重试应保留原键，后端按键去重。

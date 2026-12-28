@@ -8,6 +8,7 @@ import { vehicle, plus, type Vehicle } from '../api/vehicle'
 import { checkout, returnCar } from '../api/handover'
 import { settle } from '../api/settlement'
 import { events as loadEvents } from '../api/trace'
+import { uploadImage, loadAuthorizedPreview, uploadError } from '../api/file'
 import DriveIcon from './DriveIcon.vue'
 import CarPhoto from './CarPhoto.vue'
 import ApprovalFlow from './ApprovalFlow.vue'
@@ -32,6 +33,11 @@ function showRecord() {
 }
 const reason = ref('')
 const mileageKm = ref<number>()
+const photoIds = ref<string[]>([])
+const previews = ref<{ id: string, url: string }[]>([])
+const photoError = ref('')
+const photoBusy = ref(false)
+const photoUrls = ref<Record<string,string>>({})
 const mode = ref('')
 const busy = ref(false)
 const error = ref('')
@@ -88,6 +94,17 @@ const dayRates = computed(() => {
   return Array.from(counts, ([rate,count]) => money(rate) + ' × ' + count + ' 天').join(' + ')
 })
 function path() { return (props.admin ? '/admin' : '') + '/orders/' + props.id }
+watch(() => order.value?.receipts, async (receipts) => {
+  const map: Record<string,string> = {}
+  for (const receipt of receipts ?? []) {
+    for (const id of receipt.photoIds ?? []) {
+      if (!map[id]) {
+        try { map[id] = await loadAuthorizedPreview(id) } catch { /* 无权限或凭证已失效时不展示 */ }
+      }
+    }
+  }
+  photoUrls.value = map
+}, { immediate: true })
 watch(() => [props.id,props.admin], async (_,__,invalidate) => {
   let current = true
   invalidate(() => { current = false })
@@ -108,11 +125,38 @@ watch(() => [props.id,props.admin], async (_,__,invalidate) => {
 
 function choose(action:string) {
   mode.value = action
-  reason.value = error.value = ''
+  reason.value = error.value = photoError.value = ''
   mileageKm.value = undefined
+  previews.value.forEach(p => URL.revokeObjectURL(p.url))
+  photoIds.value = []
+  previews.value = []
   dialog.value?.showModal()
 }
+async function onPhotoPick(e: Event) {
+  const files = Array.from((e.target as HTMLInputElement).files ?? [])
+  if (!files.length) return
+  photoError.value = ''
+  photoBusy.value = true
+  try {
+    for (const file of files) {
+      const { id } = await uploadImage(file, 'HANDOVER')
+      photoIds.value.push(id)
+      previews.value.push({ id, url: await loadAuthorizedPreview(id) })
+    }
+  } catch (err) { photoError.value = uploadError(err) }
+  finally {
+    photoBusy.value = false
+    ;(e.target as HTMLInputElement).value = ''
+  }
+}
+function removePhoto(id: string) {
+  const target = previews.value.find(p => p.id === id)
+  if (target) URL.revokeObjectURL(target.url)
+  photoIds.value = photoIds.value.filter(x => x !== id)
+  previews.value = previews.value.filter(p => p.id !== id)
+}
 function disabled() {
+  if (photoBusy.value) return true
   if (mode.value === 'APPROVE' || mode.value === 'SETTLE') return false
   if (mode.value === 'CHECKOUT' || mode.value === 'RETURN') return mileageKm.value == null || !reason.value.trim()
   return !reason.value.trim()
@@ -128,6 +172,7 @@ async function submit() {
       const input = {
         mileageKm: Number(mileageKm.value),
         condition: note,
+        photoIds: photoIds.value,
       }
       if (mode.value === 'CHECKOUT') await checkout(props.id, input)
       else await returnCar(props.id, input)
@@ -263,6 +308,11 @@ async function submit() {
             <time>{{ dateTime(r.occurredAt) }}</time>
           </div>
           <p>里程 {{ r.mileageKm }} km　{{ r.condition }}</p>
+          <div v-if="r.photoIds?.length" class="thumbs">
+            <span v-for="id in r.photoIds" :key="id" class="thumb">
+              <img v-if="photoUrls[id]" :src="photoUrls[id]" alt="交接凭证" />
+            </span>
+          </div>
         </article>
       </section>
 
@@ -294,6 +344,16 @@ async function submit() {
         <label>车况说明
           <textarea v-model="reason" rows="3" maxlength="500" :disabled="busy" required />
         </label>
+        <label>车况照片（可选，PNG / JPEG，不超过 5 MiB）
+          <input type="file" accept="image/jpeg,image/png" multiple :disabled="busy || photoBusy" @change="onPhotoPick" />
+        </label>
+        <div v-if="previews.length" class="thumbs">
+          <span v-for="p in previews" :key="p.id" class="thumb">
+            <img :src="p.url" alt="交接凭证" />
+            <button type="button" aria-label="删除照片" @click="removePhoto(p.id)">×</button>
+          </span>
+        </div>
+        <p v-if="photoError" role="alert" class="error">{{ photoError }}</p>
       </template>
       <template v-else-if="mode !== 'SETTLE'">
         <label>{{ mode === 'APPROVE' ? '审核意见（选填）' : '原因（必填）' }}
@@ -311,4 +371,8 @@ async function submit() {
 <style scoped>
 .receipt + .receipt { margin-top: 14px; }
 .receipt p { margin-top: 4px; font-size: 14px; color: var(--muted); }
+.thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.thumb { position: relative; display: inline-block; }
+.thumb img { width: 72px; height: 72px; object-fit: cover; border-radius: 8px; }
+.thumb button { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; border: none; border-radius: 50%; background: var(--muted); color: #fff; line-height: 18px; cursor: pointer; }
 </style>

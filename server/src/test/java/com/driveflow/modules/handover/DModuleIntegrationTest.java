@@ -109,7 +109,17 @@ class DModuleIntegrationTest {
         db.update("DELETE FROM vehicle WHERE id=?", car);
         db.update("DELETE FROM pricing_version WHERE publisher_id=?", admin.id());
         db.update("DELETE k FROM idempotency_record k JOIN user_account u ON k.actor_id=u.id WHERE u.username LIKE ?", tag + "%");
+        db.update("DELETE FROM file_asset WHERE storage_key LIKE 'test-handover-%'");
         db.update("DELETE FROM user_account WHERE username LIKE ?", tag + "%");
+    }
+
+    private long seedHandoverPhoto() {
+        String key = "test-handover-" + UUID.randomUUID();
+        db.update("""
+                INSERT INTO file_asset(uploader_id,storage_key,mime_type,byte_size,scope)
+                VALUES (?,?,?,?,?)
+                """, Long.parseLong(admin.id()), key, "image/png", 128, "HANDOVER");
+        return db.queryForObject("SELECT id FROM file_asset WHERE storage_key=?", Long.class, key);
     }
 
     private int count(String sql, long id) {
@@ -122,15 +132,22 @@ class DModuleIntegrationTest {
         long id = Long.parseLong(order.id());
         orders.decide(id, admin, UUID.randomUUID(), new Review(Decision.APPROVE, null));
 
+        long photoId = seedHandoverPhoto();
         var out = handovers.checkout(admin, id, UUID.randomUUID(),
-                new HandoverInput(12580, "出车车况良好"));
+                new HandoverInput(12580, "出车车况良好", List.of(String.valueOf(photoId))));
         assertEquals(RENTING, out.status());
         assertEquals(1, count("handover WHERE order_id=? AND kind='OUT'", id));
+        int photos = db.queryForObject("""
+                SELECT COUNT(*) FROM handover_photo hp JOIN handover h ON hp.handover_id=h.id
+                WHERE h.order_id=?
+                """, Integer.class, id);
+        assertEquals(1, photos);
+        assertEquals(List.of(String.valueOf(photoId)), out.receipts().get(0).photoIds());
 
         // 晚还两天：按快照基础日租 300 元补收 600 元，不享折扣。
         doReturn(booking.endDate().plusDays(2)).when(calendar).today();
         var back = handovers.returnCar(admin, id, UUID.randomUUID(),
-                new HandoverInput(12880, "还车车况正常"));
+                new HandoverInput(12880, "还车车况正常", List.of()));
         assertEquals(RETURNED, back.status());
         assertEquals("600.00", back.overdueAmount());
 
@@ -160,8 +177,8 @@ class DModuleIntegrationTest {
         var order = orders.book(driver, UUID.randomUUID(), booking);
         long id = Long.parseLong(order.id());
         orders.decide(id, admin, UUID.randomUUID(), new Review(Decision.APPROVE, null));
-        handovers.checkout(admin, id, UUID.randomUUID(), new HandoverInput(12580, "出车"));
-        handovers.returnCar(admin, id, UUID.randomUUID(), new HandoverInput(12880, "还车"));
+        handovers.checkout(admin, id, UUID.randomUUID(), new HandoverInput(12580, "出车", List.of()));
+        handovers.returnCar(admin, id, UUID.randomUUID(), new HandoverInput(12880, "还车", List.of()));
         settlements.settle(admin, id, UUID.randomUUID());
 
         var stats = statistics.stats(LocalDate.now().minusDays(7), LocalDate.now());
