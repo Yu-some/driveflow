@@ -27,6 +27,7 @@ public class VehicleCatalog {
                    (SELECT GROUP_CONCAT(file_id ORDER BY position) FROM vehicle_image WHERE vehicle_id=v.id) AS images
             FROM vehicle v WHERE status='LISTED'
             """;
+    private static final String IDS = "SELECT v.id FROM vehicle v WHERE status='LISTED'\n";
     private final JdbcClient db;
     private final Availability availability;
 
@@ -54,17 +55,20 @@ public class VehicleCatalog {
                 || (minPrice != null && maxPrice != null && minPrice.compareTo(maxPrice) > 0)) {
             throw new ResponseStatusException(BAD_REQUEST, "INVALID_FILTER");
         }
-        var matches = cars(db.sql(SELECT + """
+        var ids = db.sql(IDS + """
                 AND (:category IS NULL OR category=:category) AND (:brand IS NULL OR brand=:brand)
                 AND (:model IS NULL OR LOCATE(:model,model)>0)
-                AND (:min IS NULL OR daily_price>=:min) AND (:max IS NULL OR daily_price<=:max) ORDER BY id
+                AND (:min IS NULL OR daily_price>=:min) AND (:max IS NULL OR daily_price<=:max) ORDER BY v.id
                 """).param("category", category).param("brand", brand).param("model", model)
-                .param("min", minPrice).param("max", maxPrice));
-        if (startDate != null || endDate != null) {
-            var busy = availability.occupied(matches.stream().map(c -> Long.valueOf(c.id())).toList(), startDate, endDate);
-            matches = matches.stream().filter(c -> !busy.contains(Long.valueOf(c.id()))).toList();
+                .param("min", minPrice).param("max", maxPrice).query(Long.class).list();
+        if ((startDate != null || endDate != null) && !ids.isEmpty()) {
+            var busy = availability.occupied(ids, startDate, endDate);
+            ids = ids.stream().filter(id -> !busy.contains(id)).toList();
         }
-        return ApiResponse.ok(new Page<>(matches.stream().skip((page-1L)*size).limit(size).toList(), page, size, matches.size()));
+        var pageIds = ids.stream().skip((page - 1L) * size).limit(size).toList();
+        var items = pageIds.isEmpty() ? List.<Car>of()
+                : cars(db.sql(SELECT + " AND v.id IN (:ids) ORDER BY v.id").param("ids", pageIds));
+        return ApiResponse.ok(new Page<>(items, page, size, ids.size()));
     }
 
     @GetMapping("/{id}")
