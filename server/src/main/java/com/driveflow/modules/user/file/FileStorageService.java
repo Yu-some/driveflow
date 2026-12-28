@@ -111,15 +111,48 @@ public class FileStorageService {
         }
     }
 
-    public Download download(UserView actor, long id) {
-        Stored stored = db.sql("""
+    /**
+     * 供交接模块在写入 handover_photo 前调用：C 统一判定凭证编号合法、范围 HANDOVER 且文件确实存在。
+     * 不限定上传者，同一门店的其他管理员也可把已上传的交接照片关联到由其办理的交接单。
+     * 只校验并返回规范化主键，不写其他模块的关联表；失败统一为业务码 INVALID_PHOTO（400）。
+     */
+    public long requireHandoverPhoto(String rawId) {
+        if (rawId == null || rawId.isBlank()) throw invalidPhoto();
+        long id;
+        try {
+            id = Long.parseLong(rawId.strip());
+        } catch (NumberFormatException ex) {
+            throw invalidPhoto();
+        }
+        Stored stored = findStored(id);
+        if (stored == null) throw invalidPhoto();
+        if (!"HANDOVER".equals(stored.scope())) throw invalidPhoto();
+        Path target = root.resolve(stored.storageKey()).normalize();
+        if (!target.startsWith(root) || !Files.isRegularFile(target)) {
+            LOG.warn("交接凭证记录存在但存储内容缺失 fileId={}", id);
+            throw invalidPhoto();
+        }
+        return stored.id();
+    }
+
+    private Stored findStored(long id) {
+        return db.sql("""
                         SELECT id, uploader_id, storage_key, mime_type, byte_size, scope
                         FROM file_asset WHERE id = ?
                         """).param(id)
                 .query((rs, n) -> new Stored(rs.getLong("id"), rs.getLong("uploader_id"),
                         rs.getString("storage_key"), rs.getString("mime_type"), rs.getInt("byte_size"),
                         rs.getString("scope")))
-                .optional().orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "FILE_NOT_FOUND"));
+                .optional().orElse(null);
+    }
+
+    private static ResponseStatusException invalidPhoto() {
+        return new ResponseStatusException(HttpStatus.BAD_REQUEST, "INVALID_PHOTO");
+    }
+
+    public Download download(UserView actor, long id) {
+        Stored stored = findStored(id);
+        if (stored == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "FILE_NOT_FOUND");
         if (!"VEHICLE".equals(stored.scope())) {
             if (actor == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED");
             if (!"ADMIN".equals(actor.role())) {

@@ -8,6 +8,7 @@ import com.driveflow.modules.order.OrderService;
 import com.driveflow.modules.order.OrderStatus;
 import com.driveflow.modules.pricing.BookingPricing.Quote;
 import com.driveflow.modules.user.entity.Account.UserView;
+import com.driveflow.modules.user.file.FileStorageService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -39,15 +40,17 @@ public class HandoverService {
     private final JdbcClient db;
     private final ObjectMapper json;
     private final Clock clock;
+    private final FileStorageService files;
 
     public HandoverService(OrderService orders, IdempotencyService retries, Availability availability,
-                           JdbcClient db, ObjectMapper json, Clock clock) {
+                           JdbcClient db, ObjectMapper json, Clock clock, FileStorageService files) {
         this.orders = orders;
         this.retries = retries;
         this.availability = availability;
         this.db = db;
         this.json = json;
         this.clock = clock;
+        this.files = files;
     }
 
     @Transactional
@@ -107,23 +110,11 @@ public class HandoverService {
         return handoverId;
     }
 
-    // 关联交接凭证照片：校验文件存在且用途为 HANDOVER；同一请求内重复编号不重复插入。
+    // 关联交接凭证照片：文件编号解析、存在性、用途 HANDOVER 与磁盘内容由 C 的文件服务统一校验。
     private void linkPhotos(long handoverId, List<String> photoIds) {
-        if (photoIds == null) return;
+        if (photoIds == null) throw new ResponseStatusException(BAD_REQUEST, "INVALID_PHOTO");
         for (String raw : photoIds) {
-            if (raw == null || raw.isBlank()) continue;
-            long fileId;
-            try {
-                fileId = Long.parseLong(raw.strip());
-            } catch (NumberFormatException e) {
-                throw new ResponseStatusException(BAD_REQUEST, "INVALID_PHOTO");
-            }
-            var scope = db.sql("SELECT scope FROM file_asset WHERE id=?").param(fileId)
-                    .query(String.class).optional()
-                    .orElseThrow(() -> new ResponseStatusException(BAD_REQUEST, "INVALID_PHOTO"));
-            if (!"HANDOVER".equals(scope)) {
-                throw new ResponseStatusException(BAD_REQUEST, "INVALID_PHOTO");
-            }
+            long fileId = files.requireHandoverPhoto(raw);
             db.sql("""
                     INSERT IGNORE INTO handover_photo(handover_id,file_id) VALUES (?,?)
                     """).params(handoverId, fileId).update();
