@@ -1,0 +1,184 @@
+{
+  "requirement": "NFR25 / P06（含 NFR07 回读抽查）",
+  "apiBase": "http://127.0.0.1:18239/api/v1",
+  "database": "driveflow_perf_a",
+  "startedAt": "2026-12-28T06:50:08.149Z",
+  "endedAt": "2026-12-28T06:50:09.867Z",
+  "network": {
+    "note": "客户端与服务端同机，目标为回环地址；不是独立局域网客户端。最终验收需在固定局域网复跑。",
+    "apiHost": "127.0.0.1",
+    "hostname": "LAPTOP-7CU0HLUJ",
+    "localAddresses": [
+      "192.168.206.1",
+      "192.168.153.1",
+      "10.100.115.49"
+    ]
+  },
+  "fixtures": {
+    "bytesPerFile": 5242880,
+    "pngSha256": "8d76bf7b23e4a47949df815bbcf80d7d751d3df8489dbb27200d0ae826049880",
+    "jpegSha256": "c3fb18cc190f4a7f80f34dd632dad3687398a43db2d2bef48799c691e2a37ffd"
+  },
+  "files": [
+    {
+      "index": 1,
+      "scope": "VEHICLE",
+      "format": "PNG",
+      "mime": "image/png",
+      "bytes": 5242880,
+      "sha256": "8d76bf7b23e4a47949df815bbcf80d7d751d3df8489dbb27200d0ae826049880",
+      "ms": 122.64,
+      "status": 201,
+      "code": "OK",
+      "id": "1",
+      "ok": true,
+      "technical": false,
+      "error": null
+    },
+    {
+      "index": 2,
+      "scope": "VEHICLE",
+      "format": "JPEG",
+      "mime": "image/jpeg",
+      "bytes": 5242880,
+      "sha256": "c3fb18cc190f4a7f80f34dd632dad3687398a43db2d2bef48799c691e2a37ffd",
+      "ms": 78.79,
+      "status": 201,
+      "code": "OK",
+      "id": "2",
+      "ok": true,
+      "technical": false,
+      "error": null
+    },
+    {
+      "index": 3,
+      "scope": "HANDOVER",
+      "format": "PNG",
+      "mime": "image/png",
+      "bytes": 5242880,
+      "sha256": "8d76bf7b23e4a47949df815bbcf80d7d751d3df8489dbb27200d0ae826049880",
+      "ms": 76.49,
+      "status": 201,
+      "code": "OK",
+      "id": "3",
+      "ok": true,
+      "technical": false,
+      "error": null
+    },
+    {
+      "index": 4,
+      "scope": "HANDOVER",
+      "format": "JPEG",
+      "mime": "image/jpeg",
+      "bytes": 5242880,
+      "sha256": "c3fb18cc190f4a7f80f34dd632dad3687398a43db2d2bef48799c691e2a37ffd",
+      "ms": 83.04,
+      "status": 201,
+      "code": "OK",
+      "id": "4",
+      "ok": true,
+      "technical": false,
+      "error": null
+    }
+  ],
+  "upload": {
+    "total": 4,
+    "success": 4,
+    "technicalErrors": 0,
+    "unexpectedErrors": 0,
+    "technicalErrorRatePercent": 0,
+    "meanMs": 90.24,
+    "p90Ms": 122.64,
+    "p99Ms": 122.64,
+    "maxMs": 122.64,
+    "p90LimitMs": 3000,
+    "passed": true
+  },
+  "databaseCheck": {
+    "rows": 4,
+    "mismatches": []
+  },
+  "ownershipFixture": {
+    "kind": "local performance fixture only",
+    "orderNo": "P06-my6x3r9v-8d135f1a",
+    "orderId": 1100002,
+    "handoverId": 196606,
+    "ownerUsername": "perfuser0"
+  },
+  "accessControl": {
+    "anonymousStatus": 401,
+    "anonymousExpected": 401,
+    "nonOwnerStatus": 404,
+    "nonOwnerExpected": 404,
+    "passed": true
+  },
+  "readback": {
+    "vehicle": {
+      "path": "anonymous GET /files/{id}",
+      "rows": [
+        {
+          "id": 1,
+          "format": "PNG",
+          "ms": 47.24,
+          "status": 200,
+          "bytes": 5242880,
+          "sha256Matched": true,
+          "ok": true,
+          "error": null
+        },
+        {
+          "id": 2,
+          "format": "JPEG",
+          "ms": 61.04,
+          "status": 200,
+          "bytes": 5242880,
+          "sha256Matched": true,
+          "ok": true,
+          "error": null
+        }
+      ],
+      "summary": {
+        "total": 2,
+        "verified": 2,
+        "meanMs": 54.14,
+        "p90Ms": 61.04,
+        "maxMs": 61.04,
+        "passed": true
+      }
+    },
+    "handover": {
+      "path": "order-owner GET /files/{id} via handover_photo -> handover -> rental_order",
+      "rows": [
+        {
+          "id": 3,
+          "format": "PNG",
+          "ms": 33.07,
+          "status": 200,
+          "bytes": 5242880,
+          "sha256Matched": true,
+          "ok": true,
+          "error": null
+        },
+        {
+          "id": 4,
+          "format": "JPEG",
+          "ms": 39.72,
+          "status": 200,
+          "bytes": 5242880,
+          "sha256Matched": true,
+          "ok": true,
+          "error": null
+        }
+      ],
+      "summary": {
+        "total": 2,
+        "verified": 2,
+        "meanMs": 36.39,
+        "p90Ms": 39.72,
+        "maxMs": 39.72,
+        "passed": true
+      }
+    }
+  },
+  "passed": true
+}

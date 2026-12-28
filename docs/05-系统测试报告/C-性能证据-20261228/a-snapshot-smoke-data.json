@@ -1,0 +1,22 @@
+{
+    "seedCounts":  {
+                       "users":  10000,
+                       "cars":  1000,
+                       "history":  100000,
+                       "events":  457360,
+                       "handover":  171572,
+                       "paid":  85786,
+                       "tasks":  0,
+                       "orders":  100001
+                   },
+    "requirement":  "C scripts compatibility smoke on A official snapshot",
+    "source":  "tests/perf/lab.mjs seed(100000) on locally recreated driveflow_perf_a",
+    "environment":  {
+                        "PERF_DB":  "driveflow_perf_a",
+                        "PERF_PORT":  18239,
+                        "PERF_USER_PREFIX":  "perfuser",
+                        "node":  "24.22.3",
+                        "mysql":  "8.0.46"
+                    },
+    "note":  "兼容性冒烟，不是正式性能验收"
+}

@@ -1,0 +1,60 @@
+{
+  "requirement": "NFR19 / P03",
+  "database": "driveflow_perf",
+  "prefix": "perf",
+  "expectedMinimum": 10000,
+  "rows": 10000,
+  "activeUserRows": 10000,
+  "distinctUsernames": 10000,
+  "rowsWithCopiedPasswordHash": 10000,
+  "idRange": {
+    "min": 3,
+    "max": 10002
+  },
+  "passwordHashCopiedFromDemoFixture": true,
+  "samples": [
+    {
+      "id": 912,
+      "username": "perf00000",
+      "nickname": "性能用户00000",
+      "role": "USER",
+      "status": "ACTIVE"
+    },
+    {
+      "id": 1176,
+      "username": "perf01876",
+      "nickname": "性能用户01876",
+      "role": "USER",
+      "status": "ACTIVE"
+    },
+    {
+      "id": 3261,
+      "username": "perf03751",
+      "nickname": "性能用户03751",
+      "role": "USER",
+      "status": "ACTIVE"
+    },
+    {
+      "id": 5326,
+      "username": "perf05626",
+      "nickname": "性能用户05626",
+      "role": "USER",
+      "status": "ACTIVE"
+    },
+    {
+      "id": 7411,
+      "username": "perf07501",
+      "nickname": "性能用户07501",
+      "role": "USER",
+      "status": "ACTIVE"
+    },
+    {
+      "id": 9676,
+      "username": "perf09376",
+      "nickname": "性能用户09376",
+      "role": "USER",
+      "status": "ACTIVE"
+    }
+  ],
+  "passed": true
+}
