@@ -9,8 +9,9 @@ defineProps<{ quote: Quote, start: string }>()
   <details><summary>逐日明细 · 计价版本 V{{ quote.ruleVersion }}</summary>
     <div v-for="(amount,i) in quote.dailyAmounts" :key="i" class="split">{{ plus(start,i) }}<strong>¥{{ amount }}</strong></div>
   </details>
+  <div class="split">异地还车费<strong>¥{{ quote.relocationFee || '0.00' }}</strong></div>
   <hr>
-  <div class="split">租金合计<strong class="price">¥{{ quote.total }}</strong></div>
+  <div class="split">预计合计<strong class="price">¥{{ quote.total }}</strong></div>
 </template>
 <style scoped>
 details .split { margin-top: 8px; }

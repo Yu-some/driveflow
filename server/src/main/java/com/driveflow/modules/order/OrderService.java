@@ -56,7 +56,7 @@ public class OrderService {
     public Quote quote(Dates input) {
         availability.validate(input.startDate(), input.endDate());
         var vehicle = pricing.lockVehicle(Long.parseLong(input.vehicleId()));
-        return pricing.price(vehicle, input.startDate(), input.endDate()).quote();
+        return pricing.route(vehicle, input.startDate(), input.endDate(), input.pickupStoreId(), input.returnStoreId()).quote();
     }
 
     public Order book(UserView actor, UUID key, Booking input) {
@@ -64,10 +64,10 @@ public class OrderService {
         long userId = Long.parseLong(actor.id());
         return retries.execute(userId, "POST /orders", key, input, Order.class, () -> {
             var vehicle = pricing.lockVehicle(Long.parseLong(input.vehicleId()));
-            if (!availability.occupied(List.of(vehicle.id()), input.startDate(), input.endDate()).isEmpty()) {
+            if (!availability.blocked(List.of(vehicle.id()), input.startDate(), input.endDate(), input.returnStoreId()).isEmpty()) {
                 throw new ResponseStatusException(CONFLICT, "VEHICLE_UNAVAILABLE");
             }
-            var priced = pricing.price(vehicle, input.startDate(), input.endDate());
+            var priced = pricing.route(vehicle, input.startDate(), input.endDate(), input.pickupStoreId(), input.returnStoreId());
             if (!priced.quote().quoteFingerprint().equals(input.quoteFingerprint())) {
                 throw new PriceChanged(priced.quote());
             }
@@ -82,7 +82,9 @@ public class OrderService {
     public Row requireVisible(long id, UserView actor, boolean admin) {
         if (admin) requireAdmin(actor);
         var row = store.find(id, false);
-        if (!admin && row.userId() != Long.parseLong(actor.id())) {
+        if ((!admin && row.userId() != Long.parseLong(actor.id())) ||
+                (admin && actor.storeId() != null && actor.storeId() != row.pickupStoreId()
+                        && actor.storeId() != row.returnStoreId())) {
             throw new ResponseStatusException(NOT_FOUND, "ORDER_NOT_FOUND");
         }
         return row;
@@ -98,10 +100,10 @@ public class OrderService {
 
     public Page<Order> list(UserView actor, boolean admin, OrderStatus status, String number, int page, int size) {
         if (admin) requireAdmin(actor);
-        return store.list(admin ? null : Long.valueOf(actor.id()), status, number, page, size);
+        return store.list(admin ? null : Long.valueOf(actor.id()), actor.storeId(), status, number, page, size);
     }
 
-    private Row lock(long id) {
+    Row lock(long id) {
         long vehicleId = store.find(id, false).vehicleId();
         pricing.lockVehicle(vehicleId);
         return store.find(id, true);
@@ -122,6 +124,7 @@ public class OrderService {
         return retries.execute(Long.parseLong(actor.id()), "POST /admin/orders/" + id + "/decision", key,
                 review, Order.class, () -> {
                     var row = lock(id);
+                    actor.requireStore(row.pickupStoreId());
                     var next = approve ? APPROVED : REJECTED;
                     requireActive(row, next);
                     workflow.decide(row.processId(), actor.id(), review.decision().name());
@@ -135,6 +138,7 @@ public class OrderService {
         String reason = reason(input.reason(), true);
         return retries.execute(Long.parseLong(actor.id()), route, key, input, Order.class, () -> {
             var row = lock(id);
+            if (admin) actor.requireStore(row.pickupStoreId());
             requireActive(row, CANCELLED);
             if (row.status() == PENDING) workflow.terminate(row.processId(), "CANCELLED");
             return change(row, actor, CANCELLED, "CANCEL", reason, "已取消");
@@ -170,7 +174,9 @@ public class OrderService {
     @Transactional(propagation = Propagation.MANDATORY)
     public Row lockForHandover(long id, UserView actor) {
         requireAdmin(actor);
-        return lock(id);
+        var row = lock(id);
+        actor.requireStore(row.status() == APPROVED ? row.pickupStoreId() : row.returnStoreId());
+        return row;
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -179,7 +185,9 @@ public class OrderService {
         row.status().requireNext(next);
         String action = switch (next) {
             case RENTING -> {
-                if (!row.startDate().equals(availability.today()) || !db.sql("""
+                if (pricing.location(row.vehicleId()) != row.pickupStoreId()
+                        || !"LISTED".equals(pricing.lockVehicle(row.vehicleId()).status())
+                        || !row.startDate().equals(availability.today()) || !db.sql("""
                         SELECT id FROM rental_order WHERE vehicle_id=? AND status='RENTING' FOR UPDATE
                         """).param(row.vehicleId()).query(Long.class).list().isEmpty()) {
                     throw new ResponseStatusException(CONFLICT, "INVALID_STATE");

@@ -41,7 +41,9 @@ public class OrderTimeline {
                 default -> admin == null ? "本人" : rs.getString("nickname");
             };
             String after = rs.getString("after_status");
-            boolean visible = admin != null || "REJECTED".equals(after) || "CANCELLED".equals(after);
+            String action = rs.getString("action");
+            boolean visible = "RETURN_REJECT".equals(action) || "RETURN_EXPIRE".equals(action)
+                    || admin != null || "REJECTED".equals(after) || "CANCELLED".equals(after);
             return new Event(rs.getInt("seq"), rs.getString("action"), rs.getString("before_status"), after,
                     role, label, rs.getTimestamp("created_at").toInstant(), visible ? rs.getString("reason") : null);
         }).list());

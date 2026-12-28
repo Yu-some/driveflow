@@ -5,6 +5,10 @@ import { request } from '../../../api/client'
 import { labels, orderError, type Page, type Order, type State } from '../../../api/order'
 import OrderDetail from '../../../components/OrderDetail.vue'
 
+import { useStores } from '../../../api/stores'
+import { useSession } from '../../../stores/session'
+const { name } = useStores()
+const branch = useSession().user?.storeId
 const props = defineProps<{ desk?: boolean }>()
 const route = useRoute()
 const router = useRouter()
@@ -57,7 +61,7 @@ function due(order: Order) {
     <template v-else>
       <div class="split title">
         <h2>{{ desk ? '业务工作台' : admin ? '订单管理' : '我的订单' }}</h2>
-        <button v-if="admin" class="soft" @click="router.push('/admin/tasks')">查看审批任务</button>
+        <button v-if="admin && !branch" class="soft" @click="router.push('/admin/tasks')">查看审批任务</button>
         <button v-else class="soft" @click="router.push('/portal/vehicles')">继续选车</button>
       </div>
       <div v-if="desk" class="grid">
@@ -86,7 +90,7 @@ function due(order: Order) {
               <tbody>
                 <tr v-for="item in data.items" :key="item.id">
                   <td class="order-no">{{ item.orderNo }}</td><td>{{ item.model }}</td>
-                  <td>{{ item.startDate }} / {{ item.endDate }}</td><td>¥{{ due(item) }}</td>
+                  <td>{{ item.startDate }} / {{ item.endDate }}<br>{{ name(item.pickupStoreId) }} → {{ name(item.returnStoreId) }}</td><td>¥{{ due(item) }}</td>
                   <td><span class="tag">{{ labels[item.status] }}</span></td>
                   <td><button class="soft" @click="open(item.id)">{{ admin ? '办理' : '查看详情' }}</button></td>
                 </tr>

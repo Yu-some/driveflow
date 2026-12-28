@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import { useStores } from '../../../api/stores'
+import { useSession } from '../../../stores/session'
+const { stores, name } = useStores()
+const branch = useSession().user?.storeId
 import { computed, onMounted, ref } from 'vue'
 import {
   adminFleet, createVehicle, patchVehicle, statuses, vehicleError,
@@ -21,7 +25,7 @@ const picker = ref<HTMLInputElement>()
 const dialog = ref<HTMLDialogElement>()
 
 function blank(): VehicleInput {
-  return { plateNo: '', brand: '', model: '', category: '经济型', seats: 5,
+  return { storeId: branch || 1, plateNo: '', brand: '', model: '', category: '经济型', seats: 5,
     dailyPrice: '300.00', status: 'DRAFT', imageIds: [] }
 }
 const title = computed(() => editing.value ? '编辑车辆 · ' + editing.value.plateNo : '新增车辆')
@@ -117,7 +121,7 @@ async function save() {
       <p v-else-if="!rows.length" class="empty">没有符合条件的车辆。</p>
       <table v-else>
         <thead>
-          <tr><th>封面</th><th>车牌</th><th>品牌</th><th>车型</th><th>车身</th><th>座位</th><th>日租</th>
+          <tr><th>封面</th><th>车牌</th><th>所属 / 当前门店</th><th>品牌</th><th>车型</th><th>车身</th><th>座位</th><th>日租</th>
             <th>状态</th><th>车图</th><th>操作</th></tr>
         </thead>
         <tbody>
@@ -126,7 +130,7 @@ async function save() {
               <img v-if="car.imageIds.length" class="thumb" :src="publicFileUrl(car.imageIds[0])" :alt="car.model">
               <span v-else class="sub">无</span>
             </td>
-            <td>{{ car.plateNo }}</td>
+            <td>{{ car.plateNo }}</td><td>{{ name(car.homeStoreId) }} / {{ name(car.currentStoreId) }}</td>
             <td>{{ car.brand }}</td>
             <td>{{ car.model }}</td>
             <td>{{ car.category }}</td>
@@ -149,6 +153,9 @@ async function save() {
       <form @submit.prevent="save">
         <h3>{{ title }}</h3>
         <div class="cols">
+          <label v-if="!editing">所属门店<select v-model="form.storeId" :disabled="!!branch">
+            <option v-for="s in stores" :key="s.id" :value="s.id">{{ s.name }}</option>
+          </select></label>
           <label>车牌号<input v-model="form.plateNo" required maxlength="16" placeholder="如 津A12345"></label>
           <label>品牌<input v-model="form.brand" required maxlength="50"></label>
           <label>车型<input v-model="form.model" required maxlength="60"></label>

@@ -8,6 +8,11 @@ import { categoryLabels, formatDateTime, publicNews, type News } from '../../api
 import DriveIcon from '../../components/DriveIcon.vue'
 import CarPhoto from '../../components/CarPhoto.vue'
 
+import { useStores } from '../../api/stores'
+const { stores, storeError } = useStores()
+const cities = computed(() => [...new Set(stores.value.map(s => s.city))])
+const pickup = ref('1')
+const destination = ref('')
 const route = useRoute()
 const router = useRouter()
 const home = computed(() => route.path === '/portal')
@@ -53,24 +58,26 @@ function clear() {
 }
 watch(() => route.fullPath, () => {
   clear()
+  pickup.value = String(route.query.pickupStoreId || '1')
+  destination.value = String(route.query.returnStoreId || '')
   start.value = String(route.query.startDate || today())
   end.value = String(route.query.endDate || plus(today(), 7))
   category.value = String(route.query.category || '')
   saved.value = route.query.saved === '1'
 }, { immediate:true })
-watch([start,end], async ([s,e], _, invalidate) => {
+watch([start,end,pickup,destination], async ([s,e], _, invalidate) => {
   let current = true
   invalidate(() => { current = false })
   error.value = ''
   loading.value = true
-  try { const data = await fleet(s,e); if (current) cars.value = data }
+  try { const data = await fleet(s,e,pickup.value,destination.value || pickup.value); if (current) cars.value = data }
   catch (ex) { if (current) error.value = orderError(ex) }
   finally { if (current) loading.value = false }
 }, { immediate:true })
 function open(id?: string) {
   if (!start.value || !end.value || error.value || loading.value) return
   router.push({ path: id ? '/portal/book' : '/portal/vehicles',
-    query: { vehicleId:id, startDate:start.value, endDate:end.value, category:category.value || undefined } })
+    query: { vehicleId:id, pickupStoreId:pickup.value, returnStoreId:destination.value || undefined, startDate:start.value, endDate:end.value, category:category.value || undefined } })
 }
 async function loadNews() {
   try { latestNews.value = (await publicNews(1, 3)).items }
@@ -90,12 +97,23 @@ onMounted(() => void loadNews())
   <div class="wrap">
     <div v-if="!home" class="title split"><h2>车辆租赁</h2><button class="soft" @click="router.push('/portal')">返回首页</button></div>
     <form class="searchbar" @submit.prevent="open()">
-      <label v-for="s in ['取车地点','还车地点']" :key="s">{{ s }}<select><option>天津中心店</option></select></label>
+      <label>取车城市与门店<select v-model="pickup" required>
+        <optgroup v-for="city in cities" :key="city" :label="city">
+          <option v-for="s in stores.filter(x => x.city === city)" :key="s.id" :value="String(s.id)">{{ s.name }}</option>
+        </optgroup>
+      </select></label>
+      <label>还车城市与门店<select v-model="destination">
+        <option value="">原店归还</option>
+        <optgroup v-for="city in cities" :key="city" :label="city">
+          <option v-for="s in stores.filter(x => x.city === city)" :key="s.id" :value="String(s.id)">{{ s.name }}</option>
+        </optgroup>
+      </select></label>
       <label>取车日期<input v-model="start" type="date" :min="today()" required></label>
       <label>还车日期<input v-model="end" type="date" :min="start || today()" required></label>
       <label>车型<select v-model="category"><option v-for="(c,i) in categories" :key="c" :value="i ? c : ''">{{ c }}</option></select></label>
       <button class="go searchbtn" :disabled="loading"><DriveIcon name="search" />查询车辆</button>
     </form>
+    <p v-if="storeError" role="alert">{{ storeError }}</p>
     <div v-if="home" class="benefits">
       <div v-for="[icon,title,description] in benefits" :key="icon" class="service">
         <span class="glyph"><DriveIcon :name="icon" /></span>

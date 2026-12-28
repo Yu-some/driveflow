@@ -7,7 +7,7 @@ import org.apache.ibatis.annotations.Update;
 
 @Mapper
 public interface AccountMapper {
-    String COLUMNS = "id, username, password_hash, nickname, phone, role, status, token_version";
+    String COLUMNS = "id, username, password_hash, nickname, phone, role, status, token_version, store_id";
 
     @Select("SELECT " + COLUMNS + " FROM user_account WHERE username = #{username}")
     Account findByName(String username);

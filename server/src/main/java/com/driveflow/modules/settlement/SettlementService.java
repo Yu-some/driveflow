@@ -44,12 +44,16 @@ public class SettlementService {
             Row row = orders.lockForHandover(id, actor);
             row.status().requireNext(OrderStatus.SETTLED);
             BigDecimal overdue = row.overdueAmount() == null ? BigDecimal.ZERO : row.overdueAmount();
-            BigDecimal paid = settledPaid(row.rentAmount(), overdue);
+            BigDecimal paid = settledPaid(row.rentAmount().add(row.relocationFee()), overdue);
+            BigDecimal original = db.sql("""
+                    SELECT COALESCE(quote_snapshot->>'$.relocationFee',0) FROM rental_order WHERE id=?
+                    """).param(id).query(BigDecimal.class).single();
             String receiptNo = receiptNo(id);
             db.sql("""
-                    INSERT INTO settlement(order_id, receipt_no, paid_amount, paid_at, operator_id)
-                    VALUES (?,?,?,?,?)
-                    """).params(id, receiptNo, paid, Timestamp.from(clock.instant()), actorId).update();
+                    INSERT INTO settlement(order_id, receipt_no, paid_amount, paid_at, operator_id, relocation_fee, fee_adjustment)
+                    VALUES (?,?,?,?,?,?,?)
+                    """).params(id, receiptNo, paid, Timestamp.from(clock.instant()), actorId,
+                    row.relocationFee(), row.relocationFee().subtract(original)).update();
             orders.fulfill(id, actor, OrderStatus.SETTLED, null,
                     Map.of("orderNo", row.orderNo(), "receiptNo", receiptNo));
             return orders.detail(id, actor, true);

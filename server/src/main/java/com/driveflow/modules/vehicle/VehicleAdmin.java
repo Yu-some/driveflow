@@ -17,6 +17,8 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.*;
+import com.driveflow.modules.user.entity.Account.UserView;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 
 import static org.springframework.http.HttpStatus.*;
 
@@ -25,7 +27,7 @@ import static org.springframework.http.HttpStatus.*;
 @RequestMapping("/api/v1/admin/vehicles")
 public class VehicleAdmin {
     private static final String SELECT = """
-            SELECT v.id,plate_no,brand,model,category,seats,daily_price,status,
+            SELECT v.id,plate_no,brand,model,category,seats,daily_price,status,home_store_id,current_store_id,
                    (SELECT GROUP_CONCAT(file_id ORDER BY position) FROM vehicle_image WHERE vehicle_id=v.id) AS images
             FROM vehicle v
             """;
@@ -39,7 +41,7 @@ public class VehicleAdmin {
     }
 
     @GetMapping
-    public ApiResponse<Page<AdminVehicle>> list(@RequestParam Map<String, String> params,
+    public ApiResponse<Page<AdminVehicle>> list(@AuthenticationPrincipal UserView actor, @RequestParam Map<String, String> params,
             @RequestParam(required = false) Status status,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
@@ -48,26 +50,30 @@ public class VehicleAdmin {
         }
         String filter = status == null ? null : status.name();
         var items = cars(db.sql(SELECT + """
-                WHERE (:status IS NULL OR v.status=:status) ORDER BY v.id LIMIT :limit OFFSET :offset
-                """).param("status", filter).param("limit", size).param("offset", (page - 1L) * size));
-        long total = db.sql("SELECT COUNT(*) FROM vehicle v WHERE (:status IS NULL OR v.status=:status)")
-                .param("status", filter).query(Long.class).single();
+                WHERE (:branch IS NULL OR current_store_id=:branch) AND (:status IS NULL OR v.status=:status) ORDER BY v.id LIMIT :limit OFFSET :offset
+                """).param("branch", actor.storeId()).param("status", filter).param("limit", size).param("offset", (page - 1L) * size));
+        long total = db.sql("SELECT COUNT(*) FROM vehicle v WHERE (:branch IS NULL OR current_store_id=:branch) AND (:status IS NULL OR v.status=:status)")
+                .param("branch", actor.storeId()).param("status", filter).query(Long.class).single();
         return ApiResponse.ok(new Page<>(items, page, size, total));
     }
 
     @PostMapping
     @ResponseStatus(CREATED)
     @Transactional
-    public ApiResponse<AdminVehicle> create(@Valid @RequestBody Input input) {
+    public ApiResponse<AdminVehicle> create(@AuthenticationPrincipal UserView actor, @Valid @RequestBody Input input) {
+        long location = input.storeId() != null ? input.storeId() : actor.storeId() == null ? 1L : actor.storeId();
+        actor.requireStore(location);
+        if (db.sql("SELECT id FROM store WHERE id=?").param(location).query(Long.class).optional().isEmpty())
+            throw new ResponseStatusException(BAD_REQUEST, "INVALID_STORE");
         String plate = plateNo(input.plateNo());
         requirePlateFree(plate, 0);
         long id;
         try {
             db.sql("""
-                    INSERT INTO vehicle(plate_no,brand,model,category,seats,daily_price,status)
-                    VALUES (?,?,?,?,?,?,?)
+                    INSERT INTO vehicle(plate_no,brand,model,category,seats,daily_price,status,home_store_id,current_store_id)
+                    VALUES (?,?,?,?,?,?,?,?,?)
                     """).params(plate, text(input.brand()), text(input.model()), text(input.category()),
-                    input.seats(), input.dailyPrice(), input.status().name()).update();
+                    input.seats(), input.dailyPrice(), input.status().name(), location, location).update();
             id = db.sql("SELECT id FROM vehicle WHERE plate_no=?").param(plate).query(Long.class).single();
         } catch (DuplicateKeyException e) {
             throw new ResponseStatusException(CONFLICT, "PLATE_TAKEN");
@@ -80,12 +86,13 @@ public class VehicleAdmin {
 
     @PatchMapping("/{id}")
     @Transactional
-    public ApiResponse<AdminVehicle> update(@PathVariable long id, @Valid @RequestBody Patch input) {
+    public ApiResponse<AdminVehicle> update(@AuthenticationPrincipal UserView actor, @PathVariable long id, @Valid @RequestBody Patch input) {
         if (input.empty()) throw new ResponseStatusException(BAD_REQUEST, "EMPTY_PATCH");
         Status current = db.sql("SELECT status FROM vehicle WHERE id=? FOR UPDATE")
                 .param(id).query(String.class).optional()
                 .map(Status::valueOf)
                 .orElseThrow(() -> new ResponseStatusException(NOT_FOUND, "VEHICLE_NOT_FOUND"));
+        actor.requireStore(require(id).currentStoreId());
         var sets = new ArrayList<String>();
         var args = new ArrayList<Object>();
         if (input.plateNo() != null) {
@@ -126,7 +133,7 @@ public class VehicleAdmin {
     private List<AdminVehicle> cars(JdbcClient.StatementSpec query) {
         return query.query((rs, n) -> new AdminVehicle(rs.getString("id"), rs.getString("plate_no"),
                 rs.getString("brand"), rs.getString("model"), rs.getString("category"), rs.getInt("seats"),
-                rs.getString("daily_price"), rs.getString("status"),
+                rs.getString("daily_price"), rs.getString("status"), rs.getLong("home_store_id"), rs.getLong("current_store_id"),
                 rs.getString("images") == null ? List.of() : List.of(rs.getString("images").split(",")))).list();
     }
 

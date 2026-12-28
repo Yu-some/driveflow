@@ -145,7 +145,7 @@ public class AccountService {
     private static Account mapAccount(ResultSet rs, int row) throws SQLException {
         return new Account(rs.getLong("id"), rs.getString("username"), rs.getString("password_hash"),
                 rs.getString("nickname"), rs.getString("phone"), rs.getString("role"), rs.getString("status"),
-                rs.getInt("token_version"));
+                rs.getInt("token_version"), rs.getObject("store_id", Long.class));
     }
 
     private static Map<String, Object> snapshot(Account account) {

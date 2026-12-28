@@ -20,13 +20,17 @@ export const samples: Record<string, [number,string]> = {
   '白沙 03': [3,'1.2T'], '微澜 GT': [4,'纯电'], '林境 R6': [5,'混动'],
 }
 export const vehicle = (id: string) => request<Vehicle>('/vehicles/' + encodeURIComponent(id))
-export const calendar = (id: string, start: string) =>
-  request<Day[]>('/vehicles/' + encodeURIComponent(id) + '/calendar?startDate=' + start + '&endDate=' + plus(start,21))
+export function calendar(id: string, start: string, trip: { pickupStoreId?: number; returnStoreId?: number }) {
+  const query = new URLSearchParams({ startDate: start, endDate: plus(start, 21) })
+  if (trip.pickupStoreId !== undefined) query.set('pickupStoreId', String(trip.pickupStoreId))
+  if (trip.returnStoreId !== undefined) query.set('returnStoreId', String(trip.returnStoreId))
+  return request<Day[]>('/vehicles/' + encodeURIComponent(id) + '/calendar?' + query)
+}
 
-export async function fleet(startDate: string, endDate: string) {
+export async function fleet(startDate: string, endDate: string, pickupStoreId: string, returnStoreId: string) {
   const cars: Vehicle[] = []
   for (let page = 1; ; page++) {
-    const params = new URLSearchParams({ startDate, endDate, size: '100', page: String(page) })
+    const params = new URLSearchParams({ startDate, endDate, pickupStoreId, returnStoreId, size: '100', page: String(page) })
     const batch = await request<Page<Vehicle>>('/vehicles?' + params)
     cars.push(...batch.items)
     if (cars.length >= batch.total || !batch.items.length) return cars
@@ -38,10 +42,13 @@ export const statuses = [
 ] as const
 
 export interface AdminVehicle extends Vehicle {
+  homeStoreId: number
+  currentStoreId: number
   plateNo: string
   status: string
 }
 export interface VehicleInput {
+  storeId?: number
   plateNo: string
   brand: string
   model: string

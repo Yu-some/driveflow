@@ -1,6 +1,11 @@
 package com.driveflow.modules.handover;
 
 import com.driveflow.modules.order.Availability;
+import com.driveflow.modules.order.OrderData.Dates;
+import com.driveflow.modules.order.ReturnAppointments;
+import com.driveflow.modules.order.ReturnAppointments.Request;
+import com.driveflow.modules.store.StoreController;
+import java.math.BigDecimal;
 import com.driveflow.modules.order.OrderData.Booking;
 import com.driveflow.modules.order.OrderData.Decision;
 import com.driveflow.modules.order.OrderData.Review;
@@ -9,6 +14,7 @@ import com.driveflow.modules.settlement.SettlementService;
 import com.driveflow.modules.statistics.StatisticsService;
 import com.driveflow.modules.user.entity.Account.UserView;
 import com.driveflow.modules.user.file.FileStorageService;
+import com.driveflow.modules.user.service.SessionService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.flowable.engine.HistoryService;
 import org.flowable.engine.RuntimeService;
@@ -23,6 +29,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.server.ResponseStatusException;
@@ -57,10 +64,14 @@ class DModuleIntegrationTest {
 
     @Autowired JdbcTemplate db;
     @Autowired OrderService orders;
+    @Autowired StoreController stores;
+    @Autowired ReturnAppointments returns;
     @Autowired HandoverService handovers;
     @Autowired SettlementService settlements;
     @Autowired StatisticsService statistics;
     @Autowired FileStorageService files;
+    @Autowired SessionService sessions;
+    @Autowired PasswordEncoder passwords;
     @Autowired RuntimeService runtime;
     @Autowired HistoryService history;
     @MockitoSpyBean Availability calendar;
@@ -86,6 +97,18 @@ class DModuleIntegrationTest {
 
     @BeforeEach
     void setup() {
+        db.update("""
+                INSERT INTO store(id,city,name,address,phone) VALUES
+                  (2,'天津','天津南站测试店','测试地址','022-00000002'),
+                  (4,'北京','北京南站测试店','测试地址','010-00000004')
+                ON DUPLICATE KEY UPDATE id=store.id
+                """);
+        db.update("""
+                INSERT INTO store_time_slot(store_id,start_hour)
+                SELECT s.id,h.start_hour FROM store s JOIN store_time_slot h ON h.store_id=1
+                WHERE s.id IN (2,4)
+                ON DUPLICATE KEY UPDATE capacity=store_time_slot.capacity
+                """);
         admin = account("ADMIN", "admin");
         driver = account("USER", "driver");
         other = account("USER", "other");
@@ -119,6 +142,9 @@ class DModuleIntegrationTest {
         db.update("DELETE h FROM handover h WHERE h.order_id IN (SELECT id FROM rental_order WHERE vehicle_id=?)", car);
         db.update("DELETE s FROM settlement s WHERE s.order_id IN (SELECT id FROM rental_order WHERE vehicle_id=?)", car);
         db.update("DELETE e FROM order_event e JOIN rental_order o ON e.order_id=o.id WHERE o.vehicle_id=?", car);
+        db.update("DELETE FROM return_appointment WHERE order_id IN (SELECT id FROM rental_order WHERE vehicle_id=?)", car);
+        db.update("DELETE FROM vehicle_transfer WHERE vehicle_id=?", car);
+        db.update("DELETE FROM vehicle_status_history WHERE vehicle_id=?", car);
         db.update("DELETE FROM rental_order WHERE vehicle_id=?", car);
         db.update("DELETE FROM vehicle WHERE id=?", car);
         db.update("DELETE FROM pricing_version WHERE publisher_id=?", admin.id());
@@ -138,6 +164,185 @@ class DModuleIntegrationTest {
         }
         db.update("DELETE FROM admin_audit WHERE actor_id=?", Long.parseLong(admin.id()));
         db.update("DELETE FROM user_account WHERE username LIKE ?", tag + "%");
+    }
+
+    private long rent(long target) {
+        var q = orders.quote(new Dates(booking.vehicleId(), booking.startDate(), booking.endDate(), 1L, target));
+        var input = new Booking(booking.vehicleId(), booking.startDate(), booking.endDate(), q.quoteFingerprint(), 1L, target);
+        var id = Long.parseLong(orders.book(driver, UUID.randomUUID(), input).id());
+        orders.decide(id, admin, UUID.randomUUID(), new Review(Decision.APPROVE, null));
+        handovers.checkout(admin, id, UUID.randomUUID(), new HandoverInput(100, "正常", List.of()));
+        return id;
+    }
+
+    @Test
+    void removingStoreAssignmentRevokesTheSessionAndCannotCreateHeadquarters() throws Exception {
+        String password = UUID.randomUUID().toString();
+        db.update("UPDATE user_account SET password_hash=? WHERE id=?", passwords.encode(password), driver.id());
+        var headquarters = authentication(new UsernamePasswordAuthenticationToken(
+                admin, null, List.of(new SimpleGrantedAuthority("ROLE_ADMIN"))));
+        String assignmentPath = "/api/v1/admin/store-managers";
+        String user = "{\"userId\":" + driver.id();
+        http.perform(post(assignmentPath).with(headquarters).contentType("application/json").content(user + "}"))
+                .andExpect(status().isBadRequest());
+        http.perform(post(assignmentPath).with(headquarters).contentType("application/json").content(user + ",\"storeId\":2}"))
+                .andExpect(status().isOk());
+        var branch = sessions.login(driver.username(), password);
+        assertEquals(2L, branch.user().storeId());
+        http.perform(get("/api/v1/admin/network").header("Authorization", "Bearer " + branch.accessToken()))
+                .andExpect(status().isOk());
+        http.perform(post(assignmentPath).with(headquarters).contentType("application/json").content(user + ",\"storeId\":null}"))
+                .andExpect(status().isOk());
+        http.perform(get("/api/v1/admin/network").header("Authorization", "Bearer " + branch.accessToken()))
+                .andExpect(status().isUnauthorized());
+        var ordinary = sessions.login(driver.username(), password);
+        assertEquals("USER", ordinary.user().role());
+        assertNull(ordinary.user().storeId());
+        http.perform(get("/api/v1/admin/network").header("Authorization", "Bearer " + ordinary.accessToken()))
+                .andExpect(status().isForbidden());
+        http.perform(post(assignmentPath).with(headquarters).contentType("application/json")
+                .content("{\"userId\":" + admin.id() + ",\"storeId\":2}"))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void availabilityCalendarMatchesBookingForTheSelectedStores() throws Exception {
+        var later = booking.startDate().plusDays(1);
+        var existing = orders.quote(new Dates(booking.vehicleId(), later, later.plusDays(1), 1L, 1L));
+        orders.book(other, UUID.randomUUID(),
+                new Booking(booking.vehicleId(), later, later.plusDays(1), existing.quoteFingerprint(), 1L, 1L));
+        var renter = authentication(new UsernamePasswordAuthenticationToken(
+                driver, null, List.of(new SimpleGrantedAuthority("ROLE_USER"))));
+        String path = "/api/v1/vehicles/" + car + "/calendar";
+        for (long destination : List.of(1L, 4L)) {
+            http.perform(get(path).with(renter).param("startDate", booking.startDate().toString())
+                    .param("endDate", later.toString()).param("pickupStoreId", "1")
+                    .param("returnStoreId", Long.toString(destination)))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].available").value(destination == 1L));
+        }
+        var cross = orders.quote(new Dates(booking.vehicleId(), booking.startDate(), later, 1L, 4L));
+        var crossBooking = new Booking(booking.vehicleId(), booking.startDate(), later, cross.quoteFingerprint(), 1L, 4L);
+        var conflict = assertThrows(ResponseStatusException.class, () -> orders.book(driver, UUID.randomUUID(), crossBooking));
+        assertEquals("VEHICLE_UNAVAILABLE", conflict.getReason());
+        var local = orders.quote(new Dates(booking.vehicleId(), booking.startDate(), later, 1L, 1L));
+        var localBooking = new Booking(booking.vehicleId(), booking.startDate(), later, local.quoteFingerprint(), 1L, 1L);
+        assertEquals(PENDING, orders.book(driver, UUID.randomUUID(), localBooking).status());
+    }
+
+    @Test
+    void returnAppointmentExpiresOnceAndKeepsTheConfirmedRoute() {
+        long id = rent(4);
+        var day = booking.endDate();
+        var item = returns.submit(driver, id, UUID.randomUUID(),
+                new Request(2, day, 10, false, "", new BigDecimal("50"), null)).data().appointment();
+        var approval = new Review(Decision.APPROVE, null);
+        returns.decide(admin, id, item.id(), UUID.randomUUID(), approval);
+        doReturn(day.atTime(11, 0)).when(calendar).localTime();
+        assertEquals(List.of(), returns.pending(admin).data());
+        var expired = assertThrows(ResponseStatusException.class, () -> returns.cancel(driver, id, item.id(), UUID.randomUUID()));
+        assertEquals("SLOT_EXPIRED", expired.getReason());
+        returns.expire(id);
+        returns.expire(id);
+        var order = orders.detail(id, driver, false);
+        assertEquals("EXPIRED", order.appointment().status());
+        assertEquals(RENTING, order.status());
+        assertEquals(2L, order.returnStoreId());
+        assertEquals("50.00", order.relocationFee());
+        assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM return_appointment WHERE active_order=?", Integer.class, id));
+        assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM order_event WHERE order_id=? AND action='RETURN_EXPIRE'", Integer.class, id));
+        assertEquals(1, db.queryForObject("""
+                SELECT COUNT(*) FROM notification n JOIN order_event e ON n.event_id=e.id
+                WHERE e.order_id=? AND e.action='RETURN_EXPIRE'
+                """, Integer.class, id));
+        var next = returns.submit(driver, id, UUID.randomUUID(),
+                new Request(2, day.plusDays(1), 10, false, "", new BigDecimal("50"), item.id()));
+        assertEquals("PENDING", next.data().appointment().status());
+    }
+
+    @Test
+    void acrossCitiesRescheduleAndMoveOnce() {
+        long id = rent(4);
+        var branch = new UserView(admin.id(), "branch", "branch", null, "ADMIN", "ACTIVE", 2L);
+        assertEquals("2198.00", orders.detail(id, driver, false).total());
+        assertThrows(ResponseStatusException.class, () -> orders.detail(id, branch, true));
+        assertTrue(calendar.occupied(List.of(car), booking.endDate(), booking.endDate().plusDays(1)).contains(car));
+        var day = booking.endDate().minusDays(1);
+        var request = new Request(2, day, 10, false, "提前", new BigDecimal("50"), null);
+        var key = UUID.randomUUID();
+        var item = returns.submit(driver, id, key, request).data().appointment();
+        assertEquals(item, returns.submit(driver, id, key, request).data().appointment());
+        assertThrows(ResponseStatusException.class, () -> returns.submit(other, id, UUID.randomUUID(), request));
+        var approval = new Review(Decision.APPROVE, null);
+        var wrong = new UserView(admin.id(), "other", "other", null, "ADMIN", "ACTIVE", 4L);
+        assertThrows(ResponseStatusException.class, () -> returns.decide(wrong, id, item.id(), UUID.randomUUID(), approval));
+        returns.decide(branch, id, item.id(), UUID.randomUUID(), approval);
+        assertEquals(RENTING, orders.detail(id, branch, true).status());
+        assertThrows(ResponseStatusException.class, () -> handovers.returnCar(wrong, id, UUID.randomUUID(),
+                new HandoverInput(150, "正常", List.of())));
+        assertEquals(1, db.queryForObject("SELECT current_store_id FROM vehicle WHERE id=?", Integer.class, car));
+        var returned = handovers.returnCar(branch, id, UUID.randomUUID(), new HandoverInput(150, "正常", List.of()));
+        assertEquals("COMPLETED", returned.appointment().status());
+        assertEquals("2048.00", settlements.settle(branch, id, UUID.randomUUID()).paidAmount());
+        assertEquals(2, db.queryForObject("SELECT current_store_id FROM vehicle WHERE id=?", Integer.class, car));
+        assertEquals(1, count("vehicle_transfer WHERE vehicle_id=?", car));
+        assertNotNull(stores.network(branch).data());
+        assertNotNull(stores.stores().data());
+    }
+
+    @Test
+    void rejectionRollbackAndWalkIn() {
+        long id = rent(1);
+        var day = booking.endDate();
+        var first = returns.submit(driver, id, UUID.randomUUID(),
+                new Request(1, day, 10, true, "异响", BigDecimal.ZERO, null)).data().appointment();
+        assertThrows(ResponseStatusException.class, () -> returns.submit(driver, id, UUID.randomUUID(),
+                new Request(1, day, 22, false, "", BigDecimal.ZERO, first.id())));
+        assertEquals(first.id(), storeAppointment(id));
+        returns.decide(admin, id, first.id(), UUID.randomUUID(), new Review(Decision.REJECT, "请改约"));
+        var second = returns.submit(driver, id, UUID.randomUUID(),
+                new Request(1, day, 12, true, "异响", BigDecimal.ZERO, first.id())).data().appointment();
+        returns.cancel(driver, id, second.id(), UUID.randomUUID());
+        handovers.returnCar(admin, id, UUID.randomUUID(), new HandoverInput(150, "检修", List.of(), true));
+        assertEquals("MAINTENANCE", db.queryForObject("SELECT status FROM vehicle WHERE id=?", String.class, car));
+    }
+
+    @Test
+    void onlyOneDriverWinsLastSlot() throws Exception {
+        long first = rent(1);
+        db.update("""
+                INSERT INTO vehicle(plate_no,brand,model,category,seats,daily_price,status)
+                VALUES (?,'demo','S8','SUV',5,300,'LISTED')
+                """, tag + "z");
+        long original = car;
+        car = db.queryForObject("SELECT id FROM vehicle WHERE plate_no=?", Long.class, tag + "z");
+        booking = new Booking(String.valueOf(car), booking.startDate(), booking.endDate(), "recalculate");
+        long second = rent(1);
+        db.update("UPDATE store_time_slot SET capacity=1 WHERE store_id=1 AND start_hour=11");
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var barrier = new java.util.concurrent.CyclicBarrier(2);
+            var request = new Request(1, booking.endDate(), 11, false, "", BigDecimal.ZERO, null);
+            var tasks = List.of(first, second).stream().map(id -> pool.submit(() -> {
+                barrier.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                try {
+                    returns.submit(driver, id, UUID.randomUUID(), request);
+                    return "OK";
+                } catch (ResponseStatusException ex) {
+                    return ex.getReason();
+                }
+            })).toList();
+            assertEquals(java.util.Set.of("OK", "SLOT_FULL"), java.util.Set.of(tasks.get(0).get(), tasks.get(1).get()));
+        } finally {
+            pool.shutdownNow();
+            db.update("UPDATE store_time_slot SET capacity=3 WHERE store_id=1 AND start_hour=11");
+            db.update("UPDATE rental_order SET vehicle_id=? WHERE vehicle_id=?", original, car);
+            db.update("DELETE FROM vehicle WHERE id=?", car);
+            car = original;
+        }
+    }
+
+    private long storeAppointment(long id) {
+        return db.queryForObject("SELECT id FROM return_appointment WHERE active_order=?", Long.class, id);
     }
 
     private long uploadPhoto(String scope) {

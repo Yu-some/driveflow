@@ -21,6 +21,7 @@ const router = createRouter({
         { path: 'portal/:section(offers|help|messages)', component: () => import('../views/portal/PortalInfo.vue') },
         { path: 'portal/book', component: () => import('../views/portal/order/BookingView.vue') },
         { path: 'portal/orders', component: () => import('../views/portal/order/OrdersView.vue') },
+        { path: 'admin/stores', meta: { admin: true }, component: () => import('../views/admin/StoreDesk.vue') },
         { path: 'admin/orders', meta: { admin: true }, component: () => import('../views/portal/order/OrdersView.vue') },
         { path: 'admin/tasks', meta: { admin: true }, component: () => import('../views/admin/workflow/TasksView.vue') },
         { path: 'admin/users', meta: { admin: true }, component: () => import('../views/admin/user/UsersView.vue') },
@@ -42,6 +43,7 @@ router.beforeEach(to => {
   if (to.name === 'login' || to.name === 'register' || to.path === '/') {
     return user.role === 'ADMIN' ? '/admin' : '/portal'
   }
+  if (to.meta.admin && user.storeId && !['/admin','/admin/orders','/admin/vehicles','/admin/stores','/admin/files'].includes(to.path)) return '/admin/stores'
   if (to.meta.admin && user.role !== 'ADMIN') return '/portal'
 })
 

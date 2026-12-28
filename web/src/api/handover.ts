@@ -2,6 +2,7 @@ import { request } from './client'
 import type { Order } from './order'
 
 export interface HandoverInput {
+  maintenance?: boolean
   mileageKm: number
   condition: string
   photoIds: string[]

@@ -867,7 +867,7 @@
     "/vehicles/{id}/calendar": {
       "get": {
         "summary": "查询日历",
-        "description": "访问范围为登录",
+        "description": "登录后按选定取还门店查看日历，每项对应当日取车、次日归还。未指定门店时按车辆当前店同店归还，完整租期由试算与下单复核。",
         "parameters": [
           {
             "name": "startDate",
@@ -893,6 +893,26 @@
             "in": "path",
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "pickupStoreId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "returnStoreId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
             }
           }
         ],
@@ -3586,7 +3606,7 @@
     "/admin/store-managers": {
       "post": {
         "summary": "分配或解除管理门店",
-        "description": "访问范围为总部",
+        "description": "总部可授予单店权限或调店。storeId 必须出现，显式 null 恢复为普通用户。变更后旧令牌失效。总部账号由受控运维流程维护。",
         "responses": {
           "200": {
             "description": "操作成功",
@@ -4156,7 +4176,7 @@
     "/admin/returns": {
       "get": {
         "summary": "查询还车工作台",
-        "description": "访问范围为目标店或总部",
+        "description": "目标门店或总部查看尚未到期的待审或通过记录。",
         "responses": {
           "200": {
             "description": "操作成功",
@@ -5559,7 +5579,8 @@
               "APPROVED",
               "CANCELLED",
               "REJECTED",
-              "COMPLETED"
+              "COMPLETED",
+              "EXPIRED"
             ]
           },
           "reason": {

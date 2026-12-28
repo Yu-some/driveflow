@@ -6,6 +6,7 @@ import com.driveflow.modules.order.OrderData.Order;
 import com.driveflow.modules.order.OrderData.Row;
 import com.driveflow.modules.order.OrderService;
 import com.driveflow.modules.order.OrderStatus;
+import com.driveflow.modules.order.ReturnAppointments;
 import com.driveflow.modules.pricing.BookingPricing.Quote;
 import com.driveflow.modules.user.entity.Account.UserView;
 import com.driveflow.modules.user.file.FileStorageService;
@@ -41,9 +42,11 @@ public class HandoverService {
     private final ObjectMapper json;
     private final Clock clock;
     private final FileStorageService files;
+    private final ReturnAppointments returns;
 
     public HandoverService(OrderService orders, IdempotencyService retries, Availability availability,
-                           JdbcClient db, ObjectMapper json, Clock clock, FileStorageService files) {
+                           JdbcClient db, ObjectMapper json, Clock clock, FileStorageService files,
+                           ReturnAppointments returns) {
         this.orders = orders;
         this.retries = retries;
         this.availability = availability;
@@ -51,6 +54,7 @@ public class HandoverService {
         this.json = json;
         this.clock = clock;
         this.files = files;
+        this.returns = returns;
     }
 
     @Transactional
@@ -84,7 +88,28 @@ public class HandoverService {
             long overdueDays = overdueDays(row.endDate(), today);
             BigDecimal overdueFee = overdueFee(dailyPrice(row.quoteSnapshot()), overdueDays);
             long handoverId = insert(row, "IN", actor, input);
+            returns.expire(id);
             orders.fulfill(id, actor, OrderStatus.RETURNED, overdueFee, evidence(row, handoverId, input.mileageKm()));
+            db.sql("""
+                    UPDATE return_appointment SET status=IF(status='APPROVED','COMPLETED','CANCELLED')
+                    WHERE active_order=?
+                    """).param(id).update();
+            if (row.pickupStoreId() != row.returnStoreId()) {
+                db.sql("""
+                        INSERT INTO vehicle_transfer(vehicle_id,from_store_id,to_store_id,order_id,operator_id,status,moved_at)
+                        VALUES(?,?,?,?,?,'COMPLETED',NOW(3))
+                        """).params(row.vehicleId(), row.pickupStoreId(), row.returnStoreId(), id, actorId).update();
+            }
+            db.sql("UPDATE vehicle SET current_store_id=? WHERE id=?").params(row.returnStoreId(), row.vehicleId()).update();
+            if (input.maintenance()) {
+                db.sql("UPDATE vehicle SET status='MAINTENANCE' WHERE id=?").param(row.vehicleId()).update();
+                db.sql("""
+                        UPDATE vehicle_status_history SET valid_to=GREATEST(NOW(3),valid_from + INTERVAL 1000 MICROSECOND)
+                        WHERE vehicle_id=? AND valid_to IS NULL
+                        """).param(row.vehicleId()).update();
+                db.sql("INSERT INTO vehicle_status_history(vehicle_id,status,valid_from) VALUES (?,'MAINTENANCE',NOW(3))")
+                        .param(row.vehicleId()).update();
+            }
             return orders.detail(id, actor, true);
         });
     }
@@ -101,20 +126,24 @@ public class HandoverService {
 
     private long insert(Row row, String kind, UserView actor, HandoverInput input) {
         db.sql("""
-                INSERT INTO handover(order_id,kind,operator_id,occurred_at,mileage_km,condition_note,model_snapshot)
-                VALUES (?,?,?,?,?,?,?)
+                INSERT INTO handover(order_id,kind,operator_id,occurred_at,mileage_km,condition_note,model_snapshot,store_id)
+                VALUES (?,?,?,?,?,?,?,?)
                 """).params(row.id(), kind, Long.parseLong(actor.id()), Timestamp.from(clock.instant()),
-                input.mileageKm(), input.condition().strip(), row.model()).update();
+                input.mileageKm(), input.condition().strip(), row.model(),
+                "OUT".equals(kind) ? row.pickupStoreId() : row.returnStoreId()).update();
         long handoverId = db.sql("SELECT LAST_INSERT_ID()").query(Long.class).single();
-        linkPhotos(handoverId, input.photoIds());
+        linkPhotos(handoverId, input.photoIds(), actor);
         return handoverId;
     }
 
     // 关联交接凭证照片：文件编号解析、存在性、用途 HANDOVER 与磁盘内容由 C 的文件服务统一校验。
-    private void linkPhotos(long handoverId, List<String> photoIds) {
+    private void linkPhotos(long handoverId, List<String> photoIds, UserView actor) {
         if (photoIds == null) throw new ResponseStatusException(BAD_REQUEST, "INVALID_PHOTO");
         for (String raw : photoIds) {
             long fileId = files.requireHandoverPhoto(raw);
+            if (actor.storeId() != null && db.sql("SELECT uploader_id FROM file_asset WHERE id=?")
+                    .param(fileId).query(Long.class).single() != Long.parseLong(actor.id()))
+                throw new ResponseStatusException(BAD_REQUEST, "INVALID_PHOTO");
             db.sql("""
                     INSERT IGNORE INTO handover_photo(handover_id,file_id) VALUES (?,?)
                     """).params(handoverId, fileId).update();
