@@ -23,6 +23,7 @@ const adminLinks = [
   ['业务工作台', '/admin'], ['审批任务', '/admin/tasks'], ['订单管理', '/admin/orders'],
   ['车辆管理', '/admin/vehicles'], ['计价规则', '/admin/pricing'],
   ['账号管理', '/admin/users'], ['资讯管理', '/admin/news'], ['图片上传', '/admin/files'],
+  ['经营大屏', '/admin/dashboard'],
 ]
 function isActive(path: string) {
   return route.path === path || (path !== '/admin' && route.path.startsWith(path + '/'))

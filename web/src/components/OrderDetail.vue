@@ -5,11 +5,15 @@ import { request } from '../api/client'
 import { labels, orderError, orderWriter, type Order, type State } from '../api/order'
 import { processFor, type Process } from '../api/workflow'
 import { vehicle, plus, type Vehicle } from '../api/vehicle'
+import { checkout, returnCar } from '../api/handover'
+import { settle } from '../api/settlement'
+import { events as loadEvents } from '../api/trace'
+import { uploadImage, loadAuthorizedPreview, uploadError } from '../api/file'
 import DriveIcon from './DriveIcon.vue'
 import CarPhoto from './CarPhoto.vue'
 import ApprovalFlow from './ApprovalFlow.vue'
 
-interface EventItem { seq:number, action:string, afterStatus:State, actorLabel:string, createdAt:string, reason?:string }
+interface EventItem { seq:number, action:string, afterStatus:string, actorLabel:string, createdAt:string, reason?:string }
 const actions: Record<string,string> = { SUBMIT:'提交预约', APPROVE:'审核通过', REJECT:'审核拒绝', EXPIRE:'预约过期',
   CANCEL:'取消预约', CHECKOUT:'办理出车', RETURN:'办理归还', SETTLE:'确认收款' }
 const props = defineProps<{ id: string, admin: boolean }>()
@@ -28,11 +32,18 @@ function showRecord() {
   records.value?.scrollIntoView({ block:'center' })
 }
 const reason = ref('')
+const mileageKm = ref<number>()
+const photoIds = ref<string[]>([])
+const previews = ref<{ id: string, url: string }[]>([])
+const photoError = ref('')
+const photoBusy = ref(false)
+const photoUrls = ref<Record<string,string>>({})
 const mode = ref('')
 const busy = ref(false)
 const error = ref('')
 const write = orderWriter()
-const modes: Record<string,string> = { APPROVE:'通过', REJECT:'拒绝', CANCEL:'取消预约' }
+const modes: Record<string,string> = { APPROVE:'通过', REJECT:'拒绝', CANCEL:'取消预约',
+  CHECKOUT:'办理出车', RETURN:'办理还车', SETTLE:'确认收款' }
 const steps = [
   { action:'SUBMIT', title:'提交预约', icon:'clipboard' },
   { action:'APPROVE', title:'管理员审批', icon:'person' },
@@ -51,7 +62,7 @@ const progress = computed(() => {
     const stopped = stop && step.action === stopAt
     const current = order.value && activeSteps[order.value.status] === step.action
     return {
-      title: stopped ? labels[stop.afterStatus] : step.title,
+      title: stopped ? statusLabel(stop.afterStatus) : step.title,
       time: stopped ? stop.createdAt : done?.createdAt,
       icon: stopped ? 'cross' : done ? 'tick' : step.icon,
       state: stopped ? 'stopped' : done ? 'done' : current ? 'current' : 'future',
@@ -75,6 +86,7 @@ const formatter = new Intl.DateTimeFormat('zh-CN', {
 })
 function dateTime(value:string) { return formatter.format(new Date(value)).replaceAll('/','-') }
 const money = (amount:string) => '¥' + amount.replace(/\B(?=(\d{3})+\.)/g, ',')
+const statusLabel = (status:string) => labels[status as State]
 const dayRates = computed(() => {
   const amounts = order.value?.quote.dailyAmounts ?? []
   const counts = new Map<string, number>()
@@ -82,6 +94,17 @@ const dayRates = computed(() => {
   return Array.from(counts, ([rate,count]) => money(rate) + ' × ' + count + ' 天').join(' + ')
 })
 function path() { return (props.admin ? '/admin' : '') + '/orders/' + props.id }
+watch(() => order.value?.receipts, async (receipts) => {
+  const map: Record<string,string> = {}
+  for (const receipt of receipts ?? []) {
+    for (const id of receipt.photoIds ?? []) {
+      if (!map[id]) {
+        try { map[id] = await loadAuthorizedPreview(id) } catch { /* 无权限或凭证已失效时不展示 */ }
+      }
+    }
+  }
+  photoUrls.value = map
+}, { immediate: true })
 watch(() => [props.id,props.admin], async (_,__,invalidate) => {
   let current = true
   invalidate(() => { current = false })
@@ -95,15 +118,48 @@ watch(() => [props.id,props.admin], async (_,__,invalidate) => {
     void vehicle(data.vehicleId).then(value => {
       if (current && value.model === data.model) car.value = value
     }).catch(() => {})
-    const [timeline,flow] = await Promise.all([request<EventItem[]>(path() + '/events'), props.admin ? processFor(props.id) : undefined])
+    const [timeline,flow] = await Promise.all([loadEvents(props.id, props.admin), props.admin ? processFor(props.id) : undefined])
     if (current) { order.value = data; process.value = flow; events.value = timeline }
   } catch (e) { if (current) error.value = orderError(e) }
 }, { immediate:true })
 
 function choose(action:string) {
   mode.value = action
-  reason.value = error.value = ''
+  reason.value = error.value = photoError.value = ''
+  mileageKm.value = undefined
+  previews.value.forEach(p => URL.revokeObjectURL(p.url))
+  photoIds.value = []
+  previews.value = []
   dialog.value?.showModal()
+}
+async function onPhotoPick(e: Event) {
+  const files = Array.from((e.target as HTMLInputElement).files ?? [])
+  if (!files.length) return
+  photoError.value = ''
+  photoBusy.value = true
+  try {
+    for (const file of files) {
+      const { id } = await uploadImage(file, 'HANDOVER')
+      photoIds.value.push(id)
+      previews.value.push({ id, url: await loadAuthorizedPreview(id) })
+    }
+  } catch (err) { photoError.value = uploadError(err) }
+  finally {
+    photoBusy.value = false
+    ;(e.target as HTMLInputElement).value = ''
+  }
+}
+function removePhoto(id: string) {
+  const target = previews.value.find(p => p.id === id)
+  if (target) URL.revokeObjectURL(target.url)
+  photoIds.value = photoIds.value.filter(x => x !== id)
+  previews.value = previews.value.filter(p => p.id !== id)
+}
+function disabled() {
+  if (photoBusy.value) return true
+  if (mode.value === 'APPROVE' || mode.value === 'SETTLE') return false
+  if (mode.value === 'CHECKOUT' || mode.value === 'RETURN') return mileageKm.value == null || !reason.value.trim()
+  return !reason.value.trim()
 }
 async function submit() {
   if (busy.value) return
@@ -112,7 +168,19 @@ async function submit() {
   try {
     const note = reason.value.trim()
     if (mode.value === 'CANCEL') await write(path() + '/cancel', { reason: note })
-    else await write(path() + '/decision', { decision:mode.value, reason:note || undefined })
+    else if (mode.value === 'CHECKOUT' || mode.value === 'RETURN') {
+      const input = {
+        mileageKm: Number(mileageKm.value),
+        condition: note,
+        photoIds: photoIds.value,
+      }
+      if (mode.value === 'CHECKOUT') await checkout(props.id, input)
+      else await returnCar(props.id, input)
+    } else if (mode.value === 'SETTLE') {
+      await settle(props.id)
+    } else {
+      await write(path() + '/decision', { decision:mode.value, reason:note || undefined })
+    }
     dialog.value?.close()
     emit('updated')
   } catch (e) { error.value = orderError(e) }
@@ -181,11 +249,11 @@ async function submit() {
         <ol class="timeline">
           <li v-for="e in events" :key="e.seq" :class="{ ended:['EXPIRE','CANCEL','REJECT'].includes(e.action) }">
             <span class="marker"><DriveIcon :name="['EXPIRE','CANCEL','REJECT'].includes(e.action) ? 'cross' : 'tick'" /></span>
-            <div><b>{{ actions[e.action] || labels[e.afterStatus] }}</b><span>{{ e.actorLabel }}</span>
+            <div><b>{{ actions[e.action] || statusLabel(e.afterStatus) }}</b><span>{{ e.actorLabel }}</span>
               <time :datetime="e.createdAt">{{ dateTime(e.createdAt) }}</time></div>
             <p v-if="e.action === 'SUBMIT'">提交租车预约，租期 {{ order.startDate }} 至 {{ order.endDate }}，租金 {{ money(order.total) }}</p>
             <p v-else-if="e.reason">{{ e.action === 'APPROVE' ? '审批意见' : '原因' }}　{{ e.reason }}</p>
-            <p v-else>订单状态更新为{{ labels[e.afterStatus] }}</p>
+            <p v-else>订单状态更新为{{ statusLabel(e.afterStatus) }}</p>
           </li>
           <li v-if="nextAction" class="next">
             <span class="marker" />
@@ -232,13 +300,32 @@ async function submit() {
         </div>
       </section>
 
-      <section v-if="['PENDING','APPROVED'].includes(order.status)" class="panel operations">
-        <button class="outline" @click="choose('CANCEL')"><DriveIcon name="close" />取消预约</button>
+      <section v-if="order.receipts?.length" class="panel receipts">
+        <h3><DriveIcon name="order" />交接凭证</h3>
+        <article v-for="r in order.receipts" :key="r.kind" class="receipt">
+          <div class="split">
+            <b>{{ r.kind === 'OUT' ? '出车交接' : '归还交接' }}</b>
+            <time>{{ dateTime(r.occurredAt) }}</time>
+          </div>
+          <p>里程 {{ r.mileageKm }} km　{{ r.condition }}</p>
+          <div v-if="r.photoIds?.length" class="thumbs">
+            <span v-for="id in r.photoIds" :key="id" class="thumb">
+              <img v-if="photoUrls[id]" :src="photoUrls[id]" alt="交接凭证" />
+            </span>
+          </div>
+        </article>
+      </section>
+
+      <section class="panel operations">
+        <button v-if="['PENDING','APPROVED'].includes(order.status)" class="outline" @click="choose('CANCEL')"><DriveIcon name="close" />取消预约</button>
         <template v-if="admin && order.status === 'PENDING'">
           <button class="danger" @click="choose('REJECT')">拒绝</button>
           <button class="go" @click="choose('APPROVE')"><DriveIcon name="check" />审核通过</button>
         </template>
-        <button v-else class="go" @click="showRecord"><DriveIcon name="order" />查看操作记录</button>
+        <button v-if="admin && order.status === 'APPROVED'" class="go" @click="choose('CHECKOUT')">办理出车</button>
+        <button v-if="admin && order.status === 'RENTING'" class="go" @click="choose('RETURN')">办理还车</button>
+        <button v-if="admin && order.status === 'RETURNED'" class="go" @click="choose('SETTLE')">确认收款</button>
+        <button class="soft" @click="showRecord"><DriveIcon name="order" />查看操作记录</button>
       </section>
     </div>
     <dialog v-if="process" ref="flowDialog" class="flow-modal" aria-label="审批轨迹">
@@ -250,13 +337,42 @@ async function submit() {
     <form @submit.prevent="submit">
       <div class="split"><h2>{{ modes[mode] }}</h2><button type="button" :disabled="busy" aria-label="关闭" @click="dialog?.close()">×</button></div>
       <p>{{ order?.model }}　{{ order?.startDate }} 至 {{ order?.endDate }}</p>
-      <label>{{ mode === 'APPROVE' ? '审核意见（选填）' : '原因（必填）' }}
-        <textarea v-model="reason" rows="3" maxlength="300" :disabled="busy" :required="mode !== 'APPROVE'" />
-      </label>
+      <template v-if="mode === 'CHECKOUT' || mode === 'RETURN'">
+        <label>里程表读数（km）
+          <input v-model.number="mileageKm" type="number" min="0" :disabled="busy" required />
+        </label>
+        <label>车况说明
+          <textarea v-model="reason" rows="3" maxlength="500" :disabled="busy" required />
+        </label>
+        <label>车况照片（可选，PNG / JPEG，不超过 5 MiB）
+          <input type="file" accept="image/jpeg,image/png" multiple :disabled="busy || photoBusy" @change="onPhotoPick" />
+        </label>
+        <div v-if="previews.length" class="thumbs">
+          <span v-for="p in previews" :key="p.id" class="thumb">
+            <img :src="p.url" alt="交接凭证" />
+            <button type="button" aria-label="删除照片" @click="removePhoto(p.id)">×</button>
+          </span>
+        </div>
+        <p v-if="photoError" role="alert" class="error">{{ photoError }}</p>
+      </template>
+      <template v-else-if="mode !== 'SETTLE'">
+        <label>{{ mode === 'APPROVE' ? '审核意见（选填）' : '原因（必填）' }}
+          <textarea v-model="reason" rows="3" maxlength="300" :disabled="busy" :required="mode !== 'APPROVE'" />
+        </label>
+      </template>
+      <p v-else>核对租金与补收金额后确认入账，入账后不可重复收款。</p>
       <p v-if="error" role="alert" class="error">{{ error }}</p>
-      <button class="go full" :disabled="busy || (mode !== 'APPROVE' && !reason.trim())">确认{{ modes[mode] }}</button>
+      <button class="go full" :disabled="busy || disabled()">确认{{ modes[mode] }}</button>
     </form>
   </dialog>
 </template>
 
 <style scoped src="../styles/order-detail.css"></style>
+<style scoped>
+.receipt + .receipt { margin-top: 14px; }
+.receipt p { margin-top: 4px; font-size: 14px; color: var(--muted); }
+.thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.thumb { position: relative; display: inline-block; }
+.thumb img { width: 72px; height: 72px; object-fit: cover; border-radius: 8px; }
+.thumb button { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; border: none; border-radius: 50%; background: var(--muted); color: #fff; line-height: 18px; cursor: pointer; }
+</style>
