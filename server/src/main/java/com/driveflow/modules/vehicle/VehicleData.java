@@ -16,6 +16,8 @@ public final class VehicleData {
     private VehicleData() {}
 
     public enum Status { DRAFT, LISTED, MAINTENANCE, OFFLINE }
+    public enum Energy { PETROL, HYBRID, EV }
+    public enum Gearbox { AUTO, MANUAL }
 
     public record Input(
             @NotBlank @Size(max = 16) String plateNo,
@@ -25,7 +27,20 @@ public final class VehicleData {
             @NotNull @Min(1) @Max(9) Integer seats,
             @NotNull @DecimalMin("0.01") @Digits(integer = 10, fraction = 2) BigDecimal dailyPrice,
             @NotNull List<@NotBlank String> imageIds,
-            @NotNull Status status, Long storeId) {}
+            @NotNull Status status, Long storeId,
+            Energy energy, Gearbox gearbox, @Min(0) @Max(2000) Integer luggageL) {
+        public Energy energyOrDefault() {
+            return energy == null ? Energy.PETROL : energy;
+        }
+
+        public Gearbox gearboxOrDefault() {
+            return gearbox == null ? Gearbox.AUTO : gearbox;
+        }
+
+        public int luggageOrDefault() {
+            return luggageL == null ? 0 : luggageL;
+        }
+    }
 
     public record Patch(
             @Size(max = 16) String plateNo,
@@ -35,13 +50,16 @@ public final class VehicleData {
             @Min(1) @Max(9) Integer seats,
             @DecimalMin("0.01") @Digits(integer = 10, fraction = 2) BigDecimal dailyPrice,
             List<@NotBlank String> imageIds,
-            Status status) {
+            Status status,
+            Energy energy, Gearbox gearbox, @Min(0) @Max(2000) Integer luggageL) {
         public boolean empty() {
             return plateNo == null && brand == null && model == null && category == null
-                    && seats == null && dailyPrice == null && imageIds == null && status == null;
+                    && seats == null && dailyPrice == null && imageIds == null && status == null
+                    && energy == null && gearbox == null && luggageL == null;
         }
     }
 
     public record AdminVehicle(String id, String plateNo, String brand, String model, String category,
-                               int seats, String dailyPrice, String status, long homeStoreId, long currentStoreId, List<String> imageIds) {}
+                               int seats, String dailyPrice, String status, long homeStoreId, long currentStoreId,
+                               String energy, String gearbox, int luggageL, List<String> imageIds) {}
 }

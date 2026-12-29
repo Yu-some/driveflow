@@ -69,6 +69,7 @@ class VehicleAdminTest {
         db.update("DELETE FROM vehicle_status_history WHERE vehicle_id IN (SELECT id FROM vehicle WHERE plate_no LIKE ?)", plates);
         db.update("DELETE FROM vehicle WHERE plate_no LIKE ?", plates);
         db.update("DELETE FROM file_asset WHERE uploader_id=?", Long.valueOf(admin.id()));
+        db.update("DELETE FROM protection_plan_version WHERE publisher_id=?", Long.valueOf(admin.id()));
         db.update("DELETE FROM pricing_version WHERE publisher_id=?", Long.valueOf(admin.id()));
         db.update("DELETE FROM user_account WHERE username LIKE ?", tag + "%");
     }
@@ -140,8 +141,7 @@ class VehicleAdminTest {
     }
 
     @Test
-    void duplicatePlateIsRejected() throws Exception {
-        listed("300.00");
+    void duplicatePlateIsRejected() throws Exception {        listed("300.00");
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("plateNo", tag);
         body.put("brand", "逐光");
@@ -286,5 +286,134 @@ class VehicleAdminTest {
         assertEquals("2331.00", repriced.total());
         assertNotEquals(quote.quoteFingerprint(), repriced.quoteFingerprint());
         assertEquals(quote.ruleVersion(), repriced.ruleVersion());
+    }
+
+    private long listedWith(String energy, String gearbox, int luggageL, String model) throws Exception {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("plateNo", tag + UUID.randomUUID().toString().substring(0, 4));
+        body.put("brand", "远山");
+        body.put("model", model);
+        body.put("category", "SUV");
+        body.put("seats", 5);
+        body.put("dailyPrice", "300.00");
+        body.put("status", "LISTED");
+        body.put("imageIds", List.of());
+        body.put("energy", energy);
+        body.put("gearbox", gearbox);
+        body.put("luggageL", luggageL);
+        var response = http.perform(post("/api/v1/admin/vehicles").with(as(admin))
+                        .contentType("application/json").content(json.writeValueAsBytes(body)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.energy").value(energy))
+                .andExpect(jsonPath("$.data.gearbox").value(gearbox))
+                .andExpect(jsonPath("$.data.luggageL").value(luggageL))
+                .andReturn().getResponse();
+        return json.readTree(response.getContentAsByteArray()).at("/data/id").asLong();
+    }
+
+    private void publishRule() throws Exception {
+        Map<String, Object> rule = new LinkedHashMap<>();
+        rule.put("weekendRate", 1.2);
+        rule.put("tiers", List.of(Map.of("minDays", 7, "rate", 0.90)));
+        rule.put("hourRate", 20);
+        rule.put("overdueHourRate", 20);
+        rule.put("graceMinutes", 30);
+        rule.put("prepMinutes", 30);
+        rule.put("prepFee", 20);
+        http.perform(put("/api/v1/admin/pricing-rules").with(as(admin)).contentType("application/json")
+                        .content(json.writeValueAsBytes(rule)))
+                .andExpect(status().isOk());
+    }
+
+    private long publishBasicPlan(String fee) throws Exception {
+        Map<String, Object> plan = new LinkedHashMap<>();
+        plan.put("code", "BASIC");
+        plan.put("name", "基础保障");
+        plan.put("dailyFee", new java.math.BigDecimal(fee));
+        plan.put("deductible", new java.math.BigDecimal("2000.00"));
+        plan.put("terms", "车损免赔 2,000 元，不含轮胎与内饰");
+        var response = http.perform(post("/api/v1/admin/protection-plans").with(as(admin))
+                        .contentType("application/json").content(json.writeValueAsBytes(plan)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.status").value("ACTIVE"))
+                .andReturn().getResponse();
+        return json.readTree(response.getContentAsByteArray()).at("/data/id").asLong();
+    }
+
+    @Test
+    void catalogFiltersEnergyAndLuggageWithTripTotal() throws Exception {
+        publishRule();
+        String model = "问界 M5 " + tag;
+        long first = listedWith("EV", "AUTO", 520, model);
+        listedWith("EV", "AUTO", 520, model);
+        long petrol = listedWith("PETROL", "MANUAL", 300, model);
+
+        LocalDate start = availability.today().plusDays(1);
+        String query = "?startDate=" + start + "&endDate=" + start.plusDays(2) + "&pickupStoreId=1&size=100";
+        http.perform(get("/api/v1/vehicles" + query + "&energy=EV&minLuggage=500").with(as(driver)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[?(@.id=='" + first + "')].energy").value(
+                        org.hamcrest.Matchers.hasItem("EV")))
+                .andExpect(jsonPath("$.data.items[?(@.id=='" + first + "')].totalPrice").isNotEmpty())
+                .andExpect(jsonPath("$.data.items[?(@.id=='" + first + "')].sameModelCount").value(
+                        org.hamcrest.Matchers.hasItem(2)))
+                .andExpect(jsonPath("$.data.items[?(@.id=='" + petrol + "')]").isEmpty());
+
+        http.perform(get("/api/v1/vehicles?energy=STEAM").with(as(driver))).andExpect(status().isBadRequest());
+        http.perform(get("/api/v1/vehicles?minSeats=10").with(as(driver))).andExpect(status().isBadRequest());
+        http.perform(get("/api/v1/vehicles?minLuggage=2001").with(as(driver))).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void protectionPlanAddsDailyFeeAndStopsForNewQuotes() throws Exception {
+        Map<String, Object> rule = new LinkedHashMap<>();
+        rule.put("weekendRate", 1.2);
+        rule.put("tiers", List.of(Map.of("minDays", 7, "rate", 0.90), Map.of("minDays", 3, "rate", 0.95)));
+        rule.put("hourRate", 20);
+        rule.put("overdueHourRate", 20);
+        rule.put("graceMinutes", 30);
+        rule.put("prepMinutes", 30);
+        rule.put("prepFee", 20);
+        http.perform(put("/api/v1/admin/pricing-rules").with(as(admin)).contentType("application/json")
+                        .content(json.writeValueAsBytes(rule)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.graceMinutes").value(30));
+
+        long car = listed("300.00");
+        long plan = publishBasicPlan("30.00");
+        LocalDate start = availability.today().with(TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY));
+
+        Map<String, Object> dates = new LinkedHashMap<>();
+        dates.put("vehicleId", String.valueOf(car));
+        dates.put("startDate", start.toString());
+        dates.put("endDate", start.plusDays(7).toString());
+        String plain = http.perform(post("/api/v1/quotes").with(as(driver)).contentType("application/json")
+                        .content(json.writeValueAsBytes(dates)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value("1998.00"))
+                .andReturn().getResponse().getContentAsString();
+
+        dates.put("protectionPlanId", plan);
+        String insured = http.perform(post("/api/v1/pricing/quotes").with(as(driver)).contentType("application/json")
+                        .content(json.writeValueAsBytes(dates)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value("2208.00"))
+                .andExpect(jsonPath("$.data.payable").value("2208.00"))
+                .andExpect(jsonPath("$.data.protectionPlan").value("基础保障"))
+                .andExpect(jsonPath("$.data.items[?(@.code=='PROTECTION')].amount")
+                        .value(org.hamcrest.Matchers.hasItem("210.00")))
+                .andReturn().getResponse().getContentAsString();
+        assertNotEquals(json.readTree(plain).at("/data/quoteFingerprint").asText(),
+                json.readTree(insured).at("/data/quoteFingerprint").asText());
+
+        http.perform(post("/api/v1/admin/protection-plans/" + plan + "/retire").with(as(admin)))
+                .andExpect(status().isOk());
+        http.perform(post("/api/v1/pricing/quotes").with(as(driver)).contentType("application/json")
+                        .content(json.writeValueAsBytes(dates)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_PROTECTION_PLAN"));
+
+        http.perform(post("/api/v1/admin/protection-plans").with(as(driver)).contentType("application/json")
+                        .content("{\"code\":\"BASIC\",\"name\":\"基础保障\",\"dailyFee\":30,\"deductible\":2000,\"terms\":\"示例\"}"))
+                .andExpect(status().isForbidden());
     }
 }

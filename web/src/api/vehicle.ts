@@ -8,6 +8,11 @@ export interface Vehicle {
   brand: string
   seats: number
   dailyPrice: string
+  energy: string
+  gearbox: string
+  luggageL: number
+  totalPrice?: string | null
+  sameModelCount?: number | null
   imageIds: string[]
 }
 export interface Day { date: string, available: boolean }
@@ -15,6 +20,10 @@ export interface Day { date: string, available: boolean }
 export const today = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
 export const plus = (day: string, n: number) => new Date(Date.parse(day) + n * 86400000).toISOString().slice(0, 10)
 export const categories = ['全部车型', '经济型', '舒适型', 'SUV', '商务型', '新能源']
+export const energies = [['PETROL', '燃油'], ['HYBRID', '混动'], ['EV', '纯电']] as const
+export const gearboxes = [['AUTO', '自动挡'], ['MANUAL', '手动挡']] as const
+export const energyLabel = (value?: string) => energies.find(([code]) => code === value)?.[1] || '燃油'
+export const gearboxLabel = (value?: string) => gearboxes.find(([code]) => code === value)?.[1] || '自动挡'
 export const samples: Record<string, [number,string]> = {
   '青屿 S7': [0,'1.5T'], '逐光 E5': [1,'2.0T'], '远川 X9': [2,'2.0T'],
   '白沙 03': [3,'1.2T'], '微澜 GT': [4,'纯电'], '林境 R6': [5,'混动'],
@@ -27,10 +36,29 @@ export function calendar(id: string, start: string, trip: { pickupStoreId?: numb
   return request<Day[]>('/vehicles/' + encodeURIComponent(id) + '/calendar?' + query)
 }
 
-export async function fleet(startDate: string, endDate: string, pickupStoreId: string, returnStoreId: string) {
+export interface FleetQuery {
+  startDate: string
+  endDate: string
+  pickupStoreId: string
+  returnStoreId: string
+  energy?: string
+  gearbox?: string
+  minSeats?: number
+  minLuggage?: number
+}
+
+export async function fleet(query: FleetQuery) {
   const cars: Vehicle[] = []
   for (let page = 1; ; page++) {
-    const params = new URLSearchParams({ startDate, endDate, pickupStoreId, returnStoreId, size: '100', page: String(page) })
+    const params = new URLSearchParams({
+      startDate: query.startDate, endDate: query.endDate,
+      pickupStoreId: query.pickupStoreId, returnStoreId: query.returnStoreId,
+      size: '100', page: String(page),
+    })
+    if (query.energy) params.set('energy', query.energy)
+    if (query.gearbox) params.set('gearbox', query.gearbox)
+    if (query.minSeats) params.set('minSeats', String(query.minSeats))
+    if (query.minLuggage) params.set('minLuggage', String(query.minLuggage))
     const batch = await request<Page<Vehicle>>('/vehicles?' + params)
     cars.push(...batch.items)
     if (cars.length >= batch.total || !batch.items.length) return cars
@@ -56,6 +84,9 @@ export interface VehicleInput {
   seats: number
   dailyPrice: string
   status: string
+  energy: string
+  gearbox: string
+  luggageL: number
   imageIds: string[]
 }
 
@@ -79,9 +110,11 @@ export function vehicleError(error: unknown) {
     INVALID_IMAGE: '车图编号不可用，请重新关联。',
     VEHICLE_NOT_FOUND: '车辆不存在，请刷新列表。',
     EMPTY_PATCH: '请至少修改一项内容。',
-    INVALID_RULE: '计价规则不合法，请检查周末系数与折扣档位。',
+    INVALID_RULE: '计价规则不合法，请检查周末系数、折扣档位与时分参数。',
     PRICING_UNAVAILABLE: '尚未发布计价规则。',
     INVALID_FILTER: '筛选条件不正确。',
+    INVALID_PROTECTION_PLAN: '所选保障方案已停用，请重新选择。',
+    PLAN_NOT_ACTIVE: '该方案版本已停用，请刷新列表。',
     HTTP_400: '请求格式或参数不正确。',
   }
   return messages[error.code] || error.message

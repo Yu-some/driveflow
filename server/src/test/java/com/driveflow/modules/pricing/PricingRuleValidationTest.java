@@ -1,18 +1,26 @@
 package com.driveflow.modules.pricing;
 
+import com.driveflow.modules.pricing.BookingPricing.Plan;
+import com.driveflow.modules.pricing.BookingPricing.Rate;
 import com.driveflow.modules.pricing.BookingPricing.Tier;
+import com.driveflow.modules.pricing.BookingPricing.Vehicle;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.Arrays;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class PricingRuleValidationTest {
     private static void rejected(BigDecimal weekend, List<Tier> tiers) {
-        var blocked = assertThrows(ResponseStatusException.class,
-                () -> PricingRules.validated(new PricingRules.Input(weekend, tiers)));
+        rejected(new PricingRules.Input(weekend, tiers));
+    }
+
+    private static void rejected(PricingRules.Input input) {
+        var blocked = assertThrows(ResponseStatusException.class, () -> PricingRules.validated(input));
         assertEquals(400, blocked.getStatusCode().value());
         assertEquals("INVALID_RULE", blocked.getReason());
     }
@@ -21,16 +29,44 @@ class PricingRuleValidationTest {
         return new Tier(days, new BigDecimal(rate));
     }
 
+    private static Rate rate(String weekend, Tier... tiers) {
+        return new Rate(3, new BigDecimal(weekend), tiers, new BigDecimal("20.00"), new BigDecimal("20.00"), 30, 30,
+                new BigDecimal("20.00"));
+    }
+
+    private static Vehicle car(String dailyPrice) {
+        return new Vehicle(101, "津A00001", "远山", "青屿 S7", new BigDecimal(dailyPrice), "LISTED");
+    }
+
+    private static Plan plan(String fee) {
+        return new Plan(9, "BASIC", "基础保障", new BigDecimal(fee), new BigDecimal("2000.00"), "车损免赔 2,000 元");
+    }
+
+    private static BigDecimal sum(BookingPricing.Quote quote) {
+        return quote.items().stream().map(item -> new BigDecimal(item.amount()))
+                .reduce(BigDecimal.ZERO, BigDecimal::add).setScale(2);
+    }
+
     @Test
     void keepsHitTierOnlyAndOrdersByMinimumDays() {
-        var tiers = PricingRules.validated(new PricingRules.Input(new BigDecimal("1.20"),
+        var rate = PricingRules.validated(new PricingRules.Input(new BigDecimal("1.20"),
                 List.of(tier(30, "0.80"), tier(3, "0.95"), tier(7, "0.90"))));
-        assertEquals(List.of(3, 7, 30), List.of(tiers[0].minDays(), tiers[1].minDays(), tiers[2].minDays()));
+        assertEquals(List.of(3, 7, 30), Arrays.stream(rate.tiers()).map(Tier::minDays).toList());
     }
 
     @Test
     void acceptsNoTierAtAll() {
-        assertEquals(0, PricingRules.validated(new PricingRules.Input(new BigDecimal("1"), List.of())).length);
+        assertEquals(0, PricingRules.validated(new PricingRules.Input(new BigDecimal("1"), List.of())).tiers().length);
+    }
+
+    @Test
+    void fillsTimeOfDayDefaultsForOldClients() {
+        var rate = PricingRules.validated(new PricingRules.Input(new BigDecimal("1.20"), List.of(tier(7, "0.90"))));
+        assertEquals(new BigDecimal("20.00"), rate.hourRate());
+        assertEquals(new BigDecimal("20.00"), rate.overdueHourRate());
+        assertEquals(30, rate.graceMinutes());
+        assertEquals(30, rate.prepMinutes());
+        assertEquals(new BigDecimal("20.00"), rate.prepFee());
     }
 
     @Test
@@ -57,5 +93,77 @@ class PricingRuleValidationTest {
     void rejectsMissingFields() {
         rejected(null, List.of(tier(7, "0.90")));
         rejected(new BigDecimal("1.2"), null);
+    }
+
+    @Test
+    void rejectsInvalidTimeOfDayParameters() {
+        rejected(new PricingRules.Input(new BigDecimal("1.2"), List.of(), BigDecimal.ZERO, null, null, null, null));
+        rejected(new PricingRules.Input(new BigDecimal("1.2"), List.of(), null, new BigDecimal("-1"), null, null, null));
+        rejected(new PricingRules.Input(new BigDecimal("1.2"), List.of(), new BigDecimal("1.001"), null, null, null, null));
+        rejected(new PricingRules.Input(new BigDecimal("1.2"), List.of(), null, null, -1, null, null));
+        rejected(new PricingRules.Input(new BigDecimal("1.2"), List.of(), null, null, null, 1441, null));
+        rejected(new PricingRules.Input(new BigDecimal("1.2"), List.of(), null, null, null, null, new BigDecimal("-0.01")));
+    }
+
+    @Test
+    void sevenDaysAcrossWeekendKeepsOldTotal() {
+        var start = LocalDate.of(2026, 6, 1);
+        var quote = BookingPricing.calculate(car("300.00"), start, start.plusDays(7),
+                rate("1.20", tier(3, "0.95"), tier(7, "0.90")), null, 1, 1, new BigDecimal("0.00"));
+        assertEquals("2220.00", quote.subtotal());
+        assertEquals("222.00", quote.discount());
+        assertEquals("1998.00", quote.total());
+        assertEquals("1998.00", quote.payable());
+        assertEquals(3, quote.items().size());
+        assertEquals(sum(quote).toPlainString(), quote.payable());
+    }
+
+    @Test
+    void weekendOnlyTripUsesWeekendRate() {
+        var friday = LocalDate.of(2026, 6, 5);
+        var quote = BookingPricing.calculate(car("300.00"), friday, friday.plusDays(3),
+                rate("1.20", tier(3, "0.95")), null, 1, 1, new BigDecimal("0.00"));
+        assertEquals("1020.00", quote.subtotal());
+        assertEquals("969.00", quote.total());
+        assertEquals(sum(quote).toPlainString(), quote.payable());
+    }
+
+    @Test
+    void protectionIsChargedPerDayAndExcludedFromDiscount() {
+        var monday = LocalDate.of(2026, 6, 1);
+        var withPlan = BookingPricing.calculate(car("300.00"), monday, monday.plusDays(4),
+                rate("1.20", tier(3, "0.95")), plan("30.00"), 1, 1, new BigDecimal("0.00"));
+        assertEquals("1200.00", withPlan.subtotal());
+        assertEquals("60.00", withPlan.discount());
+        assertEquals("120.00", withPlan.items().stream()
+                .filter(item -> item.code().equals("PROTECTION")).findFirst().orElseThrow().amount());
+        assertEquals("1260.00", withPlan.payable());
+        assertEquals("基础保障", withPlan.protectionPlan());
+        assertEquals("车损免赔 2,000 元", withPlan.protectionTerms());
+        assertEquals(sum(withPlan).toPlainString(), withPlan.payable());
+
+        var without = BookingPricing.calculate(car("300.00"), monday, monday.plusDays(4),
+                rate("1.20", tier(3, "0.95")), null, 1, 1, new BigDecimal("0.00"));
+        assertEquals("1140.00", without.total());
+        assertNotEquals(without.quoteFingerprint(), withPlan.quoteFingerprint());
+    }
+
+    @Test
+    void relocationIsAddedOnceAfterDiscount() {
+        var monday = LocalDate.of(2026, 6, 1);
+        var quote = BookingPricing.calculate(car("300.00"), monday, monday.plusDays(4),
+                rate("1.20", tier(3, "0.95")), null, 1, 4, new BigDecimal("200.00"));
+        assertEquals("1340.00", quote.total());
+        assertEquals("200.00", quote.relocationFee());
+        assertEquals(1, quote.items().stream().filter(item -> item.code().equals("RELOCATION")).count());
+        assertEquals(sum(quote).toPlainString(), quote.payable());
+    }
+
+    @Test
+    void dailyAmountsKeepPerDayOrder() {
+        var saturday = LocalDate.of(2026, 6, 6);
+        var quote = BookingPricing.calculate(car("180.00"), saturday, saturday.plusDays(3),
+                rate("1.20"), null, 1, 1, new BigDecimal("0.00"));
+        assertEquals(List.of("216.00", "216.00", "180.00"), quote.dailyAmounts());
     }
 }
