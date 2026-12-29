@@ -154,6 +154,10 @@ PR #47 随后被合入 main，B 的 PR #50 也合入（main 到 `2c6e389`）。�
 
 ## 2026-12-29 晚 C1/C2/C3 收尾补齐
 
-用户要求把上一轮清单中 C 能独立写的内容补齐、缺依赖的先告知。AI 从 `origin/main`（`e5d19c2`）建 `feat/c-message-trip-followup`：C1 新增总部账号列表的资格摘要接口 `GET /admin/driver-license-statuses` 和 `UserLicenseBrief`，UsersView 增加驾驶资格/有效期/即将到期提示，RegisterView 补充虚构测试样证提示；C2 新增 V16 `order_reminder`、`OrderReminderService`/`OrderReminderJob`（24 小时内到期/已逾期两类提醒，按 order_id+order_version+kind 去重，续租改单版本递增后重算），在 `PaymentService.pay`/`retry`/`refundOnClosed` 与实际由 `OrderService` 调用的 `OrderPaymentPort.refundOnClosed` 写付款成功、退款/解冻事件和站内信，并补 OrderDetail 时间线标签；TripView 按 timeModel 区分时分/自然日截止、显示地址和取还指引、增加地图导航与跳转订单详情办理续租改约的入口；C3 在 OrderAfterSalesPanel 展示取还车门店通用指引。
+用户要求把上一轮清单中 C 能独立写的内容补齐、缺依赖的先告知。AI 从 `origin/main`（`e5d19c2`）建 `feat/c-message-trip-followup`：C1 新增总部账号列表的资格摘要接口 `GET /admin/driver-license-statuses` 和 `UserLicenseBrief`，UsersView 增加驾驶资格/有效期/即将到期提示，RegisterView 补充虚构测试样证提示；C2 新增 `order_reminder`（原 V16，按号段顺延为 V25）、`OrderReminderService`/`OrderReminderJob`（24 小时内到期/已逾期两类提醒，按 order_id+order_version+kind 去重，续租改单版本递增后重算），在 `PaymentService.pay`/`retry`/`refundOnClosed` 与实际由 `OrderService` 调用的 `OrderPaymentPort.refundOnClosed` 写付款成功、退款/解冻事件和站内信，并补 OrderDetail 时间线标签；TripView 按 timeModel 区分时分/自然日截止、显示地址和取还指引、增加地图导航与跳转订单详情办理续租改约的入口；C3 在 OrderAfterSalesPanel 展示取还车门店通用指引。
 
-验证：新增 `versionedRemindersSendOncePerOrderVersionAndKind` 与 `paymentAndRefundSuccessCreateSingleInboxMessages`，`DriverLicenseIntegrationTest` 补资格摘要及门店账号 403 断言；定向 `MessagePushIntegrationTest` 4 项、`DriverLicenseIntegrationTest` 2 项通过；清空 `driveflow_test` 后全量 **147 项通过，0 失败/错误/跳过**，Flyway V1–V16 共 16 个迁移应用到 v16；前端 `vue-tsc --noEmit`、ESLint、Vite production build 通过。未做浏览器人工验收。仍缺 A 的订单券接入、A 在续租/改单生效入口调用驾驶资格（续租跨过期重校验）。所有改动、测试命令与缺项见 [C 实施记录](../05-系统测试报告/C-租车升级-C1驾驶资格实施记录.md) 的「C 收尾补齐」一节。
+验证：新增 `versionedRemindersSendOncePerOrderVersionAndKind` 与 `paymentAndRefundSuccessCreateSingleInboxMessages`，`DriverLicenseIntegrationTest` 补资格摘要及门店账号 403 断言；定向 `MessagePushIntegrationTest` 4 项、`DriverLicenseIntegrationTest` 2 项通过；清空 `driveflow_test` 后全量 **147 项通过，0 失败/错误/跳过**；前端 `vue-tsc --noEmit`、ESLint、Vite production build 通过。未做浏览器人工验收。仍缺 A 的订单券接入、A 在续租/改单生效入口调用驾驶资格（续租跨过期重校验）。所有改动、测试命令与缺项见 [C 实施记录](../05-系统测试报告/C-租车升级-C1驾驶资格实施记录.md) 的「C 收尾补齐」一节。
+
+## 2026-12-29 迁移号段纠正
+
+团队划定后续迁移号段：A V16–V19、B V20–V23、C V24–V27、D V28–V31。A 的跟进分支已有 `V16__order_coupon.sql`，与本轮已合入的 C `V16__order_reminders.sql` 冲突；AI 按号段把 C 的到期提醒迁移改名为 `V25__order_reminders.sql`（C 的消息/通知号段），同步修改数据字典与 C 实施记录中的 V16 引用。已应用过旧 V16 提醒迁移的本地测试库需重建/修复 Flyway 历史；CI 空库不受影响。
