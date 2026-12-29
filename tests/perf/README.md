@@ -4,6 +4,41 @@
 
 [验收数据及截图](../../docs/05-系统测试报告/M04-预约审批验收.md) · [测试计划](../../docs/05-系统测试报告/测试计划与用例.md) · [环境准备](../../deploy/README.md)
 
+## 多门店事务与专项实验
+
+在隔离 MySQL 上执行 `RUN_MYSQL_TESTS=true`、`mvn -B verify`。`OrderIntegrationTest` 核对同车抢订、审批与过期，`DModuleIntegrationTest` 从订单、车辆、流转、凭证和收款表核对 P09 的同车竞争、重复请求及故障回滚。集成测试使用专用 `driveflow_test`。
+
+P08、P10 使用另一个启用演示数据的 `driveflow_perf_a`。按[历史订单实验](历史订单实验.md)设置 `DB_NAME`、数据库和演示账号环境变量。P08 与 P10 在同一台机器上串行执行。
+
+```sh
+node tests/perf/multistore.mjs seed
+node tests/perf/multistore.mjs p08
+node tests/perf/multistore.mjs p10
+```
+
+`seed` 生成 100 家门店、1,000 辆车、100,000 笔历史还车预约和 202 张独立在租单。P08 同步放行 200 个实际登录会话竞争最后一位，逐轮核对响应、占位和事件。普通提交、改约、撤销、通过和拒绝分别预热 30 秒、采样 120 秒，做 3 轮。P10 运行 100 个分角色会话并采样 30 分钟，按分钟记录资源和锁等待，结束后核对门店覆盖、重新登录、库存及占位。加 `--smoke` 可做短轮预演。汇总和逐请求耗时保存在忽略目录 `server/target/perf`。
+
+P08 中断后，在同一应用版本、隔离快照、连接池和数据库配置上可以指定 `--from-round=1 --from-case=approve`，从首轮审批阶段继续。保留此前已经完整采样且落库通过的阶段报告。客户端超时仍计入原样本错误率，后续轮次准备前从订单详情重新读取预约状态。
+
+NFR43 使用同一隔离 MySQL 实例中的两个空库 `driveflow_restore_source_a` 和 `driveflow_restore_a`。数据库账号需有这两个测试库的建表和读写权限。指定 `MYSQL`、`MYSQLDUMP`、`DB_PORT`、`DB_USER`、`DB_PASSWORD`、`JWT_SECRET`、两个演示密码和 `JAVA`，提前打包后端，从仓库根目录运行以下命令。
+
+```sh
+node tests/perf/paired-recovery.mjs
+```
+
+脚本只启动并停止这次演练的两个本机应用进程，默认端口 18189 与 18190。先经真实 API 创建待办、结算和上传凭证，再停源应用，将数据库和文件配对备份。计时从导入开始，到恢复后成功登录、打开原待办并回读照片结束。备份、日志和脱敏报告保存在 `server/target/perf`，两库及文件目录保留供复核。再次演练前准备两个空库。
+
+## P01 优化前后复跑
+
+针对 [PR #22](https://github.com/Yu-some/driveflow/pull/22)，分别打包 `cd18c21` 和 `55c3233`，在同一机器、同一份单店最大档快照上逐个启动测量，保持应用配置、日期、客户端和并发档位一致。脚本从本分支执行，通过 `PERF_PORT` 指向被测应用。每版从同一快照开始，`PERF_OUT` 指向不同报告目录。
+
+```sh
+node tests/perf/capacity.mjs P01
+node tests/perf/writes.mjs book 50 1
+```
+
+第一条逐项测车辆检索、日历、试算和本人订单，每档三轮。第二条单独测正常下单，执行 50、100 并发，各三轮，末尾按响应编号逐笔核对订单、事件及待办。每个下单轮次前恢复同一快照并使用对应档位和轮次参数。两版按相同的接口、档位、轮次对齐平均耗时、P90、TPS、技术错误率及业务核对。
+
 ## 准备
 
 1. 使用 JDK 21、Node 22.12+、MySQL 8.4 客户端、Apache JMeter 5.6.3。设置 `JAVA_HOME`、`JMETER_HOME`，如果 mysql 不在 PATH，把 `MYSQL` 指向客户端可执行文件。

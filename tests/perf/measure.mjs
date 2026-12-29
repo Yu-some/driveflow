@@ -7,7 +7,7 @@ import { join } from 'node:path'
 const limits = {vehicles:500, calendar:500, quotes:300, orders:500, events:500,
   book:1000, APPROVE:1000, REJECT:1000, login:1000}
 
-export function summarize(label, samples, seconds) {
+export function summarize(label, samples, seconds, limit=limits[label]) {
   const good=samples.filter(s=>!s.error).map(s=>s.ms).sort((a,b)=>a-b)
   const n=samples.length, success=good.length
   const technical=samples.filter(s=>s.technical).length
@@ -16,8 +16,8 @@ export function summarize(label, samples, seconds) {
   const round=x=>Number(x.toFixed(3))
   return {label,n,success,mean:success?round(good.reduce((s,x)=>s+x,0)/success):null,
     p90:success?round(p90):null,tps:round(n/seconds),successTps:round(success/seconds),
-    technical,business,errorPct:n?round(100*technical/n):null,limit:limits[label],
-    pass:success>0 && p90<=limits[label] && technical/n<.01 && business===0}
+    technical,business,errorPct:n?round(100*technical/n):null,limit,
+    pass:success>0 && (limit===null || p90<=limit) && technical/n<.01 && business===0}
 }
 
 export const smoke=process.argv.includes('--smoke')

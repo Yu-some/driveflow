@@ -22,6 +22,7 @@ import org.flowable.engine.HistoryService;
 import org.flowable.engine.RuntimeService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -34,6 +35,7 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.nio.file.Files;
@@ -43,6 +45,9 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static com.driveflow.modules.order.OrderStatus.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -77,6 +82,7 @@ class DModuleIntegrationTest {
     @Autowired RuntimeService runtime;
     @Autowired HistoryService history;
     @MockitoSpyBean Availability calendar;
+    @Autowired TransactionTemplate tx;
     @Autowired MockMvc http;
     @Autowired ObjectMapper json;
 
@@ -292,7 +298,19 @@ class DModuleIntegrationTest {
         assertEquals("2048.00", settlements.settle(branch, id, UUID.randomUUID()).paidAmount());
         assertEquals(2, db.queryForObject("SELECT current_store_id FROM vehicle WHERE id=?", Integer.class, car));
         assertEquals(1, count("vehicle_transfer WHERE vehicle_id=?", car));
-        assertNotNull(stores.network(branch).data());
+        var branchStats = json.valueToTree(stores.network(branch).data()).path("branches");
+        assertEquals(1, branchStats.size());
+        var localStats = branchStats.get(0);
+        assertEquals(2L, localStats.path("id").asLong());
+        var bookedRevenue = db.queryForObject("""
+                SELECT SUM(p.paid_amount) FROM settlement p JOIN rental_order o ON o.id=p.order_id
+                WHERE o.return_store_id=2
+                """, BigDecimal.class);
+        assertEquals(0, bookedRevenue.compareTo(localStats.path("revenue").decimalValue()));
+        assertEquals(count("vehicle_transfer WHERE order_id IS NOT NULL AND to_store_id=?", 2),
+                localStats.path("crossReturns").asInt());
+        var networkStats = json.valueToTree(stores.network(admin).data()).path("branches");
+        assertTrue(networkStats.valueStream().anyMatch(row -> row.equals(localStats)));
         assertNotNull(stores.stores().data());
     }
 
@@ -361,6 +379,124 @@ class DModuleIntegrationTest {
 
     private int count(String sql, long id) {
         return db.queryForObject("SELECT COUNT(*) FROM " + sql, Integer.class, id);
+    }
+
+    private List<String> compete(Runnable first, Runnable second) throws Exception {
+        var barrier = new CyclicBarrier(2);
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            var results = List.of(first, second).stream().map(action -> pool.submit(() -> {
+                barrier.await(5, TimeUnit.SECONDS);
+                try {
+                    action.run();
+                    return "OK";
+                } catch (ResponseStatusException failure) {
+                    assertEquals(409, failure.getStatusCode().value());
+                    return failure.getReason();
+                }
+            })).toList();
+            return List.of(results.get(0).get(30, TimeUnit.SECONDS), results.get(1).get(30, TimeUnit.SECONDS));
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private long currentStore() {
+        return db.queryForObject("SELECT current_store_id FROM vehicle WHERE id=?", Long.class, car);
+    }
+
+    @RepeatedTest(3)
+    void transferConfirmationAndBookingAgreeOnTheCurrentStore() throws Exception {
+        stores.submit(admin, new StoreController.Move(car, 2));
+        long transfer = db.queryForObject("SELECT id FROM vehicle_transfer WHERE vehicle_id=?", Long.class, car);
+        var local = new Booking(booking.vehicleId(), booking.startDate(), booking.endDate(), booking.quoteFingerprint(), 1L, 1L);
+        var results = compete(() -> stores.review(admin, transfer, new StoreController.Decision(true)),
+                () -> orders.book(driver, UUID.randomUUID(), local));
+        assertTrue(List.of(List.of("OK", "VEHICLE_UNAVAILABLE"), List.of("TRANSFER_CONFLICT", "OK")).contains(results));
+        assertEquals(results.get(0).equals("OK") ? 2L : 1L, currentStore());
+        assertEquals(results.get(0).equals("OK") ? 0 : 1, count("rental_order WHERE vehicle_id=?", car));
+        assertEquals(results.get(0).equals("OK") ? 1 : 0, count("vehicle_transfer WHERE status='COMPLETED' AND vehicle_id=?", car));
+    }
+
+    @RepeatedTest(3)
+    void returnAndDestinationBookingAgreeOnTheActualArrival() throws Exception {
+        var start = booking.endDate();
+        var destination = new Dates(booking.vehicleId(), start, start.plusDays(1), 2L, 2L);
+        db.update("UPDATE vehicle SET current_store_id=2 WHERE id=?", car);
+        var destinationKey = orders.quote(destination).quoteFingerprint();
+        db.update("UPDATE vehicle SET current_store_id=1 WHERE id=?", car);
+        long id = rent(2);
+        var target = new Booking(destination.vehicleId(), start, destination.endDate(), destinationKey, 2L, 2L);
+        var input = new HandoverInput(150, "正常", List.of());
+        var results = compete(() -> handovers.returnCar(admin, id, UUID.randomUUID(), input),
+                () -> orders.book(other, UUID.randomUUID(), target));
+        assertEquals("OK", results.get(0));
+        assertTrue(List.of("OK", "VEHICLE_UNAVAILABLE").contains(results.get(1)));
+        assertEquals(2L, currentStore());
+        assertEquals(results.get(1).equals("OK") ? 1 : 0,
+                count("rental_order WHERE pickup_store_id=2 AND vehicle_id=?", car));
+        assertEquals(1, count("handover WHERE kind='IN' AND order_id=?", id));
+        assertEquals(1, count("vehicle_transfer WHERE order_id=?", id));
+    }
+
+    @RepeatedTest(3)
+    void distinctReturnCommandsMoveTheVehicleOnlyOnce() throws Exception {
+        long id = rent(2);
+        var input = new HandoverInput(150, "正常", List.of());
+        var results = compete(() -> handovers.returnCar(admin, id, UUID.randomUUID(), input),
+                () -> handovers.returnCar(admin, id, UUID.randomUUID(), input));
+        assertEquals(List.of("INVALID_STATE", "OK"), results.stream().sorted().toList());
+        assertEquals(2L, currentStore());
+        assertEquals(1, count("handover WHERE kind='IN' AND order_id=?", id));
+        assertEquals(1, count("vehicle_transfer WHERE order_id=?", id));
+    }
+
+    @Test
+    void sameReturnKeyReplaysAndIndependentSettlementRequestsChargeOnce() throws Exception {
+        long id = rent(2);
+        var key = UUID.randomUUID();
+        var input = new HandoverInput(150, "正常", List.of());
+        assertEquals(List.of("OK", "OK"), compete(() -> handovers.returnCar(admin, id, key, input),
+                () -> handovers.returnCar(admin, id, key, input)));
+        assertEquals(RETURNED, handovers.returnCar(admin, id, key, input).status());
+        assertEquals("KEY_REUSED", assertThrows(ResponseStatusException.class, () -> handovers.returnCar(admin, id,
+                key, new HandoverInput(151, "正常", List.of()))).getReason());
+        assertEquals(List.of("INVALID_STATE", "OK"), compete(() -> settlements.settle(admin, id, UUID.randomUUID()),
+                () -> settlements.settle(admin, id, UUID.randomUUID())).stream().sorted().toList());
+        assertEquals(1, count("handover WHERE kind='IN' AND order_id=?", id));
+        assertEquals(1, count("vehicle_transfer WHERE order_id=?", id));
+        assertEquals(1, count("settlement WHERE order_id=?", id));
+        assertEquals(1, count("order_event WHERE action='SETTLE' AND order_id=?", id));
+    }
+
+    @Test
+    void crossStoreReturnRollsBackAfterWritingReceiptAndEvent() {
+        long id = rent(2);
+        var item = returns.submit(driver, id, UUID.randomUUID(), new Request(2, booking.endDate(), 10,
+                false, "", new BigDecimal("50"), null)).data().appointment();
+        returns.decide(admin, id, item.id(), UUID.randomUUID(), new Review(Decision.APPROVE, null));
+        var input = new HandoverInput(150, "正常", List.of(String.valueOf(uploadPhoto("HANDOVER"))));
+        var key = UUID.randomUUID();
+        assertThrows(IllegalStateException.class, () -> tx.executeWithoutResult(status -> {
+            assertEquals(RETURNED, handovers.returnCar(admin, id, key, input).status());
+            assertEquals(1, count("handover WHERE kind='IN' AND order_id=?", id));
+            assertEquals(1, count("order_event WHERE action='RETURN' AND order_id=?", id));
+            assertEquals(2L, currentStore());
+            throw new IllegalStateException("test return failure before commit");
+        }));
+        assertEquals(1L, currentStore());
+        var order = orders.detail(id, driver, false);
+        assertEquals(RENTING, order.status());
+        assertEquals("50.00", order.relocationFee());
+        assertEquals(item.id(), storeAppointment(id));
+        assertEquals(0, count("handover WHERE kind='IN' AND order_id=?", id));
+        assertEquals(0, count("vehicle_transfer WHERE order_id=?", id));
+        assertEquals(0, count("order_event WHERE action='RETURN' AND order_id=?", id));
+        assertEquals(0, count("notification n JOIN order_event e ON e.id=n.event_id WHERE e.action='RETURN' AND e.order_id=?", id));
+        assertEquals(RETURNED, handovers.returnCar(admin, id, key, input).status());
+        assertEquals(2L, currentStore());
+        assertEquals(1, count("handover WHERE kind='IN' AND order_id=?", id));
+        assertEquals(1, count("vehicle_transfer WHERE order_id=?", id));
     }
 
     @Test

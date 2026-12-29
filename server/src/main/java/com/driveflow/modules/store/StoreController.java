@@ -138,20 +138,42 @@ public class StoreController {
         var time = availability.localTime();
         var day = time.toLocalDate();
         var branches = db.sql("""
-                SELECT s.id,s.name,s.city,
-                    (SELECT COUNT(*) FROM vehicle WHERE current_store_id=s.id AND status='LISTED') AS fleet,
-                    (SELECT COUNT(*) FROM vehicle v WHERE v.current_store_id=s.id AND v.status='LISTED'
-                      AND EXISTS(SELECT 1 FROM rental_order o WHERE o.vehicle_id=v.id AND o.status='RENTING')) AS renting,
-                    (SELECT COUNT(*) FROM vehicle v WHERE v.current_store_id=s.id AND v.status='LISTED'
-                      AND NOT EXISTS(SELECT 1 FROM rental_order o WHERE o.vehicle_id=v.id AND (o.status='RENTING'
-                         OR (o.status IN ('APPROVED','PENDING') AND o.start_date=:day)))) AS free,
-                    (SELECT COUNT(*) FROM rental_order WHERE pickup_store_id=s.id AND start_date=:day AND status='APPROVED') AS pickups,
-                    (SELECT COUNT(*) FROM rental_order WHERE return_store_id=s.id AND end_date=:day AND status='RENTING') AS due,
-                    (SELECT COUNT(*) FROM handover WHERE store_id=s.id AND kind='IN') AS returned,
-                    (SELECT COUNT(*) FROM vehicle_transfer WHERE to_store_id=s.id AND order_id IS NOT NULL) AS crossReturns,
-                    (SELECT COALESCE(SUM(paid_amount),0) FROM settlement p JOIN rental_order o ON p.order_id=o.id
-                     WHERE o.return_store_id=s.id) AS revenue
-                FROM store s WHERE :branch IS NULL OR s.id=:branch ORDER BY revenue DESC,s.id
+                WITH live AS (
+                    SELECT vehicle_id,MAX(status='RENTING') AS renting FROM rental_order
+                    WHERE status='RENTING' OR (status IN ('APPROVED','PENDING') AND start_date=:day)
+                    GROUP BY vehicle_id
+                ), fleet AS (
+                    SELECT v.current_store_id AS store_id,COUNT(*) AS total,
+                        SUM(COALESCE(l.renting,0)) AS renting,SUM(l.vehicle_id IS NULL) AS free
+                    FROM vehicle v LEFT JOIN live l ON l.vehicle_id=v.id
+                    WHERE v.status='LISTED' AND (:branch IS NULL OR v.current_store_id=:branch)
+                    GROUP BY v.current_store_id
+                ), pickups AS (
+                    SELECT pickup_store_id AS store_id,COUNT(*) AS total FROM rental_order
+                    WHERE start_date=:day AND status='APPROVED' AND (:branch IS NULL OR pickup_store_id=:branch)
+                    GROUP BY pickup_store_id
+                ), due AS (
+                    SELECT return_store_id AS store_id,COUNT(*) AS total FROM rental_order
+                    WHERE end_date=:day AND status='RENTING' AND (:branch IS NULL OR return_store_id=:branch)
+                    GROUP BY return_store_id
+                ), returned AS (
+                    SELECT store_id,COUNT(*) AS total FROM handover
+                    WHERE kind='IN' AND (:branch IS NULL OR store_id=:branch) GROUP BY store_id
+                ), cross_returns AS (
+                    SELECT to_store_id AS store_id,COUNT(*) AS total FROM vehicle_transfer
+                    WHERE order_id IS NOT NULL AND (:branch IS NULL OR to_store_id=:branch) GROUP BY to_store_id
+                ), revenue AS (
+                    SELECT o.return_store_id AS store_id,SUM(p.paid_amount) AS total
+                    FROM settlement p JOIN rental_order o ON p.order_id=o.id
+                    WHERE :branch IS NULL OR o.return_store_id=:branch GROUP BY o.return_store_id
+                )
+                SELECT s.id,s.name,s.city,COALESCE(f.total,0) AS fleet,COALESCE(f.renting,0) AS renting,
+                    COALESCE(f.free,0) AS free,COALESCE(p.total,0) AS pickups,COALESCE(d.total,0) AS due,
+                    COALESCE(r.total,0) AS returned,COALESCE(c.total,0) AS crossReturns,COALESCE(y.total,0) AS revenue
+                FROM store s LEFT JOIN fleet f ON f.store_id=s.id LEFT JOIN pickups p ON p.store_id=s.id
+                    LEFT JOIN due d ON d.store_id=s.id LEFT JOIN returned r ON r.store_id=s.id
+                    LEFT JOIN cross_returns c ON c.store_id=s.id LEFT JOIN revenue y ON y.store_id=s.id
+                WHERE :branch IS NULL OR s.id=:branch ORDER BY revenue DESC,s.id
                 """).param("branch", actor.storeId()).param("day", day).query().listOfRows();
         var slots = db.sql("""
                 SELECT store_id AS storeId,start_hour AS hour,COUNT(*) AS amount FROM return_appointment
@@ -199,21 +221,21 @@ public class StoreController {
     public ApiResponse<?> review(@AuthenticationPrincipal UserView actor, @PathVariable long id,
                                  @Valid @RequestBody Decision decision) {
         requireHeadquarters(actor);
-        record Route(long vehicleId, long fromStoreId, long toStoreId) {}
-        // 先取车辆（不加锁），再按「车辆 → 调拨单」的顺序加锁，与还车流程的写库顺序一致，避免交叉等待。
+        // 与还车流程保持一致，先锁车辆，再锁待审调拨单。
         long vehicleId = db.sql("SELECT vehicle_id FROM vehicle_transfer WHERE id=? AND status='PENDING'")
                 .param(id).query(Long.class).optional()
                 .orElseThrow(() -> new ResponseStatusException(CONFLICT, "INVALID_STATE"));
         pricing.lockVehicle(vehicleId);
+        record Route(long fromStoreId, long toStoreId) {}
         var move = db.sql("""
-                SELECT vehicle_id,from_store_id,to_store_id FROM vehicle_transfer
-                WHERE id=? AND status='PENDING' FOR UPDATE
-                """).param(id).query(Route.class).optional()
+                SELECT from_store_id,to_store_id FROM vehicle_transfer
+                WHERE id=? AND vehicle_id=? AND status='PENDING' FOR UPDATE
+                """).params(id, vehicleId).query(Route.class).optional()
                 .orElseThrow(() -> new ResponseStatusException(CONFLICT, "INVALID_STATE"));
         if (decision.approve()) {
-            if (pricing.location(move.vehicleId()) != move.fromStoreId() || availability.hasActiveOrders(move.vehicleId()))
+            if (pricing.location(vehicleId) != move.fromStoreId() || availability.hasActiveOrders(vehicleId))
                 throw new ResponseStatusException(CONFLICT, "TRANSFER_CONFLICT");
-            lifecycle.relocate(move.vehicleId(), move.toStoreId());
+            lifecycle.relocate(vehicleId, move.toStoreId());
         }
         db.sql("UPDATE vehicle_transfer SET reviewer_id=?,status=?,moved_at=IF(?,NOW(3),NULL) WHERE id=?")
                 .params(Long.valueOf(actor.id()), decision.approve() ? "COMPLETED" : "REJECTED", decision.approve(), id).update();
