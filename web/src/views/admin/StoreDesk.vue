@@ -6,6 +6,7 @@ import { useStores, hourText, type Store } from '../../api/stores'
 import { adminFleet, type AdminVehicle } from '../../api/vehicle'
 import { useSession } from '../../stores/session'
 import NetworkPanel from '../../components/NetworkPanel.vue'
+import SelfReviewPanel from '../../components/SelfReviewPanel.vue'
 
 interface Visit {
   id: number, orderId: number, orderNo: string, storeId: number, day: string, hour: number,
@@ -14,7 +15,7 @@ interface Visit {
 interface Move { id: number, fromId: number, toId: number, orderId?: number, plateNo: string, status: string }
 const { stores, name, storeError, reload } = useStores()
 const branch = useSession().user?.storeId
-const tabs = ['还车预约', '车辆调度', '门店经营', ...branch ? [] : ['门店与容量', '异地收费']]
+const tabs = ['还车预约', '车辆调度', '自助复核', '门店经营', ...branch ? [] : ['门店与容量', '异地收费']]
 const tab = ref(tabs[0])
 const visits = ref<Visit[]>([])
 const moves = ref<Move[]>([])
@@ -111,6 +112,7 @@ function decide(v: Visit, approve: boolean) {
         <b v-else>{{ move.status === 'COMPLETED' ? '已入库' : move.status === 'REJECTED' ? '已拒绝' : '待总部确认' }}</b>
       </article>
     </section>
+    <SelfReviewPanel v-if="tab === '自助复核'" />
     <NetworkPanel v-if="tab === '门店经营'" />
     <section v-if="tab === '门店与容量' && !branch" class="box">
       <form v-if="edit" @submit.prevent="save('stores',{...edit, capacities:hours.map(h=>capacities[h])})">

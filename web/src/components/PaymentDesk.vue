@@ -11,7 +11,7 @@ const busy = ref(false)
 const error = ref('')
 
 const kindLabel: Record<string, string> = {
-  PAY: '首付租金', SUPPLEMENT: '补款', REFUND: '退款', FREEZE: '押金冻结', WAIVE: '免押',
+  PAY: '首付租金', SUPPLEMENT: '补款', REFUND: '退款', FREEZE: '押金冻结', WAIVE: '免押', DEDUCT: '押金扣款（租后事项）',
   RELEASE: '押金解冻',
 }
 const depositLabel: Record<string, string> = {

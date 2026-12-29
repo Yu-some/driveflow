@@ -53,6 +53,10 @@ public class SettlementService {
             if (payments.hasEntries(id) && payments.netPaid(id).compareTo(PaymentService.payable(row)) < 0) {
                 throw new ResponseStatusException(CONFLICT, "BALANCE_UNPAID");
             }
+            if (db.sql("SELECT 1 FROM after_rental_case WHERE order_id=? AND status='OPEN' LIMIT 1").param(id)
+                    .query(Long.class).optional().isPresent()) {
+                throw new ResponseStatusException(CONFLICT, "AFTER_RENTAL_PENDING");
+            }
             BigDecimal overdue = row.overdueAmount() == null ? BigDecimal.ZERO : row.overdueAmount();
             BigDecimal paid = settledPaid(row.rentAmount().add(row.relocationFee()), overdue);
             BigDecimal original = db.sql("""

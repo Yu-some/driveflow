@@ -43,6 +43,8 @@ public class OrderTimeline {
             String after = rs.getString("after_status");
             String action = rs.getString("action");
             boolean visible = "RETURN_REJECT".equals(action) || "RETURN_EXPIRE".equals(action)
+                    || "SELF_RETURN_REJECT".equals(action) || "CHANGE_REJECT".equals(action)
+                    || "EXTEND_REJECT".equals(action) || "SELF_RETURN_APPROVE".equals(action)
                     || admin != null || "REJECTED".equals(after) || "CANCELLED".equals(after);
             return new Event(rs.getInt("seq"), rs.getString("action"), rs.getString("before_status"), after,
                     role, label, rs.getTimestamp("created_at").toInstant(), visible ? rs.getString("reason") : null);

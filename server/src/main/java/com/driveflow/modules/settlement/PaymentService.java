@@ -211,7 +211,15 @@ public class PaymentService {
             if (succeeded(releaseKey)) continue;
             BigDecimal amount = db.sql("SELECT amount FROM payment_entry WHERE id=?")
                     .param((Long) row[0]).query(BigDecimal.class).single();
-            record(orderId, releaseKey, "RELEASE", amount, false, (Long) row[0], null, type, null, operatorId);
+            // 租后事项已从该类型押金扣款的金额不再解冻，只释放剩余部分。
+            BigDecimal deducted = db.sql("""
+                    SELECT COALESCE(SUM(amount),0) FROM payment_entry
+                     WHERE order_id=? AND deposit_type=? AND kind='DEDUCT' AND status='SUCCESS'
+                    """).params(orderId, type).query(BigDecimal.class).single();
+            BigDecimal remaining = amount.subtract(deducted).setScale(2, RoundingMode.HALF_UP);
+            if (remaining.signum() > 0) {
+                record(orderId, releaseKey, "RELEASE", remaining, false, (Long) row[0], null, type, null, operatorId);
+            }
         }
     }
 
@@ -244,9 +252,13 @@ public class PaymentService {
         List<Deposit> result = new ArrayList<>();
         for (String type : List.of(VEHICLE, TRAFFIC)) {
             var line = db.sql("""
-                    SELECT kind,amount FROM payment_entry
-                     WHERE order_id=? AND deposit_type=? AND status='SUCCESS' AND kind IN ('FREEZE','WAIVE')
-                     ORDER BY id LIMIT 1
+                    SELECT p.kind, GREATEST(p.amount - COALESCE((
+                             SELECT SUM(d.amount) FROM payment_entry d
+                              WHERE d.order_id=p.order_id AND d.deposit_type=p.deposit_type
+                                AND d.kind='DEDUCT' AND d.status='SUCCESS'),0),0) AS amount
+                      FROM payment_entry p
+                     WHERE p.order_id=? AND p.deposit_type=? AND p.status='SUCCESS' AND p.kind IN ('FREEZE','WAIVE')
+                     ORDER BY p.id LIMIT 1
                     """).params(orderId, type)
                     .query((rs, n) -> new Object[]{rs.getString("kind"), rs.getBigDecimal("amount")})
                     .optional();

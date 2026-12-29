@@ -162,12 +162,12 @@ public class HandoverService {
 
     private long insert(Row row, String kind, UserView actor, HandoverInput input) {
         db.sql("""
-                INSERT INTO handover(order_id,kind,operator_id,occurred_at,mileage_km,condition_note,model_snapshot,store_id,energy_level)
-                VALUES (?,?,?,?,?,?,?,?,?)
+                INSERT INTO handover(order_id,kind,operator_id,occurred_at,mileage_km,condition_note,model_snapshot,store_id,energy_level,accepted_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?)
                 """).params(row.id(), kind, Long.parseLong(actor.id()), Timestamp.from(clock.instant()),
                 input.mileageKm(), input.condition().strip(), row.model(),
                 "OUT".equals(kind) ? row.pickupStoreId() : row.returnStoreId(),
-                energy(input.energyLevel())).update();
+                energy(input.energyLevel()), Timestamp.from(clock.instant())).update();
         long handoverId = db.sql("SELECT LAST_INSERT_ID()").query(Long.class).single();
         linkPhotos(handoverId, input.photoIds(), actor);
         return handoverId;

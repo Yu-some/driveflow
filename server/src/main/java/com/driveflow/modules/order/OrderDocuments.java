@@ -57,7 +57,7 @@ public class OrderDocuments {
         Row row = orders.requireVisible(id, actor, "ADMIN".equals(actor.role()));
         String current = row.quoteSnapshot();
         List<java.util.Map<String, Object>> changes = db.sql("""
-                SELECT id,kind,delta,new_end_at,old_quote_snapshot,new_quote_snapshot,reason,decided_at
+                SELECT id,kind,delta,old_start_at,old_end_at,old_return_store_id,old_vehicle_id,new_start_at,new_end_at,new_return_store_id,new_vehicle_id,old_quote_snapshot,new_quote_snapshot,reason,decided_at
                   FROM order_change WHERE order_id=? AND status='APPROVED' ORDER BY id
                 """).param(id).query((rs, n) -> {
             java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
@@ -65,6 +65,13 @@ public class OrderDocuments {
             m.put("kind", rs.getString("kind"));
             m.put("delta", rs.getBigDecimal("delta"));
             m.put("newEndAt", rs.getTimestamp("new_end_at"));
+            m.put("oldStartAt", rs.getTimestamp("old_start_at"));
+            m.put("oldEndAt", rs.getTimestamp("old_end_at"));
+            m.put("oldReturnStoreId", (Long) rs.getObject("old_return_store_id"));
+            m.put("oldVehicleId", (Long) rs.getObject("old_vehicle_id"));
+            m.put("newStartAt", rs.getTimestamp("new_start_at"));
+            m.put("newReturnStoreId", (Long) rs.getObject("new_return_store_id"));
+            m.put("newVehicleId", (Long) rs.getObject("new_vehicle_id"));
             m.put("oldQuote", rs.getString("old_quote_snapshot"));
             m.put("newQuote", rs.getString("new_quote_snapshot"));
             m.put("reason", rs.getString("reason"));
@@ -91,6 +98,26 @@ public class OrderDocuments {
         }
         String user = db.sql("SELECT nickname FROM user_account WHERE id=?").param(row.userId())
                 .query(String.class).optional().orElse("承租人");
+        String vModel = row.model();
+        long vVehicle = row.vehicleId(), vReturn = row.returnStoreId();
+        String vItinerary = itinerary(row);
+        if (version != null) {
+            if (version <= 1 && !changes.isEmpty()) {
+                var c = changes.get(0);
+                if (c.get("oldReturnStoreId") != null) vReturn = (Long) c.get("oldReturnStoreId");
+                if (c.get("oldVehicleId") != null) vVehicle = (Long) c.get("oldVehicleId");
+                Timestamp os = (Timestamp) c.get("oldStartAt"), oe = (Timestamp) c.get("oldEndAt");
+                if (os != null && oe != null) vItinerary = rangeText(os.toInstant(), oe.toInstant());
+            } else if (version != null && version > 1 && version - 2 < changes.size()) {
+                var c = changes.get(version - 2);
+                if (c.get("newReturnStoreId") != null) vReturn = (Long) c.get("newReturnStoreId");
+                if (c.get("newVehicleId") != null) vVehicle = (Long) c.get("newVehicleId");
+                Timestamp ns = (Timestamp) c.get("newStartAt"), ne = (Timestamp) c.get("newEndAt");
+                Timestamp os = (Timestamp) c.get("oldStartAt");
+                if (ns != null && ne != null) vItinerary = rangeText(ns.toInstant(), ne.toInstant());
+                else if (os != null && ne != null) vItinerary = rangeText(os.toInstant(), ne.toInstant());
+            }
+        }
         StringBuilder items = new StringBuilder();
         for (JsonNode item : quote.path("items")) {
             items.append("<tr><td>").append(esc(item.path("label").asText(item.path("code").asText())))
@@ -126,14 +153,20 @@ public class OrderDocuments {
                 <p class="muted">历史版本合同按生效快照出具，新价格规则或后续改单不会改写已生效版本。</p>
                 <button onclick="window.print()">打印 / 另存为 PDF</button></body></html>
                 """.formatted(esc(Instant.now().atZone(ZONE).toLocalDateTime().toString()),
-                esc(row.orderNo()), esc(versionLabel), esc(user), esc(row.model()), row.vehicleId(),
-                row.pickupStoreId(), row.returnStoreId(), itinerary(row), quote.path("payable").asText(quote.path("total").asText()),
+                esc(row.orderNo()), esc(versionLabel), esc(user), esc(vModel), vVehicle,
+                row.pickupStoreId(), vReturn, esc(vItinerary), quote.path("payable").asText(quote.path("total").asText()),
                 items.toString(), esc(quote.path("total").asText("")), esc(quote.path("relocationFee").asText("0.00")),
                 esc(quote.path("protectionPlan").isNull() || quote.path("protectionPlan").isMissingNode() ? "未选" : quote.path("protectionPlan").asText()),
                 history.length() == 0 ? "<tr><td colspan=\"4\">无</td></tr>" : history.toString());
         return ResponseEntity.ok().header(HttpHeaders.CONTENT_TYPE, "text/html; charset=utf-8")
                 .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=contract-" + row.orderNo() + ".html")
                 .body(html);
+    }
+
+    private String rangeText(Instant start, Instant end) {
+        var from = OffsetDateTime.ofInstant(start, ZONE);
+        var to = OffsetDateTime.ofInstant(end, ZONE);
+        return from.toLocalDate() + " " + from.toLocalTime() + " 至 " + to.toLocalDate() + " " + to.toLocalTime();
     }
 
     private String itinerary(Row row) {
@@ -145,6 +178,61 @@ public class OrderDocuments {
     private static String esc(String value) {
         if (value == null) return "";
         return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
+    }
+
+    @GetMapping(value = "/orders/{id}/contract.pdf", produces = MediaType.APPLICATION_PDF_VALUE)
+    public ResponseEntity<byte[]> contractPdf(@AuthenticationPrincipal UserView actor, @PathVariable long id,
+                                              @RequestParam(required = false) Integer version) {
+        ResponseEntity<String> html = contract(actor, id, version);
+        Row row = orders.requireVisible(id, actor, "ADMIN".equals(actor.role()));
+        String text = html.getBody() == null ? "" : html.getBody()
+                .replaceAll("<[^>]+>", "\n").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+                .replace("&quot;", "\"").replace("&nbsp;", " ");
+        java.util.List<String> lines = new java.util.ArrayList<>();
+        lines.add("驭途 DriveFlow 模拟租赁单（课程演示用模拟合同）");
+        for (String part : text.split("\n")) {
+            String trimmed = part.strip();
+            if (!trimmed.isEmpty()) lines.add(trimmed);
+        }
+        return ResponseEntity.ok().header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=contract-" + row.orderNo() + ".pdf")
+                .contentType(MediaType.APPLICATION_PDF).body(PdfText.build(lines));
+    }
+
+    @GetMapping(value = "/orders/{id}/bill.pdf", produces = MediaType.APPLICATION_PDF_VALUE)
+    public ResponseEntity<byte[]> billPdf(@AuthenticationPrincipal UserView actor, @PathVariable long id) {
+        Row row = orders.requireVisible(id, actor, "ADMIN".equals(actor.role()));
+        BigDecimal overdue = row.overdueAmount() == null ? BigDecimal.ZERO : row.overdueAmount();
+        BigDecimal receivable = row.rentAmount().add(row.relocationFee()).add(overdue);
+        BigDecimal net = db.sql("""
+                SELECT COALESCE(SUM(CASE WHEN kind IN ('PAY','SUPPLEMENT') THEN amount ELSE 0 END),0)
+                     - COALESCE(SUM(CASE WHEN kind='REFUND' THEN amount ELSE 0 END),0)
+                  FROM payment_entry WHERE order_id=? AND status='SUCCESS'
+                """).param(id).query(BigDecimal.class).single();
+        java.util.List<String> lines = new java.util.ArrayList<>();
+        lines.add("驭途 DriveFlow 模拟账单（课程演示）");
+        lines.add("订单号：" + row.orderNo() + "　状态：" + row.status());
+        lines.add("车型：" + row.model() + "　车辆编号：" + row.vehicleId());
+        lines.add("租期：" + itinerary(row));
+        lines.add("成交租金：" + row.rentAmount() + "　异地费：" + row.relocationFee() + "　冻结补收：" + overdue);
+        lines.add("当前应收：" + receivable.setScale(2, java.math.RoundingMode.HALF_UP) + "　净已付：" + net.setScale(2, java.math.RoundingMode.HALF_UP));
+        var settle = db.sql("SELECT receipt_no,paid_amount,paid_at,receivable_amount,net_paid_amount,balance_amount FROM settlement WHERE order_id=?")
+                .param(id).query((rs, n) -> new Object[]{rs.getString("receipt_no"), rs.getBigDecimal("paid_amount"),
+                        rs.getTimestamp("paid_at"), rs.getBigDecimal("receivable_amount"), rs.getBigDecimal("net_paid_amount"),
+                        rs.getBigDecimal("balance_amount")}).optional();
+        if (settle.isPresent()) {
+            var s = settle.get();
+            lines.add("结算凭证：" + s[0] + "　入账时间：" + s[2] + "　实收：" + s[1]);
+            lines.add("结算应收：" + s[3] + "　结算净已付：" + s[4] + "　差额：" + s[5]);
+        } else {
+            lines.add("尚未结算：差额为正应补、为负应退，结清并处理完租后事项后方可确认结算单。");
+        }
+        lines.add("押金：车辆押金 2000 元（模拟免押可免）+ 违章押金 500 元；押金与租后扣款单列，不计入租金营收。");
+        var entries = db.sql("SELECT kind,amount,status,deposit_type FROM payment_entry WHERE order_id=? ORDER BY id")
+                .param(id).query((rs, n) -> rs.getString("kind") + " " + rs.getBigDecimal("amount") + " " + rs.getString("status")
+                        + (rs.getString("deposit_type") == null ? "" : " " + rs.getString("deposit_type"))).list();
+        for (String entry : entries) lines.add("流水：" + entry);
+        return ResponseEntity.ok().header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=bill-" + row.orderNo() + ".pdf")
+                .contentType(MediaType.APPLICATION_PDF).body(PdfText.build(lines));
     }
 
     // ---------- D4 发票 ----------
@@ -269,6 +357,27 @@ public class OrderDocuments {
         if (decision.equals("DEDUCT") && new BigDecimal(current.amount()).signum() <= 0)
             throw new ResponseStatusException(BAD_REQUEST, "INVALID_AMOUNT");
         String reason = input.reason() == null || input.reason().isBlank() ? current.reason() : input.reason().strip();
+        if (decision.equals("DEDUCT")) {
+            BigDecimal amount = new BigDecimal(current.amount());
+            String depositType = "VIOLATION".equals(current.type()) ? "TRAFFIC" : "VEHICLE";
+            Long source = db.sql("""
+                    SELECT f.id FROM payment_entry f
+                     WHERE f.order_id=? AND f.deposit_type=? AND f.kind='FREEZE' AND f.status='SUCCESS'
+                       AND NOT EXISTS (SELECT 1 FROM payment_entry r WHERE r.order_id=f.order_id
+                            AND r.deposit_type=f.deposit_type AND r.kind='RELEASE' AND r.status='SUCCESS')
+                     ORDER BY f.id LIMIT 1
+                    """).params(id, depositType).query(Long.class).optional().orElse(null);
+            String businessKey = id + ":CASE:" + caseId;
+            if (!db.sql("SELECT 1 FROM payment_entry WHERE business_key=? LIMIT 1").param(businessKey)
+                    .query(Long.class).optional().isPresent()) {
+                db.sql("""
+                        INSERT INTO payment_entry(order_id,business_key,kind,amount,status,deposit_type,source_entry_id,
+                                                  operator_id,succeeded_at)
+                        VALUES (?,?,'DEDUCT',?,'SUCCESS',?,?,?,NOW(3))
+                        """).params(id, businessKey, amount, source == null ? null : depositType, source,
+                        Long.parseLong(actor.id())).update();
+            }
+        }
         db.sql("""
                 UPDATE after_rental_case SET status=?,reason=?,reviewer_id=?,decided_at=NOW(3)
                  WHERE id=? AND order_id=? AND status='OPEN'

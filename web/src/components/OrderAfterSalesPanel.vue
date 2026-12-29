@@ -2,11 +2,11 @@
 import { computed, ref, watch } from 'vue'
 import { request, sessionToken } from '../api/client'
 import { orderError, type Order } from '../api/order'
-import { uploadImage } from '../api/file'
+import { uploadImage, loadAuthorizedPreview } from '../api/file'
 
 interface Invoice { id: number, title: string, taxNo?: string, amount: string, status: string, reason?: string }
 interface AfterRental { id: number, type: string, status: string, amount: string, reason: string, evidenceFileId?: number, handoverId?: number }
-interface SelfSub { id: number, kind: string, status: string, submittedAt: string, mileageKm: number, energyLevel?: string, conditionNote: string, parkingSpot?: string, rejectReason?: string, handoverId?: number }
+interface SelfSub { id: number, kind: string, status: string, submittedAt: string, mileageKm: number, energyLevel?: string, conditionNote: string, parkingSpot?: string, rejectReason?: string, handoverId?: number, photoIds: string[] }
 interface Cap { selfCheckout: boolean, selfReturn: boolean }
 
 const props = defineProps<{ order: Order, admin: boolean, branch?: number }>()
@@ -34,6 +34,8 @@ const parkingSpot = ref('')
 const photoIds = ref<string[]>([])
 const photoBusy = ref(false)
 const photoError = ref('')
+const previews = ref<Record<string, string>>({})
+const simulateFailure = ref(false)
 
 const money = (v: string) => '¥' + Number(v).toFixed(2)
 const kindLabels: Record<string, string> = { CHECKOUT: '自助取车', RETURN: '自助还车' }
@@ -44,9 +46,9 @@ const invoiceStatusLabels: Record<string, string> = { PENDING: '待开具', ISSU
 
 const timed = computed(() => !!(props.order.startAt && props.order.endAt))
 const pendingSub = computed(() => subs.value.find(s => s.kind === 'RETURN' && s.status === 'PENDING_REVIEW'))
-const canSelfCheckout = computed(() => !props.admin && timed.value && props.order.status === 'APPROVED' && capPickup.value.selfCheckout
-  && !!props.order.startAt && new Date(props.order.startAt).getTime() <= Date.now())
-const canSelfReturn = computed(() => !props.admin && timed.value && props.order.status === 'RENTING' && capReturn.value.selfReturn && !pendingSub.value)
+const canSelfCheckout = computed(() => !props.admin && props.order.status === 'APPROVED' && capPickup.value.selfCheckout
+  && (!timed.value || (!!props.order.startAt && new Date(props.order.startAt).getTime() <= Date.now())))
+const canSelfReturn = computed(() => !props.admin && props.order.status === 'RENTING' && capReturn.value.selfReturn && !pendingSub.value)
 const canReview = computed(() => props.admin && !!pendingSub.value && (!props.branch || props.branch === props.order.returnStoreId))
 const canCase = computed(() => props.admin && ['RETURNED', 'SETTLED'].includes(props.order.status) && (!props.branch || props.branch === props.order.returnStoreId))
 
@@ -61,14 +63,21 @@ async function load() {
     invoices.value = inv
     cases.value = cs
     subs.value = ss
-    if (timed.value) {
-      capPickup.value = await request<Cap>(`/stores/${props.order.pickupStoreId}/self-service`).catch(() => ({ selfCheckout: false, selfReturn: false }))
-      capReturn.value = await request<Cap>(`/stores/${props.order.returnStoreId}/self-service`).catch(() => ({ selfCheckout: false, selfReturn: false }))
-      if (props.admin) {
-        const pending = await request<SelfSub[]>(`/admin/self-returns?status=PENDING_REVIEW`)
-        const mine = pending.filter(s => s.kind === 'RETURN')
-        if (mine.length) subs.value = [...subs.value.filter(s => !mine.some(m => m.id === s.id)), ...mine]
+    capPickup.value = await request<Cap>(`/stores/${props.order.pickupStoreId}/self-service`).catch(() => ({ selfCheckout: false, selfReturn: false }))
+    capReturn.value = await request<Cap>(`/stores/${props.order.returnStoreId}/self-service`).catch(() => ({ selfCheckout: false, selfReturn: false }))
+    if (props.admin) {
+      const pending = await request<SelfSub[]>(`/admin/self-returns?status=PENDING_REVIEW`)
+      const mine = pending.filter(s => s.kind === 'RETURN')
+      if (mine.length) subs.value = [...subs.value.filter(s => !mine.some(m => m.id === s.id)), ...mine]
+    }
+    for (const s of subs.value) {
+      for (const id of s.photoIds ?? []) {
+        if (!previews.value[id]) previews.value[id] = await loadAuthorizedPreview(String(id)).catch(() => '')
       }
+    }
+    for (const c of cases.value) {
+      const key = c.evidenceFileId ? String(c.evidenceFileId) : ''
+      if (key && !previews.value[key]) previews.value[key] = await loadAuthorizedPreview(key).catch(() => '')
     }
   } catch (e) { error.value = orderError(e) }
 }
@@ -146,9 +155,11 @@ async function submitSelf(kind: 'CHECKOUT' | 'RETURN') {
     await request(`/orders/${props.order.id}/${kind === 'CHECKOUT' ? 'self-checkout' : 'self-return'}`, {
       method: 'POST', headers: { 'Idempotency-Key': crypto.randomUUID() },
       body: JSON.stringify({ mileageKm: Number(mileageKm.value), energyLevel: energyLevel.value || undefined,
-        condition: condition.value, parkingSpot: parkingSpot.value || undefined, photoIds: photoIds.value }),
+        condition: condition.value, parkingSpot: parkingSpot.value || undefined, photoIds: photoIds.value,
+        simulateFailure: simulateFailure.value }),
     })
     mileageKm.value = undefined; energyLevel.value = ''; condition.value = ''; parkingSpot.value = ''; photoIds.value = []
+    simulateFailure.value = false
     emit('changed'); await load()
   } catch (e) { error.value = orderError(e) } finally { busy.value = false }
 }
@@ -192,6 +203,8 @@ async function decideSelf(submissionId: number, decision: 'APPROVE' | 'REJECT', 
       </label>
       <p class="sub">已上传 {{ photoIds.length }} 张</p>
       <p v-if="photoError" class="error">{{ photoError }}</p>
+      <label class="confirm-check"><input v-model="simulateFailure" type="checkbox" :disabled="busy">
+        演练模拟解锁/锁车失败（失败不产生记录、不出车；可转人工）</label>
       <button type="button" class="go" :disabled="busy || photoBusy || !photoIds.length || !condition.trim() || mileageKm == null"
         @click="submitSelf(canSelfCheckout ? 'CHECKOUT' : 'RETURN')">
         {{ canSelfCheckout ? '确认模拟解锁并出车' : '提交自助还车资料' }}
@@ -216,6 +229,12 @@ async function decideSelf(submissionId: number, decision: 'APPROVE' | 'REJECT', 
       <p v-else class="sub">等待门店复核，期间车辆仍由本单占用，暂停续租与重复还车。</p>
     </div>
     <p v-if="subs.length" class="sub">自助记录：<template v-for="s in subs" :key="s.id"> #{{ s.id }} {{ kindLabels[s.kind] }} · {{ statusLabels[s.status] || s.status }}<template v-if="s.rejectReason">（{{ s.rejectReason }}）</template>　</template></p>
+    <div v-if="subs.some(s => s.photoIds?.length)" class="photo-strip">
+      <span class="sub">自助提交照片：</span>
+      <template v-for="s in subs" :key="'sp' + s.id">
+        <span v-for="id in s.photoIds" :key="id" class="shot"><img v-if="previews[id]" :src="previews[id]" alt="自助交接照片"></span>
+      </template>
+    </div>
 
     <!-- 发票 -->
     <div v-if="!admin && order.status === 'SETTLED'" class="block">
@@ -245,6 +264,7 @@ async function decideSelf(submissionId: number, decision: 'APPROVE' | 'REJECT', 
       <div v-for="c in cases" :key="c.id" class="case-line">
         <p><strong>#{{ c.id }} {{ caseTypeLabels[c.type] || c.type }}</strong> · {{ caseStatusLabels[c.status] || c.status }} · {{ money(c.amount) }} · {{ c.reason }}
           <span class="sub">（经办人编号 {{ c.id ? '见记录' : '' }}<template v-if="c.evidenceFileId"> · 证据文件 {{ c.evidenceFileId }}</template>）</span></p>
+        <div v-if="c.evidenceFileId && previews[String(c.evidenceFileId)]" class="evidence"><img :src="previews[String(c.evidenceFileId)]" alt="租后事项证据"></div>
         <div v-if="admin && c.status === 'OPEN'" class="row-actions">
           <input v-model="adminReason" maxlength="300" :disabled="busy" placeholder="处理备注（选填）">
           <button type="button" class="danger" :disabled="busy" @click="decideCase(c.id, 'WAIVE')">豁免</button>
@@ -277,4 +297,8 @@ async function decideSelf(submissionId: number, decision: 'APPROVE' | 'REJECT', 
 .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
 .sub { color: var(--muted); font-size: 13px; }
 .case-line p { margin: 0 0 4px; }
+.confirm-check { display: flex; gap: 6px; align-items: center; font-size: 13px; }
+.photo-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0; }
+.shot img { width: 64px; height: 64px; object-fit: cover; border-radius: 6px; }
+.evidence img { max-width: 140px; border-radius: 6px; margin: 4px 0; }
 </style>

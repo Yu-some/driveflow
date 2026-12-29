@@ -375,11 +375,13 @@ public class OrderChanges {
                                      String reason) {
         try {
             db.sql("""
-                    INSERT INTO order_change(order_id,kind,order_version,status,new_start_at,new_end_at,
+                    INSERT INTO order_change(order_id,kind,order_version,status,old_start_at,old_end_at,old_return_store_id,old_vehicle_id,new_start_at,new_end_at,
                       new_return_store_id,new_vehicle_id,plan_version_id,release_confirm,release_appointments,
                       old_quote_snapshot,new_quote_snapshot,quote_fingerprint,delta,reason)
-                    VALUES (?,?,?,'PENDING',?,?,?,?,?,?,?,?,?,?,?,?)
+                    VALUES (?,?,?,'PENDING',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                     """).params(row.id(), kind.name(), row.orderVersion(),
+                    row.startAt() == null ? null : Timestamp.from(row.startAt()),
+                    row.endAt() == null ? null : Timestamp.from(row.endAt()), row.returnStoreId(), row.vehicleId(),
                     Timestamp.from(p.newStartAt()), Timestamp.from(p.newEndAt()),
                     p.returnStoreId(), p.vehicleId(), p.planId(), releaseConfirm,
                     affected.isEmpty() ? null : affected.stream().map(String::valueOf).reduce((a, b) -> a + "," + b).orElse(null),
@@ -435,6 +437,20 @@ public class OrderChanges {
                 if (updated == 1) {
                     pricing.lockVehicle(row.vehicleId());
                     lifecycle.enterMaintenance(row.vehicleId());
+                    // 换车交接凭证：保留原车、替代车、经办人与确认原因，复用交接凭证时间线。
+                    if (db.sql("SELECT 1 FROM handover WHERE order_id=? AND kind='SWAP' LIMIT 1").param(row.id())
+                            .query(Long.class).optional().isEmpty()) {
+                        String newModel = row.model();
+                        try {
+                            newModel = json.readTree(p.vehicleSnapshot()).path("model").asText(row.model());
+                        } catch (JsonProcessingException ex) { }
+                        db.sql("""
+                                INSERT INTO handover(order_id,kind,operator_id,occurred_at,mileage_km,condition_note,model_snapshot,store_id,accepted_at)
+                                VALUES (?,'SWAP',?,NOW(3),0,?,?,?,NOW(3))
+                                """).params(row.id(), actorId,
+                                "换车交接：" + row.model() + " → " + newModel + (reason == null ? "" : "；" + reason),
+                                newModel, row.pickupStoreId()).update();
+                    }
                 }
             }
             default -> throw new ResponseStatusException(BAD_REQUEST, "INVALID_KIND");

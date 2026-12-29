@@ -19,6 +19,8 @@ import OrderReviewPanel from './OrderReviewPanel.vue'
 import OrderChangePanel from './OrderChangePanel.vue'
 import PaymentDesk from './PaymentDesk.vue'
 import OrderAfterSalesPanel from './OrderAfterSalesPanel.vue'
+import HandoverForm from './HandoverForm.vue'
+import OrderBillPanel from './OrderBillPanel.vue'
 
 const session = useSession()
 const branch = session.user?.storeId
@@ -340,6 +342,7 @@ async function submit() {
         </div>
       </section>
 
+      <OrderBillPanel :order="order" />
       <PaymentDesk :id="props.id" :admin="admin" :status="order.status" @updated="emit('updated')" />
       <OrderReviewPanel v-if="!admin && order.status === 'SETTLED' && session.user?.role === 'USER'" :order-id="order.id" />
       <OrderAfterSalesPanel :order="order" :admin="admin" :branch="branch" @changed="refreshKey++" />
@@ -348,10 +351,10 @@ async function submit() {
         <h3><DriveIcon name="order" />交接凭证</h3>
         <article v-for="r in order.receipts" :key="r.kind" class="receipt">
           <div class="split">
-            <b>{{ r.kind === 'OUT' ? '出车交接' : '归还交接' }}</b>
+            <b>{{ r.kind === 'OUT' ? '出车交接' : r.kind === 'IN' ? '归还交接' : '换车交接' }}</b>
             <time>{{ dateTime(r.occurredAt) }}</time>
           </div>
-          <p>里程 {{ r.mileageKm }} km　{{ r.condition }}</p>
+          <p><template v-if="r.kind !== 'SWAP'">里程 {{ r.mileageKm }} km　</template><template v-if="r.energyLevel">油电 {{ r.energyLevel }}　</template>{{ r.condition }}</p>
           <div v-if="r.photoIds?.length" class="thumbs">
             <span v-for="id in r.photoIds" :key="id" class="thumb">
               <img v-if="photoUrls[id]" :src="photoUrls[id]" alt="交接凭证" />
@@ -381,28 +384,10 @@ async function submit() {
     <form @submit.prevent="submit">
       <div class="split"><h2>{{ modes[mode] }}</h2><button type="button" :disabled="busy" aria-label="关闭" @click="dialog?.close()">×</button></div>
       <p>{{ order?.model }}　{{ order?.startDate }} 至 {{ order?.endDate }}</p>
-      <template v-if="mode === 'CHECKOUT' || mode === 'RETURN'">
-        <label>里程表读数（km）
-          <input v-model.number="mileageKm" type="number" min="0" :disabled="busy" required />
-        </label>
-        <label>油量 / 电量读数
-          <input v-model="energyLevel" type="text" maxlength="4" placeholder="如 65%" :disabled="busy" />
-        </label>
-        <label v-if="mode === 'RETURN'">验车结果<select v-model="maintenance"><option :value="false">正常，可重新出租</option><option :value="true">异常，转入维保</option></select></label>
-        <label>车况说明
-          <textarea v-model="reason" rows="3" maxlength="500" :disabled="busy" required />
-        </label>
-        <label>车况照片（可选，PNG / JPEG，不超过 5 MiB）
-          <input type="file" accept="image/jpeg,image/png" multiple :disabled="busy || photoBusy" @change="onPhotoPick" />
-        </label>
-        <div v-if="previews.length" class="thumbs">
-          <span v-for="p in previews" :key="p.id" class="thumb">
-            <img :src="p.url" alt="交接凭证" />
-            <button type="button" aria-label="删除照片" @click="removePhoto(p.id)">×</button>
-          </span>
-        </div>
-        <p v-if="photoError" role="alert" class="error">{{ photoError }}</p>
-      </template>
+      <HandoverForm v-if="mode === 'CHECKOUT' || mode === 'RETURN'" v-model:mileage-km="mileageKm"
+        v-model:energy-level="energyLevel" v-model:reason="reason" v-model:maintenance="maintenance"
+        :mode="mode" :busy="busy" :photo-busy="photoBusy" :photo-error="photoError" :previews="previews"
+        @pick="onPhotoPick" @remove="removePhoto" />
       <template v-else-if="mode !== 'SETTLE'">
         <label>{{ mode === 'APPROVE' ? '审核意见（选填）' : '原因（必填）' }}
           <textarea v-model="reason" rows="3" maxlength="300" :disabled="busy" :required="mode !== 'APPROVE'" />
