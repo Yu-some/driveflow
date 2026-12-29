@@ -37,10 +37,73 @@ public class StatisticsService {
     public record Stats(List<Day> revenueByDay, BigDecimal utilization, List<Rank> popularModels,
                         Instant asOf, int rentingCount) {}
 
+    /** 单店台账：收入与结算单按还车店归属，在租单按订单约定还车店归属。 */
+    public record StoreStat(long storeId, String storeName, String city, String revenue,
+                            int settledCount, int rentingCount, int relocationCount) {}
+
+    /** 分店台账汇总，合计行由各分店相加得到，故分店与总部可用同一份台账对上。 */
+    public record StoreBoard(List<StoreStat> branches, String revenueTotal, int settledTotal,
+                             int rentingTotal, int relocationTotal, Instant asOf) {}
+
     public Stats stats(LocalDate start, LocalDate end) {
         LocalDate endExclusive = end.plusDays(1);
         return new Stats(revenueByDay(start, endExclusive), utilization(start, endExclusive),
                 popularModels(start, endExclusive), clock.instant(), rentingCount());
+    }
+
+    /**
+     * 分店台账。storeId 非空时只返回该门店（门店管理员视角），为空时返回全部门店（总部视角）。
+     * 三个指标都按「门店 × 日期区间」聚合，合计行等于各分店相加，便于用台账人工复核。
+     */
+    public StoreBoard storeBoard(LocalDate start, LocalDate end, Long storeId) {
+        LocalDate endExclusive = end.plusDays(1);
+        record Settled(long storeId, BigDecimal total, int count, int relocation){}
+
+        Map<Long, Settled> settled = new TreeMap<>();
+        db.sql("""
+                SELECT o.return_store_id AS sid, SUM(s.paid_amount) AS total, COUNT(*) AS c,
+                       SUM(CASE WHEN o.pickup_store_id<>o.return_store_id THEN 1 ELSE 0 END) AS moved
+                  FROM settlement s JOIN rental_order o ON o.id = s.order_id
+                 WHERE s.paid_at >= :from AND s.paid_at < :to AND (:store IS NULL OR o.return_store_id = :store)
+                 GROUP BY o.return_store_id
+                """).param("from", start.atStartOfDay()).param("to", endExclusive.atStartOfDay())
+                .param("store", storeId)
+                .query((rs, n) -> new Settled(rs.getLong("sid"), rs.getBigDecimal("total"),
+                        rs.getInt("c"), rs.getInt("moved")))
+                .list().forEach(row -> settled.put(row.storeId(), row));
+
+        Map<Long, Integer> renting = new TreeMap<>();
+        db.sql("""
+                SELECT return_store_id AS sid, COUNT(*) AS c
+                  FROM rental_order
+                 WHERE status = 'RENTING' AND (:store IS NULL OR return_store_id = :store)
+                 GROUP BY return_store_id
+                """).param("store", storeId)
+                .query((rs, n) -> Map.entry(rs.getLong("sid"), rs.getInt("c")))
+                .list().forEach(entry -> renting.put(entry.getKey(), entry.getValue()));
+
+        List<StoreStat> branches = new ArrayList<>();
+        BigDecimal revenueTotal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        int settledTotal = 0, rentingTotal = 0, relocationTotal = 0;
+        for (StoreStat stat : db.sql("""
+                SELECT id, name, city FROM store WHERE (:store IS NULL OR id = :store) ORDER BY id
+                """).param("store", storeId)
+                .query((rs, n) -> new StoreStat(rs.getLong("id"), rs.getString("name"), rs.getString("city"),
+                        "0.00", 0, 0, 0)).list()) {
+            Settled money = settled.get(stat.storeId());
+            BigDecimal revenue = money == null ? BigDecimal.ZERO : money.total();
+            int settledCount = money == null ? 0 : money.count();
+            int relocationCount = money == null ? 0 : money.relocation();
+            int rentingCount = renting.getOrDefault(stat.storeId(), 0);
+            branches.add(new StoreStat(stat.storeId(), stat.storeName(), stat.city(),
+                    revenue.setScale(2, RoundingMode.HALF_UP).toPlainString(), settledCount, rentingCount, relocationCount));
+            revenueTotal = revenueTotal.add(revenue);
+            settledTotal += settledCount;
+            rentingTotal += rentingCount;
+            relocationTotal += relocationCount;
+        }
+        return new StoreBoard(branches, revenueTotal.setScale(2, RoundingMode.HALF_UP).toPlainString(),
+                settledTotal, rentingTotal, relocationTotal, clock.instant());
     }
 
     private List<Day> revenueByDay(LocalDate start, LocalDate endExclusive) {
@@ -49,7 +112,7 @@ public class StatisticsService {
                   FROM settlement
                  WHERE paid_at >= ? AND paid_at < ?
                  GROUP BY DATE(paid_at)
-                """).params(start.atStartOfDay(ZONE), endExclusive.atStartOfDay(ZONE))
+                """).params(start.atStartOfDay(), endExclusive.atStartOfDay())
                 .query((rs, n) -> new Day(rs.getDate("day").toLocalDate(),
                         rs.getBigDecimal("total").setScale(2, RoundingMode.HALF_UP).toPlainString()))
                 .list();
@@ -62,7 +125,7 @@ public class StatisticsService {
                  WHERE h.kind = 'OUT' AND h.occurred_at >= ? AND h.occurred_at < ?
                  GROUP BY h.model_snapshot
                  ORDER BY c DESC, h.model_snapshot ASC
-                """).params(start.atStartOfDay(ZONE), endExclusive.atStartOfDay(ZONE))
+                """).params(start.atStartOfDay(), endExclusive.atStartOfDay())
                 .query((rs, n) -> new Rank(rs.getString("model"), rs.getInt("c"))).list();
     }
 

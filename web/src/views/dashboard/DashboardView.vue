@@ -5,7 +5,7 @@ import * as echarts from 'echarts/core'
 import { BarChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
-import { statistics, type Stats } from '../../api/statistics'
+import { statistics, storeBoard, type Stats, type StoreBoard } from '../../api/statistics'
 import { orderError } from '../../api/order'
 
 echarts.use([BarChart, GridComponent, TooltipComponent, CanvasRenderer])
@@ -13,6 +13,7 @@ echarts.use([BarChart, GridComponent, TooltipComponent, CanvasRenderer])
 const startDate = ref('')
 const endDate = ref('')
 const stats = ref<Stats>()
+const board = ref<StoreBoard>()
 const error = ref('')
 const loading = ref(false)
 const revenueEl = ref<HTMLDivElement>()
@@ -42,6 +43,7 @@ async function load() {
   error.value = ''
   try {
     stats.value = await statistics(startDate.value, endDate.value)
+    board.value = await storeBoard(startDate.value, endDate.value)
     await nextTick()
     renderCharts()
   } catch (e) {
@@ -123,6 +125,34 @@ onBeforeUnmount(() => {
           <p v-if="!stats.popularModels.length" class="note">所选区间暂无出车记录。</p>
           <div v-show="stats.popularModels.length" ref="rankEl" style="height:280px"></div>
         </div>
+      </div>
+      <div class="box" style="margin-top:18px">
+        <h3>分店台账</h3>
+        <p v-if="!board || !board.branches.length" class="note">所选区间暂无门店台账。</p>
+        <div v-else class="scroll">
+          <table>
+            <thead>
+              <tr><th>门店</th><th>城市</th><th>区间已收款</th><th>结算单数</th><th>在租单数</th><th>异地还车</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="b in board.branches" :key="b.storeId">
+                <td>{{ b.storeName }}</td>
+                <td>{{ b.city }}</td>
+                <td>¥{{ b.revenue }}</td>
+                <td>{{ b.settledCount }}</td>
+                <td>{{ b.rentingCount }}</td>
+                <td>{{ b.relocationCount }}</td>
+              </tr>
+            </tbody>
+            <tfoot>
+              <tr>
+                <th>合计</th><th></th><th>¥{{ board.revenueTotal }}</th>
+                <th>{{ board.settledTotal }}</th><th>{{ board.rentingTotal }}</th><th>{{ board.relocationTotal }}</th>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+        <p class="sub" style="margin-top:12px;color:#435573">口径：收入与结算单按还车门店归属，在租单按约定还车门店归属；合计行等于各分店相加，可与线下台账逐笔核对。</p>
       </div>
       <p class="sub" style="margin-top:14px;color:#435573">数据截止：{{ new Date(stats.asOf).toLocaleString('zh-CN') }}；收入仅统计已收款订单。</p>
     </template>
