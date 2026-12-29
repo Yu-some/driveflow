@@ -6,12 +6,14 @@ import com.driveflow.modules.order.ReturnAppointments;
 import com.driveflow.modules.order.ReturnAppointments.Request;
 import com.driveflow.modules.store.StoreController;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import com.driveflow.modules.order.OrderData.Booking;
 import com.driveflow.modules.order.OrderData.Decision;
 import com.driveflow.modules.order.OrderData.Review;
 import com.driveflow.modules.order.OrderService;
 import com.driveflow.modules.settlement.SettlementService;
 import com.driveflow.modules.statistics.StatisticsService;
+import com.driveflow.modules.statistics.StatisticsService.StoreStat;
 import com.driveflow.modules.user.entity.Account.UserView;
 import com.driveflow.modules.user.file.FileStorageService;
 import com.driveflow.modules.user.service.SessionService;
@@ -167,8 +169,13 @@ class DModuleIntegrationTest {
     }
 
     private long rent(long target) {
-        var q = orders.quote(new Dates(booking.vehicleId(), booking.startDate(), booking.endDate(), 1L, target));
-        var input = new Booking(booking.vehicleId(), booking.startDate(), booking.endDate(), q.quoteFingerprint(), 1L, target);
+        return rent(1L, target);
+    }
+
+    // 车辆可租性按「当前所在门店」判定，连续下单时取车门店需跟随上一单的还车门店。
+    private long rent(long pickup, long target) {
+        var q = orders.quote(new Dates(booking.vehicleId(), booking.startDate(), booking.endDate(), pickup, target));
+        var input = new Booking(booking.vehicleId(), booking.startDate(), booking.endDate(), q.quoteFingerprint(), pickup, target);
         var id = Long.parseLong(orders.book(driver, UUID.randomUUID(), input).id());
         orders.decide(id, admin, UUID.randomUUID(), new Review(Decision.APPROVE, null));
         handovers.checkout(admin, id, UUID.randomUUID(), new HandoverInput(100, "正常", List.of()));
@@ -479,5 +486,91 @@ class DModuleIntegrationTest {
     private org.springframework.test.web.servlet.request.RequestPostProcessor as(UserView actor) {
         return authentication(UsernamePasswordAuthenticationToken.authenticated(actor, null,
                 List.of(new SimpleGrantedAuthority("ROLE_" + actor.role()))));
+    }
+
+    // 正常还车：车辆落到接收门店并可立即在该店出租，跨店还车留一条已完成的调拨记录。
+    @Test
+    void normalReturnParksCarInReceivingStoreAndItStaysRentable() {
+        long id = rent(4);
+        var back = handovers.returnCar(admin, id, UUID.randomUUID(),
+                new HandoverInput(13000, "还车车况正常", List.of()));
+        assertEquals(RETURNED, back.status());
+        assertEquals(4L, db.queryForObject("SELECT current_store_id FROM vehicle WHERE id=?", Long.class, car));
+        assertEquals("LISTED", db.queryForObject("SELECT status FROM vehicle WHERE id=?", String.class, car));
+        assertEquals(1, count("vehicle_transfer WHERE vehicle_id=? AND status='COMPLETED'", car));
+        assertEquals(1, count("handover WHERE order_id=? AND kind='IN' AND store_id=4", id));
+
+        var day = booking.endDate().plusDays(3);
+        var local = orders.quote(new Dates(String.valueOf(car), day, day.plusDays(1), 4L, 4L));
+        assertNotNull(local.quoteFingerprint());
+        var stale = assertThrows(ResponseStatusException.class,
+                () -> orders.quote(new Dates(String.valueOf(car), day, day.plusDays(1), 1L, 1L)));
+        assertEquals("VEHICLE_UNAVAILABLE", stale.getReason());
+    }
+
+    // 异常还车：车辆直接进维保并不再出现在可租列表，状态历史同步收尾。
+    @Test
+    void abnormalReturnParksCarInMaintenance() {
+        long id = rent(1);
+        var back = handovers.returnCar(admin, id, UUID.randomUUID(),
+                new HandoverInput(13100, "右前叶子板凹陷", List.of(), true));
+        assertEquals(RETURNED, back.status());
+        assertEquals("MAINTENANCE", db.queryForObject("SELECT status FROM vehicle WHERE id=?", String.class, car));
+        assertEquals("MAINTENANCE", db.queryForObject("""
+                SELECT status FROM vehicle_status_history WHERE vehicle_id=? ORDER BY valid_from DESC,id DESC LIMIT 1
+                """, String.class, car));
+        var day = booking.endDate().plusDays(3);
+        var blocked = assertThrows(ResponseStatusException.class,
+                () -> orders.quote(new Dates(String.valueOf(car), day, day.plusDays(1), 1L, 1L)));
+        assertEquals("VEHICLE_UNAVAILABLE", blocked.getReason());
+    }
+
+    // 结算与统计回归：一单只留一张收款凭证，分店台账合计与总部收入对得上，门店管理员只看到本店。
+    @Test
+    void storeBoardAddsUpToHeadquartersAndBranchSeesItsOwnLedger() {
+        long local = rent(2);
+        handovers.returnCar(admin, local, UUID.randomUUID(), new HandoverInput(12600, "还车", List.of()));
+        var settledLocal = settlements.settle(admin, local, UUID.randomUUID());
+        assertEquals(1, count("settlement WHERE order_id=?", local));
+        assertThrows(ResponseStatusException.class, () -> settlements.settle(admin, local, UUID.randomUUID()));
+        assertEquals(1, count("settlement WHERE order_id=?", local));
+
+        long cross = rent(2, 4);
+        handovers.returnCar(admin, cross, UUID.randomUUID(), new HandoverInput(12700, "还车", List.of()));
+        settlements.settle(admin, cross, UUID.randomUUID());
+
+        var start = LocalDate.now().minusDays(7);
+        var end = LocalDate.now();
+        var headquarters = statistics.storeBoard(start, end, null);
+        var expectedRevenue = statistics.stats(start, end).revenueByDay().stream()
+                .map(day -> new BigDecimal(day.amount())).reduce(BigDecimal.ZERO, BigDecimal::add)
+                .setScale(2, RoundingMode.HALF_UP).toPlainString();
+        assertEquals(expectedRevenue, headquarters.revenueTotal());
+        assertEquals(headquarters.branches().stream().mapToInt(StoreStat::settledCount).sum(),
+                headquarters.settledTotal());
+        assertEquals(headquarters.branches().stream().mapToInt(StoreStat::rentingCount).sum(),
+                headquarters.rentingTotal());
+        var branchRevenue = headquarters.branches().stream()
+                .map(stat -> new BigDecimal(stat.revenue())).reduce(BigDecimal.ZERO, BigDecimal::add)
+                .setScale(2, RoundingMode.HALF_UP).toPlainString();
+        assertEquals(headquarters.revenueTotal(), branchRevenue);
+        assertTrue(headquarters.branches().stream()
+                .anyMatch(stat -> stat.storeId() == 4L && stat.settledCount() >= 1 && stat.relocationCount() >= 1));
+
+        var branch = statistics.storeBoard(start, end, 4L);
+        assertEquals(1, branch.branches().size());
+        assertEquals(4L, branch.branches().get(0).storeId());
+        var fromHeadquarters = headquarters.branches().stream()
+                .filter(stat -> stat.storeId() == 4L).findFirst().orElseThrow();
+        assertEquals(fromHeadquarters.revenue(), branch.revenueTotal());
+        assertEquals(fromHeadquarters.settledCount(), branch.settledTotal());
+        assertEquals(settledLocal.paidAmount(), db.queryForObject("""
+                SELECT paid_amount FROM settlement WHERE order_id=?
+                """, BigDecimal.class, local).setScale(2, RoundingMode.HALF_UP).toPlainString());
+
+        // 起止两端都按自然日计入区间：当天结算的订单必须落在「当天到当天」的台账里。
+        var todayOnly = statistics.storeBoard(LocalDate.now(), LocalDate.now(), null);
+        assertTrue(todayOnly.settledTotal() >= 2);
+        assertTrue(new BigDecimal(todayOnly.revenueTotal()).compareTo(BigDecimal.ZERO) > 0);
     }
 }
