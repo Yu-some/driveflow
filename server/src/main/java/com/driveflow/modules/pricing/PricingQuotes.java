@@ -4,6 +4,7 @@ import com.driveflow.common.ApiResponse;
 import com.driveflow.modules.order.Availability;
 import com.driveflow.modules.pricing.BookingPricing.Quote;
 import com.driveflow.modules.user.entity.Account.UserView;
+import com.driveflow.modules.user.service.CouponWalletService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
@@ -15,6 +16,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.util.List;
 
 import static org.springframework.http.HttpStatus.BAD_REQUEST;
 
@@ -29,7 +31,8 @@ public class PricingQuotes {
     public record Preview(@NotNull @Pattern(regexp = "[1-9][0-9]{0,17}") String vehicleId,
                           LocalDate startDate, LocalDate endDate,
                           OffsetDateTime startAt, OffsetDateTime endAt,
-                          Long pickupStoreId, Long returnStoreId, Long protectionPlanId, String packageCode) {}
+                          Long pickupStoreId, Long returnStoreId, Long protectionPlanId, String packageCode,
+                          String couponCode) {}
 
     /**
      * B 的改单/续租试算入口，供 A 的订单变更接口复用前先行验证。
@@ -45,11 +48,14 @@ public class PricingQuotes {
     private final BookingPricing pricing;
     private final PromotionPricing promotions;
     private final Availability availability;
+    private final CouponWalletService coupons;
 
-    public PricingQuotes(BookingPricing pricing, PromotionPricing promotions, Availability availability) {
+    public PricingQuotes(BookingPricing pricing, PromotionPricing promotions, Availability availability,
+                         CouponWalletService coupons) {
         this.pricing = pricing;
         this.promotions = promotions;
         this.availability = availability;
+        this.coupons = coupons;
     }
 
     @PostMapping("/quotes")
@@ -65,13 +71,21 @@ public class PricingQuotes {
             availability.validate(input.startDate(), input.endDate());
             Quote quote = pricing.route(vehicle, input.startDate(), input.endDate(),
                     input.pickupStoreId(), input.returnStoreId(), input.protectionPlanId(), userId).quote();
-            return ApiResponse.ok(promotions.applyPackage(quote, input.packageCode()));
+            return ApiResponse.ok(applyPromotions(quote, input, actor));
         }
         OffsetDateTime now = availability.localTime().atZone(ZoneId.of("Asia/Shanghai")).toOffsetDateTime();
         if (input.startAt().isBefore(now)) throw new ResponseStatusException(BAD_REQUEST, "INVALID_DATES");
         Quote quote = pricing.route(vehicle, input.startAt(), input.endAt(),
                 input.pickupStoreId(), input.returnStoreId(), input.protectionPlanId(), userId).quote();
-        return ApiResponse.ok(promotions.applyPackage(quote, input.packageCode()));
+        return ApiResponse.ok(applyPromotions(quote, input, actor));
+    }
+
+    /** 套餐与券同算：券码必须来自 C 的本人可用券白名单，B 不信任客户端自行传入的任意券。 */
+    private Quote applyPromotions(Quote base, Preview input, UserView actor) {
+        String couponCode = input.couponCode();
+        List<String> eligible = couponCode == null || couponCode.isBlank()
+                ? List.of() : coupons.eligibleCouponCodes(actor);
+        return promotions.apply(base, input.packageCode(), eligible, couponCode);
     }
 
     @PostMapping("/change-quotes")

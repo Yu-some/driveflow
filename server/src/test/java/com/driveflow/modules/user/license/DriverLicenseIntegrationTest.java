@@ -224,6 +224,27 @@ class DriverLicenseIntegrationTest {
         assertTrue(verifiedData.get("depositFreeEligible").asBoolean());
         assertEquals("C1", verifiedData.at("/license/licenseClass").asText());
         assertFalse(verified.getResponse().getContentAsString().contains("TEST-DL-000001"));
+        MvcResult briefs = http.perform(get("/api/v1/admin/driver-license-statuses")
+                .param("userIds", driver.id() + "," + other.id())
+                .header("Authorization", bearer(hqToken))).andReturn();
+        assertEquals(200, briefs.getResponse().getStatus());
+        JsonNode briefData = body(briefs).get("data");
+        assertEquals(2, briefData.size());
+        for (JsonNode item : briefData) {
+            if (item.get("userId").asLong() == Long.parseLong(driver.id())) {
+                assertEquals("VERIFIED", item.get("status").asText());
+                assertTrue(item.get("eligibleNow").asBoolean());
+                assertTrue(item.get("depositFreeEligible").asBoolean());
+                assertEquals(today.plusYears(1).toString(), item.get("validUntil").asText());
+            } else {
+                assertEquals(Long.parseLong(other.id()), item.get("userId").asLong());
+                assertEquals("MISSING", item.get("status").asText());
+                assertFalse(item.get("eligibleNow").asBoolean());
+            }
+        }
+        assertEquals(403, http.perform(get("/api/v1/admin/driver-license-statuses")
+                .param("userIds", driver.id()).header("Authorization", bearer(branchToken)))
+                .andReturn().getResponse().getStatus());
 
         LocalDate through = today.plusYears(1);
         Eligibility ok = licenses.eligibility(Long.parseLong(driver.id()), through, "C2");
