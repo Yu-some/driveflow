@@ -104,12 +104,23 @@ public class MemberService {
         long total = db.sql("SELECT COUNT(*) FROM order_review WHERE vehicle_id=?").param(vehicleId).query(Long.class).single();
         List<ReviewView> items = db.sql("""
                 SELECT id,order_id,user_id,vehicle_id,rating,content,created_at FROM order_review
-                 WHERE vehicle_id=? ORDER BY id DESC LIMIT :size OFFSET :offset
-                """).param(vehicleId).param("size", size).param("offset", (page - 1L) * size)
+                 WHERE vehicle_id=:vehicleId ORDER BY id DESC LIMIT :size OFFSET :offset
+                """).param("vehicleId", vehicleId).param("size", size).param("offset", (page - 1L) * size)
                 .query((rs, n) -> new ReviewView(rs.getLong("id"), rs.getLong("order_id"), rs.getLong("user_id"),
                         rs.getLong("vehicle_id"), rs.getInt("rating"), rs.getString("content"),
                         rs.getTimestamp("created_at").toInstant())).list();
         return new PageResult<>(items, page, size, total);
+    }
+
+    /** 仅本人可见自己的评价；用于会员中心区分待评价订单与订单详情回显。 */
+    public List<ReviewView> myReviews(UserView actor) {
+        userOnly(actor);
+        return db.sql("""
+                SELECT id,order_id,user_id,vehicle_id,rating,content,created_at FROM order_review
+                 WHERE user_id=? ORDER BY id DESC
+                """).param(Long.parseLong(actor.id())).query((rs, n) -> new ReviewView(rs.getLong("id"),
+                rs.getLong("order_id"), rs.getLong("user_id"), rs.getLong("vehicle_id"), rs.getInt("rating"),
+                rs.getString("content"), rs.getTimestamp("created_at").toInstant())).list();
     }
 
     /** D 结算后也可调用；order_id 唯一保证重复事件只发一次。实收向下取整，每 1 元 1 分。 */
