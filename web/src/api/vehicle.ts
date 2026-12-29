@@ -37,8 +37,10 @@ export function calendar(id: string, start: string, trip: { pickupStoreId?: numb
 }
 
 export interface FleetQuery {
-  startDate: string
-  endDate: string
+  startDate?: string
+  endDate?: string
+  startAt?: string
+  endAt?: string
   pickupStoreId: string
   returnStoreId: string
   energy?: string
@@ -51,10 +53,16 @@ export async function fleet(query: FleetQuery) {
   const cars: Vehicle[] = []
   for (let page = 1; ; page++) {
     const params = new URLSearchParams({
-      startDate: query.startDate, endDate: query.endDate,
       pickupStoreId: query.pickupStoreId, returnStoreId: query.returnStoreId,
       size: '100', page: String(page),
     })
+    if (query.startAt && query.endAt) {
+      params.set('startAt', query.startAt)
+      params.set('endAt', query.endAt)
+    } else if (query.startDate && query.endDate) {
+      params.set('startDate', query.startDate)
+      params.set('endDate', query.endDate)
+    }
     if (query.energy) params.set('energy', query.energy)
     if (query.gearbox) params.set('gearbox', query.gearbox)
     if (query.minSeats) params.set('minSeats', String(query.minSeats))

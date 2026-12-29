@@ -96,7 +96,7 @@ class D3D4D5IntegrationTest {
                 SELECT COALESCE(MAX(version_no),0)+1,1.2,'[{"minDays":3,"rate":0.95}]',?,20,20,30,30,20
                   FROM pricing_version
                 """, admin.id());
-        db.update("UPDATE store SET self_checkout=TRUE, self_return=TRUE WHERE id=1");
+        db.update("UPDATE store SET self_pickup=TRUE, self_return=TRUE WHERE id=1");
         day = ZonedDateTime.now(ZONE).toLocalDate().plusDays(2);
         startAt = day.atTime(10, 0).atZone(ZONE).toOffsetDateTime();
         endAt = day.atTime(15, 0).atZone(ZONE).toOffsetDateTime();
@@ -115,7 +115,7 @@ class D3D4D5IntegrationTest {
     @AfterEach
     void cleanup() throws Exception {
         if (admin == null) return;
-        db.update("UPDATE store SET self_checkout=FALSE, self_return=FALSE WHERE id=1");
+        db.update("UPDATE store SET self_pickup=FALSE, self_return=FALSE WHERE id=1");
         var ids = db.queryForList("SELECT process_id FROM rental_order WHERE vehicle_id=?", String.class, car);
         for (String id : ids) {
             if (id != null) {

@@ -82,7 +82,7 @@ public class SelfHandoverService {
     // ---------- 门店自助能力 ----------
 
     public Map<String, Object> capability(long storeId) {
-        return db.sql("SELECT self_checkout AS selfCheckout, self_return AS selfReturn FROM store WHERE id=?")
+        return db.sql("SELECT self_pickup AS selfCheckout, self_return AS selfReturn FROM store WHERE id=?")
                 .param(storeId).query((rs, n) -> {
                     Map<String, Object> map = new java.util.LinkedHashMap<>();
                     map.put("storeId", storeId);
@@ -96,7 +96,7 @@ public class SelfHandoverService {
     public Map<String, Object> configure(UserView actor, long storeId, Map<String, Object> body) {
         if (!"ADMIN".equals(actor.role()) || actor.storeId() != null)
             throw new ResponseStatusException(FORBIDDEN, "FORBIDDEN");
-        db.sql("UPDATE store SET self_checkout=?, self_return=? WHERE id=?")
+        db.sql("UPDATE store SET self_pickup=?, self_return=? WHERE id=?")
                 .params(Boolean.TRUE.equals(body.get("selfCheckout")), Boolean.TRUE.equals(body.get("selfReturn")), storeId)
                 .update();
         return capability(storeId);
@@ -111,7 +111,7 @@ public class SelfHandoverService {
             Row row = orders.lockForSelfService(orderId, owner);
             if (row.status() != OrderStatus.APPROVED)
                 throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
-            requireFlag(row.pickupStoreId(), "self_checkout", "SELF_CHECKOUT_UNSUPPORTED");
+            requireFlag(row.pickupStoreId(), "self_pickup", "SELF_CHECKOUT_UNSUPPORTED");
             validate(input);
             Instant now = clock.instant();
             if (Boolean.TRUE.equals(input.simulateFailure()))

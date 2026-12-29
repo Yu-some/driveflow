@@ -95,7 +95,7 @@ onMounted(load)
       <tbody>
         <tr v-for="s in stores" :key="s.id">
           <td>{{ name(s.id) }}</td>
-          <td><input type="checkbox" :checked="s.selfCheckout" @change="toggle(s.id, 'selfCheckout', ($event.target as HTMLInputElement).checked)"></td>
+          <td><input type="checkbox" :checked="s.selfPickup" @change="toggle(s.id, 'selfCheckout', ($event.target as HTMLInputElement).checked)"></td>
           <td><input type="checkbox" :checked="s.selfReturn" @change="toggle(s.id, 'selfReturn', ($event.target as HTMLInputElement).checked)"></td>
         </tr>
       </tbody>
