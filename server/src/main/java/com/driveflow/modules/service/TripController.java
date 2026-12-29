@@ -19,10 +19,7 @@ import java.util.List;
 
 import static org.springframework.http.HttpStatus.CONFLICT;
 
-/**
- * C2 用车中只读行程。当前尚未接 A 的 startAt/endAt：旧自然日单以约定归还日次日的北京零点为截止，
- * 由服务端时钟计算倒计时；A 引入时分字段后再替换截止时间，前端不自行决定是否超时。
- */
+/** C2 行程与工单只读入口：在租可提交新工单，RETURNED/SETTLED 后本人仍可回查既有工单进度。 */
 @RestController
 @RequestMapping("/api/v1")
 public class TripController {
@@ -47,7 +44,10 @@ public class TripController {
     @GetMapping("/orders/{id}/trip")
     public ApiResponse<Trip> trip(@AuthenticationPrincipal UserView actor, @PathVariable long id) {
         Order order = orders.detail(id, actor, false);
-        if (order.status() != OrderStatus.RENTING) throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
+        if (order.status() != OrderStatus.RENTING && order.status() != OrderStatus.RETURNED
+                && order.status() != OrderStatus.SETTLED) {
+            throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
+        }
         Instant now = clock.instant();
         LocalDate dueDate = order.endDate();
         // A1 时分单以约定归还时刻为截止；旧自然日单沿用约定归还日次日北京零点。

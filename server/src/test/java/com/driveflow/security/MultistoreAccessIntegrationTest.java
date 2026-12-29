@@ -153,6 +153,8 @@ class MultistoreAccessIntegrationTest {
                 DELETE n FROM notification n JOIN order_event e ON n.event_id=e.id
                 JOIN rental_order o ON e.order_id=o.id WHERE o.vehicle_id=?
                 """, car);
+        db.update("UPDATE payment_entry p JOIN rental_order o ON p.order_id=o.id SET p.source_entry_id=NULL WHERE o.vehicle_id=?", car);
+        db.update("DELETE p FROM payment_entry p JOIN rental_order o ON p.order_id=o.id WHERE o.vehicle_id=?", car);
         db.update("""
                 DELETE hp FROM handover_photo hp JOIN handover h ON h.id=hp.handover_id
                 WHERE h.order_id IN (SELECT id FROM rental_order WHERE vehicle_id=?)
@@ -234,6 +236,18 @@ class MultistoreAccessIntegrationTest {
                         .param("scope", "HANDOVER").header("Authorization", bearer(token)))
                 .andReturn();
         assertEquals(201, result.getResponse().getStatus());
+        long id = Long.parseLong(json.readTree(result.getResponse().getContentAsByteArray())
+                .at("/data/id").asText());
+        uploaded.add(id);
+        return id;
+    }
+
+    private long uploadUserServicePhoto(String token) throws Exception {
+        MockMultipartFile file = new MockMultipartFile("file", "service-request.png", "image/png", TINY_PNG);
+        MvcResult result = http.perform(multipart("/api/v1/me/files").file(file)
+                        .param("scope", "SERVICE_REQUEST").header("Authorization", bearer(token)))
+                .andReturn();
+        assertEquals(201, result.getResponse().getStatus(), result.getResponse().getContentAsString());
         long id = Long.parseLong(json.readTree(result.getResponse().getContentAsByteArray())
                 .at("/data/id").asText());
         uploaded.add(id);
@@ -664,5 +678,105 @@ class MultistoreAccessIntegrationTest {
         assertEquals("USED", used.get("displayStatus").asText());
         assertFalse(used.get("eligibleNow").asBoolean());
         assertFalse(couponWallet.eligibleCouponCodes(driverId).contains("NEW100"));
+    }
+
+    @Test
+    void pickupGuideIsOrderScopedAndOpensOnlyAfterPayment() throws Exception {
+        long id = book(PICKUP_STORE, RETURN_STORE);
+        String pickupToken = token(pickup), receiverToken = token(receiver), unrelatedToken = token(unrelated);
+        String hqToken = token(headquarters), driverToken = token(driver), otherToken = token(other);
+        String path = "/api/v1/admin/orders/" + id + "/pickup-instructions";
+        String body = "{\"pickupSpot\":\"B2-07\",\"pickupInstructions\":\"东门进入后右转，前台取钥匙\"}";
+        assertEquals(403, http.perform(patch(path).header("Authorization", bearer(receiverToken))
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn().getResponse().getStatus());
+        assertEquals(404, http.perform(patch(path).header("Authorization", bearer(unrelatedToken))
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn().getResponse().getStatus());
+        assertEquals(403, http.perform(patch(path).header("Authorization", bearer(driverToken))
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn().getResponse().getStatus());
+        MvcResult saved = http.perform(patch(path).header("Authorization", bearer(pickupToken))
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn();
+        assertEquals(200, saved.getResponse().getStatus(), saved.getResponse().getContentAsString());
+        assertEquals("B2-07", json.readTree(saved.getResponse().getContentAsByteArray()).at("/data/pickupSpot").asText());
+        MvcResult hqSaved = http.perform(patch(path).header("Authorization", bearer(hqToken))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"pickupSpot\":\"B2-08\",\"pickupInstructions\":\"总部复核后的指引\"}")).andReturn();
+        assertEquals(200, hqSaved.getResponse().getStatus());
+
+        String get = "/api/v1/orders/" + id + "/pickup-instructions";
+        assertEquals(403, getWith(get, driverToken).getResponse().getStatus());
+        assertEquals(200, postJson("/api/v1/admin/orders/" + id + "/decision", pickupToken,
+                "{\"decision\":\"APPROVE\"}", true).getResponse().getStatus());
+        db.update("""
+                INSERT INTO payment_entry(order_id,business_key,kind,amount,status,operator_id)
+                VALUES (?,?,'PAY',1.00,'FAILED',?)
+                """, id, id + ":GUIDE-TEST", Long.parseLong(driver.id()));
+        MvcResult locked = getWith(get, driverToken);
+        assertEquals(403, locked.getResponse().getStatus());
+        assertEquals("PICKUP_GUIDE_LOCKED", errorCode(locked));
+        db.update("UPDATE payment_entry SET status='SUCCESS',succeeded_at=CURRENT_TIMESTAMP(3) WHERE business_key=?",
+                id + ":GUIDE-TEST");
+        MvcResult guide = getWith(get, driverToken);
+        assertEquals(200, guide.getResponse().getStatus(), guide.getResponse().getContentAsString());
+        assertEquals("B2-08", json.readTree(guide.getResponse().getContentAsByteArray()).at("/data/pickupSpot").asText());
+        assertEquals("总部复核后的指引", json.readTree(guide.getResponse().getContentAsByteArray())
+                .at("/data/pickupInstructions").asText());
+        assertEquals(404, getWith(get, otherToken).getResponse().getStatus());
+        assertEquals(403, getWith(get, receiverToken).getResponse().getStatus());
+        assertEquals(200, getWith(get, pickupToken).getResponse().getStatus());
+    }
+
+    @Test
+    void serviceRequestPhotosStayAuthorizedAndReturnedOrdersRemainReadable() throws Exception {
+        long id = book(PICKUP_STORE, RETURN_STORE);
+        String pickupToken = token(pickup), receiverToken = token(receiver), unrelatedToken = token(unrelated);
+        String driverToken = token(driver), otherToken = token(other);
+        assertEquals(200, postJson("/api/v1/admin/orders/" + id + "/decision", pickupToken,
+                "{\"decision\":\"APPROVE\"}", true).getResponse().getStatus());
+        assertEquals(200, postJson("/api/v1/admin/orders/" + id + "/checkout", pickupToken,
+                "{\"mileageKm\":12000,\"condition\":\"正常\",\"photoIds\":[]}", true).getResponse().getStatus());
+        long photo = uploadUserServicePhoto(driverToken);
+        assertEquals(200, getWith("/api/v1/files/" + photo, driverToken).getResponse().getStatus());
+        assertEquals(404, getWith("/api/v1/files/" + photo, otherToken).getResponse().getStatus());
+
+        MvcResult created = postJson("/api/v1/orders/" + id + "/service-requests", driverToken,
+                "{\"type\":\"FAULT\",\"locationNote\":\"回归测试路段 K2\",\"description\":\"仪表盘黄灯\",\"photoIds\":[\""
+                        + photo + "\"]}", true);
+        assertEquals(201, created.getResponse().getStatus(), created.getResponse().getContentAsString());
+        JsonNode request = json.readTree(created.getResponse().getContentAsByteArray()).get("data");
+        assertEquals(1, request.get("photoIds").size());
+        assertEquals(photo, request.at("/photoIds/0").asLong());
+        long requestId = request.get("id").asLong();
+
+        assertEquals(200, getWith("/api/v1/files/" + photo, receiverToken).getResponse().getStatus());
+        assertEquals(200, getWith("/api/v1/files/" + photo, pickupToken).getResponse().getStatus());
+        assertEquals(404, getWith("/api/v1/files/" + photo, unrelatedToken).getResponse().getStatus());
+        assertEquals(404, getWith("/api/v1/files/" + photo, otherToken).getResponse().getStatus());
+        JsonNode listed = json.readTree(getWith("/api/v1/admin/service-requests?size=100", receiverToken)
+                .getResponse().getContentAsByteArray()).at("/data/items");
+        boolean found = false;
+        for (JsonNode item : listed) {
+            if (item.get("id").asLong() == requestId) {
+                found = true;
+                assertEquals(1, item.get("photoIds").size());
+                assertEquals(photo, item.at("/photoIds/0").asLong());
+            }
+        }
+        assertTrue(found);
+
+        assertEquals(200, postJson("/api/v1/admin/orders/" + id + "/return", receiverToken,
+                "{\"mileageKm\":12300,\"condition\":\"正常\",\"photoIds\":[]}", true).getResponse().getStatus());
+        MvcResult targets = getWith("/api/v1/admin/orders/" + id + "/after-rental-targets", receiverToken);
+        assertEquals(200, targets.getResponse().getStatus(), targets.getResponse().getContentAsString());
+        JsonNode targetData = json.readTree(targets.getResponse().getContentAsByteArray()).get("data");
+        assertEquals(2, targetData.get("handovers").size());
+        assertEquals(1, targetData.get("serviceRequests").size());
+        assertEquals(requestId, targetData.at("/serviceRequests/0/id").asLong());
+        MvcResult trip = getWith("/api/v1/orders/" + id + "/trip", driverToken);
+        assertEquals(200, trip.getResponse().getStatus(), trip.getResponse().getContentAsString());
+        JsonNode tripData = json.readTree(trip.getResponse().getContentAsByteArray()).get("data");
+        assertEquals("RETURNED", tripData.at("/order/status").asText());
+        assertEquals(requestId, tripData.at("/serviceRequests/0/id").asLong());
+        assertEquals(photo, tripData.at("/serviceRequests/0/photoIds/0").asLong());
+        assertEquals(404, getWith("/api/v1/orders/" + id + "/trip", otherToken).getResponse().getStatus());
     }
 }

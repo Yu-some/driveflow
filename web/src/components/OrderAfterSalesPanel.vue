@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { request, sessionToken } from '../api/client'
-import { orderError, type Order } from '../api/order'
-import { uploadImage, loadAuthorizedPreview } from '../api/file'
+import { orderError, pickupGuide as getPickupGuide, savePickupGuide, type Order, type PickupGuide } from '../api/order'
+import { uploadUserImage, loadAuthorizedPreview } from '../api/file'
 import { useStores } from '../api/stores'
 
 interface Invoice { id: number, title: string, taxNo?: string, amount: string, status: string, reason?: string }
-interface AfterRental { id: number, type: string, status: string, amount: string, reason: string, evidenceFileId?: number, handoverId?: number }
+interface AfterRental { id: number, type: string, status: string, amount: string, reason: string, evidenceFileId?: number, handoverId?: number, serviceRequestId?: number }
 interface SelfSub { id: number, kind: string, status: string, submittedAt: string, mileageKm: number, energyLevel?: string, conditionNote: string, parkingSpot?: string, rejectReason?: string, handoverId?: number, photoIds: string[] }
 interface Cap { selfCheckout: boolean, selfReturn: boolean }
+interface HandoverOption { id: number, kind: string, occurredAt: string, mileageKm: number, condition: string }
+interface ServiceRequestOption { id: number, type: string, status: string, description: string, createdAt: string }
+interface AfterRentalTargets { handovers: HandoverOption[], serviceRequests: ServiceRequestOption[] }
 
 const props = defineProps<{ order: Order, admin: boolean, branch?: number }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -30,6 +33,17 @@ const caseType = ref('DAMAGE')
 const caseAmount = ref<number>()
 const caseReason = ref('')
 const caseEvidence = ref<number>()
+const caseHandoverId = ref<number | null>(null)
+const caseServiceRequestId = ref<number | null>(null)
+const handoverOptions = ref<HandoverOption[]>([])
+const serviceRequestOptions = ref<ServiceRequestOption[]>([])
+
+const pickupGuideInfo = ref<PickupGuide>()
+const pickupSpotInput = ref('')
+const pickupInstructionsInput = ref('')
+const guideBusy = ref(false)
+const guideError = ref('')
+const guideNotice = ref('')
 
 const mileageKm = ref<number>()
 const energyLevel = ref('')
@@ -47,6 +61,8 @@ const statusLabels: Record<string, string> = { PENDING_REVIEW: '待复核', APPR
 const caseTypeLabels: Record<string, string> = { DAMAGE: '车损', VIOLATION: '违章', OTHER: '其他' }
 const caseStatusLabels: Record<string, string> = { OPEN: '待处理', DEDUCTED: '已扣款', WAIVED: '已豁免' }
 const invoiceStatusLabels: Record<string, string> = { PENDING: '待开具', ISSUED: '已开具', REJECTED: '已拒绝' }
+const serviceRequestTypeLabels: Record<string, string> = { FAULT: '故障', ACCIDENT: '事故', RESCUE: '模拟救援', SUPPORT: '客服' }
+const serviceRequestStatusLabels: Record<string, string> = { SUBMITTED: '待受理', ACCEPTED: '处理中', CLOSED: '已办结' }
 
 const timed = computed(() => !!(props.order.startAt && props.order.endAt))
 const pendingSub = computed(() => subs.value.find(s => s.kind === 'RETURN' && s.status === 'PENDING_REVIEW'))
@@ -55,21 +71,30 @@ const canSelfCheckout = computed(() => !props.admin && props.order.status === 'A
 const canSelfReturn = computed(() => !props.admin && props.order.status === 'RENTING' && capReturn.value.selfReturn && !pendingSub.value)
 const canReview = computed(() => props.admin && !!pendingSub.value && (!props.branch || props.branch === props.order.returnStoreId))
 const canCase = computed(() => props.admin && ['RETURNED', 'SETTLED'].includes(props.order.status) && (!props.branch || props.branch === props.order.returnStoreId))
+const canEditGuide = computed(() => props.admin && ['PENDING', 'APPROVED'].includes(props.order.status)
+  && (!props.branch || props.branch === props.order.pickupStoreId))
 
 async function load() {
   try {
     const base = props.admin ? '/admin' : ''
-    const [inv, cs, ss] = await Promise.all([
+    const [inv, cs, ss, guide] = await Promise.all([
       request<Invoice[]>(`${base}/orders/${props.order.id}/invoices`),
       request<AfterRental[]>(`${base}/orders/${props.order.id}/after-rental-cases`),
       request<SelfSub[]>(`/orders/${props.order.id}/self-handovers`),
+      getPickupGuide(props.order.id).catch(() => null),
     ])
     invoices.value = inv
     cases.value = cs
     subs.value = ss
+    pickupGuideInfo.value = guide ?? undefined
+    pickupSpotInput.value = guide?.pickupSpot ?? ''
+    pickupInstructionsInput.value = guide?.pickupInstructions ?? ''
     capPickup.value = await request<Cap>(`/stores/${props.order.pickupStoreId}/self-service`).catch(() => ({ selfCheckout: false, selfReturn: false }))
     capReturn.value = await request<Cap>(`/stores/${props.order.returnStoreId}/self-service`).catch(() => ({ selfCheckout: false, selfReturn: false }))
     if (props.admin) {
+      const targets = await request<AfterRentalTargets>(`/admin/orders/${props.order.id}/after-rental-targets`).catch(() => null)
+      handoverOptions.value = targets?.handovers ?? []
+      serviceRequestOptions.value = targets?.serviceRequests ?? []
       const pending = await request<SelfSub[]>(`/admin/self-returns?status=PENDING_REVIEW`)
       const mine = pending.filter(s => s.kind === 'RETURN')
       if (mine.length) subs.value = [...subs.value.filter(s => !mine.some(m => m.id === s.id)), ...mine]
@@ -124,8 +149,10 @@ async function openCase() {
   try {
     await request(`/admin/orders/${props.order.id}/after-rental-cases`, { method: 'POST', body: JSON.stringify({
       type: caseType.value, amount: caseAmount.value ?? 0, reason: caseReason.value, evidenceFileId: caseEvidence.value || null,
+      handoverId: caseHandoverId.value ?? undefined, serviceRequestId: caseServiceRequestId.value ?? undefined,
     }) })
     caseAmount.value = undefined; caseReason.value = ''; caseEvidence.value = undefined
+    caseHandoverId.value = null; caseServiceRequestId.value = null
     emit('changed'); await load()
   } catch (e) { error.value = orderError(e) } finally { busy.value = false }
 }
@@ -145,11 +172,25 @@ async function pickPhoto(e: Event) {
   photoBusy.value = true; photoError.value = ''
   try {
     for (const file of files) {
-      const { id } = await uploadImage(file, 'HANDOVER')
+      const { id } = await uploadUserImage(file, 'HANDOVER')
       photoIds.value.push(id)
     }
   } catch (err) { photoError.value = err instanceof Error ? err.message : '照片上传失败' }
   finally { photoBusy.value = false; (e.target as HTMLInputElement).value = '' }
+}
+
+async function saveGuide() {
+  if (guideBusy.value) return
+  guideBusy.value = true; guideError.value = ''; guideNotice.value = ''
+  try {
+    pickupGuideInfo.value = await savePickupGuide(props.order.id, {
+      pickupSpot: pickupSpotInput.value.trim(),
+      pickupInstructions: pickupInstructionsInput.value.trim() || undefined,
+    })
+    guideNotice.value = '取车指引已保存，司机付款后可在订单中查看。'
+    emit('changed')
+  } catch (e) { guideError.value = orderError(e) }
+  finally { guideBusy.value = false }
 }
 
 async function submitSelf(kind: 'CHECKOUT' | 'RETURN') {
@@ -185,6 +226,28 @@ async function decideSelf(submissionId: number, decision: 'APPROVE' | 'REJECT', 
   <section class="panel after-sales">
     <h3>单据与自助服务</h3>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
+    <div v-if="pickupGuideInfo || canEditGuide" class="block">
+      <h4>订单取车指引</h4>
+      <template v-if="canEditGuide">
+        <div class="cols">
+          <label>具体车位<input v-model="pickupSpotInput" maxlength="120" :disabled="guideBusy" placeholder="如 B1-A12"></label>
+          <label>操作说明（选填）<input v-model="pickupInstructionsInput" maxlength="500" :disabled="guideBusy" placeholder="如：从东门进，至前台取钥匙"></label>
+        </div>
+        <div class="row-actions">
+          <button type="button" class="soft" :disabled="guideBusy || !pickupSpotInput.trim()" @click="saveGuide">
+            {{ guideBusy ? '正在保存…' : '保存取车指引' }}
+          </button>
+          <span class="sub">交车前可修改；司机完成付款后在订单中看到此指引。</span>
+        </div>
+        <p v-if="guideError" class="error" role="alert">{{ guideError }}</p>
+        <p v-if="guideNotice" class="success" role="status">{{ guideNotice }}</p>
+        <p v-if="pickupGuideInfo" class="sub">当前已保存：{{ pickupGuideInfo.pickupSpot }}<template v-if="pickupGuideInfo.pickupInstructions"> · {{ pickupGuideInfo.pickupInstructions }}</template></p>
+      </template>
+      <template v-else-if="pickupGuideInfo">
+        <p><b>具体车位：</b>{{ pickupGuideInfo.pickupSpot }}</p>
+        <p v-if="pickupGuideInfo.pickupInstructions"><b>操作说明：</b>{{ pickupGuideInfo.pickupInstructions }}</p>
+      </template>
+    </div>
     <div v-if="pickupStore?.directions || returnStore?.directions" class="block">
       <h4>取还车指引</h4>
       <p v-if="pickupStore?.directions"><b>取车 · {{ pickupStore.name }}：</b>{{ pickupStore.directions }}</p>
@@ -204,7 +267,7 @@ async function decideSelf(submissionId: number, decision: 'APPROVE' | 'REJECT', 
       <div class="cols">
         <label>里程表读数（km）<input v-model.number="mileageKm" type="number" min="0" :disabled="busy" required></label>
         <label>油量 / 电量<input v-model="energyLevel" maxlength="4" placeholder="如 65%" :disabled="busy"></label>
-        <label v-if="canSelfCheckout">停车位置<input v-model="parkingSpot" maxlength="80" placeholder="如 B1-A12" :disabled="busy"></label>
+        <label>{{ canSelfCheckout ? '停车位置' : '还车停车位置' }}<input v-model="parkingSpot" maxlength="80" placeholder="如 B1-A12" :disabled="busy"></label>
         <label>车况 / 异常说明<input v-model="condition" maxlength="500" :disabled="busy" required></label>
       </div>
       <label>外观与仪表照片（PNG/JPEG，≤5MiB）
@@ -272,7 +335,7 @@ async function decideSelf(submissionId: number, decision: 'APPROVE' | 'REJECT', 
       <h4>租后事项（车损 / 违章）</h4>
       <div v-for="c in cases" :key="c.id" class="case-line">
         <p><strong>#{{ c.id }} {{ caseTypeLabels[c.type] || c.type }}</strong> · {{ caseStatusLabels[c.status] || c.status }} · {{ money(c.amount) }} · {{ c.reason }}
-          <span class="sub">（经办人编号 {{ c.id ? '见记录' : '' }}<template v-if="c.evidenceFileId"> · 证据文件 {{ c.evidenceFileId }}</template>）</span></p>
+          <span class="sub">（经办人编号 {{ c.id ? '见记录' : '' }}<template v-if="c.evidenceFileId"> · 证据文件 {{ c.evidenceFileId }}</template><template v-if="c.handoverId"> · 交接 #{{ c.handoverId }}</template><template v-if="c.serviceRequestId"> · 工单 #{{ c.serviceRequestId }}</template>）</span></p>
         <div v-if="c.evidenceFileId && previews[String(c.evidenceFileId)]" class="evidence"><img :src="previews[String(c.evidenceFileId)]" alt="租后事项证据"></div>
         <div v-if="admin && c.status === 'OPEN'" class="row-actions">
           <input v-model="adminReason" maxlength="300" :disabled="busy" placeholder="处理备注（选填）">
@@ -289,6 +352,24 @@ async function decideSelf(submissionId: number, decision: 'APPROVE' | 'REJECT', 
           </label>
           <label>模拟扣款金额<input v-model.number="caseAmount" type="number" min="0" step="0.01" :disabled="busy"></label>
           <label>证据文件编号（选填）<input v-model.number="caseEvidence" type="number" min="1" :disabled="busy"></label>
+        </div>
+        <div class="cols">
+          <label>关联交接凭证（选填）
+            <select v-model="caseHandoverId" :disabled="busy">
+              <option :value="null">不关联</option>
+              <option v-for="h in handoverOptions" :key="h.id" :value="h.id">
+                #{{ h.id }} {{ h.kind === 'OUT' ? '出车' : '归还' }} · {{ h.mileageKm }} km · {{ h.occurredAt.slice(0, 16).replace('T', ' ') }}
+              </option>
+            </select>
+          </label>
+          <label>关联原服务工单（选填）
+            <select v-model="caseServiceRequestId" :disabled="busy">
+              <option :value="null">不关联</option>
+              <option v-for="s in serviceRequestOptions" :key="s.id" :value="s.id">
+                #{{ s.id }} {{ serviceRequestTypeLabels[s.type] || s.type }} · {{ serviceRequestStatusLabels[s.status] || s.status }} · {{ s.description.slice(0, 30) }}
+              </option>
+            </select>
+          </label>
         </div>
         <label>原因<textarea v-model="caseReason" rows="2" maxlength="300" :disabled="busy" placeholder="如：右后门划痕；违章 1 次 200 元"></textarea></label>
         <button type="button" class="soft" :disabled="busy || !caseReason.trim()" @click="openCase">登记租后事项</button>

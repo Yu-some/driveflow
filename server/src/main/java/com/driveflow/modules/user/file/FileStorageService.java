@@ -56,6 +56,17 @@ public class FileStorageService {
         return persist(actor, scope, file);
     }
 
+    /** 普通用户只能上传自己的自助交接凭证或服务工单照片；文件私有，按订单授权读取。 */
+    @Transactional
+    public Uploaded uploadUserPhoto(UserView actor, String scopeValue, MultipartFile file) {
+        if (actor == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED");
+        if (!"USER".equals(actor.role())) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "FORBIDDEN");
+        Scope scope = parseScope(scopeValue);
+        if (scope != Scope.HANDOVER && scope != Scope.SERVICE_REQUEST)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "INVALID_SCOPE");
+        return persist(actor, scope, file);
+    }
+
     /** 普通用户只能上传自己的驾驶资格附件；LICENSE 文件私有，仅本人、总部可读。 */
     @Transactional
     public Uploaded uploadLicenseDocument(UserView actor, MultipartFile file) {
@@ -151,6 +162,26 @@ public class FileStorageService {
         return stored.id();
     }
 
+    /** 工单照片必须由提交人上传、用途为 SERVICE_REQUEST、文件真实存在。 */
+    public long requireServiceRequestPhoto(String rawId, long uploaderId) {
+        if (rawId == null || rawId.isBlank()) throw invalidPhoto();
+        long id;
+        try {
+            id = Long.parseLong(rawId.strip());
+        } catch (NumberFormatException ex) {
+            throw invalidPhoto();
+        }
+        Stored stored = findStored(id);
+        if (stored == null || !"SERVICE_REQUEST".equals(stored.scope()) || stored.uploaderId() != uploaderId)
+            throw invalidPhoto();
+        Path target = root.resolve(stored.storageKey()).normalize();
+        if (!target.startsWith(root) || !Files.isRegularFile(target)) {
+            LOG.warn("工单照片记录存在但存储内容缺失 fileId={}", id);
+            throw invalidPhoto();
+        }
+        return stored.id();
+    }
+
     /** 驾驶资格提交只能引用本人刚上传的 LICENSE 私有文件，文件必须真实存在。 */
     public long requireOwnLicenseDocument(UserView actor, String rawId) {
         long id;
@@ -193,7 +224,9 @@ public class FileStorageService {
             if (actor == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED");
             boolean headquarters = "ADMIN".equals(actor.role()) && actor.storeId() == null;
             boolean ownLicense = "LICENSE".equals(stored.scope()) && stored.uploaderId() == Long.parseLong(actor.id());
-            if (!headquarters && !ownLicense) {
+            boolean ownUserUpload = "USER".equals(actor.role()) && stored.uploaderId() == Long.parseLong(actor.id())
+                    && ("HANDOVER".equals(stored.scope()) || "SERVICE_REQUEST".equals(stored.scope()));
+            if (!headquarters && !ownLicense && !ownUserUpload) {
                 long owned = db.sql("""
                                 SELECT COUNT(*) FROM handover_photo hp
                                 JOIN handover h ON h.id = hp.handover_id
@@ -201,6 +234,16 @@ public class FileStorageService {
                                 WHERE hp.file_id = ? AND (o.user_id = ? OR ? IN (o.pickup_store_id,o.return_store_id))
                                 """)
                         .params(id, Long.parseLong(actor.id()), actor.storeId()).query(Long.class).single();
+                if (owned == 0 && "SERVICE_REQUEST".equals(stored.scope())) {
+                    owned = db.sql("""
+                            SELECT COUNT(*) FROM service_request_photo sp
+                            JOIN service_request sr ON sr.id=sp.request_id
+                            JOIN rental_order o ON o.id=sr.order_id
+                            WHERE sp.file_id=? AND (o.user_id=? OR ? IN (o.pickup_store_id,o.return_store_id)
+                                  OR sr.store_id=?)
+                            """).params(id, Long.parseLong(actor.id()), actor.storeId(), actor.storeId())
+                            .query(Long.class).single();
+                }
                 // 门店上传者可在凭证尚未关联订单时预览自己的文件；一旦关联到其他门店订单，
                 // 只能按订单的取车店/约定还车店规则读取，不能再凭上传者身份跨店查看。
                 boolean ownUnlinked = actor.storeId() != null && stored.uploaderId() == Long.parseLong(actor.id())

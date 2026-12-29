@@ -100,7 +100,9 @@ function when(order: Order) {
                   <td>{{ when(item) }}<br>{{ name(item.pickupStoreId) }} → {{ name(item.returnStoreId) }}</td><td>¥{{ due(item) }}</td>
                   <td><span class="tag">{{ labels[item.status] }}</span></td>
                   <td><button class="soft" @click="open(item.id)">{{ admin ? '办理' : '查看详情' }}</button>
-                    <button v-if="!admin && item.status === 'RENTING'" class="soft" @click="router.push('/portal/trip/' + item.id)">用车服务</button></td>
+                    <button v-if="!admin && item.status === 'RENTING'" class="soft" @click="router.push('/portal/trip/' + item.id)">用车服务</button>
+                    <button v-else-if="!admin && ['RETURNED','SETTLED'].includes(item.status)" class="soft"
+                      @click="router.push('/portal/trip/' + item.id)">服务工单</button></td>
                 </tr>
               </tbody>
             </table>

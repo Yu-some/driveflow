@@ -8,6 +8,7 @@ import com.driveflow.modules.order.OrderService;
 import com.driveflow.modules.order.OrderStatus;
 import com.driveflow.modules.trace.OrderEvents;
 import com.driveflow.modules.user.entity.Account.UserView;
+import com.driveflow.modules.user.file.FileStorageService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.validation.constraints.NotBlank;
@@ -18,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -39,25 +41,33 @@ public class ServiceRequestService {
     private final IdempotencyService retries;
     private final OrderEvents events;
     private final OrderNotifications messages;
+    private final FileStorageService files;
     private final ObjectMapper json;
 
     public ServiceRequestService(JdbcClient db, OrderService orders, IdempotencyService retries,
-                                 OrderEvents events, OrderNotifications messages, ObjectMapper json) {
+                                 OrderEvents events, OrderNotifications messages, FileStorageService files,
+                                 ObjectMapper json) {
         this.db = db;
         this.orders = orders;
         this.retries = retries;
         this.events = events;
         this.messages = messages;
+        this.files = files;
         this.json = json;
     }
 
     public record RequestInput(@NotBlank String type, @NotBlank @Size(max = 300) String locationNote,
-                               @NotBlank @Size(max = 500) String description) {}
+                               @NotBlank @Size(max = 500) String description,
+                               @Size(max = 6) List<@NotBlank String> photoIds) {
+        public RequestInput(String type, String locationNote, String description) {
+            this(type, locationNote, description, List.of());
+        }
+    }
     public record DecisionInput(@NotBlank String action, @NotBlank @Size(max = 500) String feedback) {}
     public record Progress(long id, String action, Long operatorId, String feedback, Instant createdAt) {}
     public record View(long id, long orderId, long storeId, String type, String locationNote,
                        String description, String status, Instant createdAt, Instant updatedAt,
-                       List<Progress> progress) implements IdempotencyService.Resource {
+                       List<Progress> progress, List<String> photoIds) implements IdempotencyService.Resource {
         @Override public String resourceId() { return Long.toString(id); }
     }
     private record RowData(long id, long orderId, long storeId, long requesterId, String type,
@@ -89,13 +99,18 @@ public class ServiceRequestService {
                 rs.getTimestamp("created_at").toInstant())).list();
     }
 
+    private List<String> photos(long requestId) {
+        return db.sql("SELECT file_id FROM service_request_photo WHERE request_id=? ORDER BY file_id")
+                .param(requestId).query(Long.class).list().stream().map(String::valueOf).toList();
+    }
+
     private View view(long id) {
         RowData value = row(id, false);
         var times = db.sql("SELECT created_at,updated_at FROM service_request WHERE id=?").param(id)
                 .query((rs, n) -> new Instant[]{rs.getTimestamp(1).toInstant(), rs.getTimestamp(2).toInstant()})
                 .single();
         return new View(value.id(), value.orderId(), value.storeId(), value.type(), value.locationNote(),
-                value.description(), value.status(), times[0], times[1], progress(id));
+                value.description(), value.status(), times[0], times[1], progress(id), photos(id));
     }
 
     private String payload(long requestId, String type, String status) {
@@ -119,6 +134,11 @@ public class ServiceRequestService {
                     .param(orderId).query((rs, n) -> new OrderLock(rs.getLong(1), OrderStatus.valueOf(rs.getString(2))))
                     .single();
             if (order.status() != OrderStatus.RENTING) throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
+            List<Long> photoIds = new ArrayList<>();
+            for (String raw : input.photoIds() == null ? List.<String>of() : input.photoIds()) {
+                long fileId = files.requireServiceRequestPhoto(raw, actorId);
+                if (!photoIds.contains(fileId)) photoIds.add(fileId);
+            }
             long store = db.sql("SELECT return_store_id FROM rental_order WHERE id=?").param(orderId)
                     .query(Long.class).single();
             db.sql("""
@@ -129,6 +149,10 @@ public class ServiceRequestService {
             long id = db.sql("SELECT LAST_INSERT_ID()").query(Long.class).single();
             db.sql("INSERT INTO service_request_event(request_id,action,operator_id) VALUES (?, 'SUBMIT', ?)")
                     .params(id, actorId).update();
+            for (long fileId : photoIds) {
+                db.sql("INSERT INTO service_request_photo(request_id,file_id) VALUES (?,?)")
+                        .params(id, fileId).update();
+            }
             events.append(orderId, "SERVICE_SUBMIT", order.status().name(), order.status().name(), actorId,
                     actor.role(), value, payload(id, value, "SUBMITTED"));
             return view(id);

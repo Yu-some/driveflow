@@ -25,6 +25,17 @@ export interface Quote {
   protectionTerms?: string | null
 }
 export interface Receipt { kind: string, occurredAt: string, mileageKm: number, condition: string, energyLevel?: string | null, photoIds: string[] }
+export interface PickupGuide {
+  orderId: number
+  pickupSpot: string
+  pickupInstructions?: string | null
+  updatedAt: string
+}
+export const pickupGuide = (orderId: string) =>
+  request<PickupGuide>('/orders/' + encodeURIComponent(orderId) + '/pickup-instructions')
+export const savePickupGuide = (orderId: string, input: { pickupSpot: string, pickupInstructions?: string }) =>
+  request<PickupGuide>('/admin/orders/' + encodeURIComponent(orderId) + '/pickup-instructions',
+    { method: 'PATCH', body: JSON.stringify(input) })
 export async function contractPdf(orderId: string, version?: number) {
   const res = await fetch(`/api/v1/orders/${orderId}/contract.pdf${version ? '?version=' + version : ''}`, {
     headers: { Authorization: 'Bearer ' + sessionToken() },
@@ -118,6 +129,8 @@ export function orderError(error: unknown) {
     SELF_RETURN_PENDING: '已有待复核的自助还车申请，或还车复核期间暂停续租。',
     INVALID_ENERGY_LEVEL: '油量/电量请填写 0 至 100 的数字或百分比。',
     INVALID_SELF_HANDOVER: '请填写里程、车况并上传至少一张凭证照片。',
+    INVALID_PICKUP_GUIDE: '请填写 1 至 120 字的取车车位，操作指引不超过 500 字。',
+    PICKUP_GUIDE_LOCKED: '完成付款后即可查看订单级取车指引。',
     INVALID_REASON: '请填写 1 至 300 字的原因。',
     PRICING_UNAVAILABLE: '门店尚未发布计价规则。',
   }

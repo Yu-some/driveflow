@@ -56,3 +56,15 @@ B 的 PR #50 已合入 V12 优惠规则、`GET /promotions` 与 `PromotionPricin
 - 本轮验证：新增 `MessagePushIntegrationTest.versionedRemindersSendOncePerOrderVersionAndKind` 与 `paymentAndRefundSuccessCreateSingleInboxMessages`，`DriverLicenseIntegrationTest` 补账号资格摘要与门店账号 403 断言；定向 `MessagePushIntegrationTest` **4 项通过**、`DriverLicenseIntegrationTest` **2 项通过**。在空 `driveflow_test` 库上全量 **147 项通过，0 失败 0 错误 0 跳过**，Flyway 本分支的 16 个迁移（最高版本 V25）一次应用到 v25；前端 `vue-tsc --noEmit`、`eslint src --max-warnings 0`、Vite production build 退出 0。未做浏览器人工验收。
 - 合并 main（含 A 的订单券 V18 与 `OrderService` 联调）后，在空 `driveflow_test` 库 Flyway 应用 17 个迁移到 v25（V1–V15、V18、V25），全量 **152 项通过，0 失败 0 错误 0 跳过**；V16 提醒号段已让出，未与 A 的 V18 冲突。
 - 合并后状态：A 的 PR #57 已把订单券接入（`OrderService` 报价/下单使用 `PromotionPricing.applyCoupon` 与 `eligibleCouponCodes`，`hold`/`redeem`/`release` 随订单事务），并在 `OrderChanges` 加入续租/改单的 `DriverLicenseService.eligibility` 校验；C5 订单用券与 C1 续租资格重校验的代码联调已进入 main。仍待团队记录浏览器人工走查、非作者评审和真实并发补退验收。
+
+## 自助取还与工单/租后缺口补齐（2026-12-29 夜）
+
+- V26 `V26__pickup_guide_and_service_photos.sql`（C 预留号段）新增 `order_pickup_guide`、`service_request_photo`，并扩展 `file_asset.scope` 增加 `SERVICE_REQUEST`。
+- 订单级取车指引：`OrderPickupGuides` 新增 `GET /orders/{id}/pickup-instructions` 与 `PATCH /admin/orders/{id}/pickup-instructions`。仅取车店或总部可在 `PENDING`/`APPROVED` 阶段填写具体车位（1～120 字，必填）和操作说明（≤500 字）；本人仅在付款成功后（旧自然日无收银台流水单在审核通过后）可读，未付款返回 403 `PICKUP_GUIDE_LOCKED`。返回门店被拒绝、无关门店按不可见处理。
+- 文件上传：新增 `POST /api/v1/me/files`（仅 USER，scope 限 `HANDOVER`/`SERVICE_REQUEST`）；`FileStorageService.uploadUserPhoto` 与 `requireServiceRequestPhoto` 校验用途、上传者和真实文件；`GET /files/{id}` 现在允许上传者预览自己的私有草稿，并按订单/工单授权门店读取。同时修复原来自助取还前端以 USER 调 `/files` 上传 HANDOVER 被 403 拦截的问题（前端改用 `uploadUserImage`）。
+- 服务工单：`RequestInput`/`View` 增加 `photoIds`，`POST /orders/{id}/service-requests` 接受最多 6 张本人 `SERVICE_REQUEST` 私有照片并写入 `service_request_photo`；`TripView` 增加照片上传、预览和工单照片展示；`ServiceRequestsView` 的门店/总部工单卡片也显示照片。
+- 还车后回查：`TripController.trip` 允许本人对 `RETURNED`/`SETTLED` 只读访问，`TripView` 对非 `RENTING` 订单隐藏新工单表单并显示未结工单数；订单列表 `RETURNED`/`SETTLED` 行新增「服务工单」入口。
+- 自助还车停车位：`OrderAfterSalesPanel` 的停车位输入改为取车和还车都显示。
+- 租后事项管理页面：新增 `GET /admin/orders/{id}/after-rental-targets`（约定还车店或总部）返回可关联的 handovers 和 serviceRequests；`OrderAfterSalesPanel` 的登记租后事项表单增加两个下拉选择并提交 `handoverId`、`serviceRequestId`，列表回显关联编号。
+- 文档：同步更新接口清单、数据字典和需求验证矩阵 T20/T21 证据行。
+- 验证：`MultistoreAccessIntegrationTest` 新增 `pickupGuideIsOrderScopedAndOpensOnlyAfterPayment` 与 `serviceRequestPhotosStayAuthorizedAndReturnedOrdersRemainReadable`（含 after-rental-targets 选项），全类 **9 项通过**；空 `driveflow_test` 库全量 **154 项通过，0 失败 0 错误 0 跳过**，Flyway 共 18 个迁移应用到 v26；前端 `vue-tsc --noEmit`、`eslint src --max-warnings 0`、Vite production build 退出 0。未做浏览器人工验收。

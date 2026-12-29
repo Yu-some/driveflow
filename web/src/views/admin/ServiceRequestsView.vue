@@ -2,10 +2,12 @@
 import { onMounted, ref } from 'vue'
 import { useSession } from '../../stores/session'
 import { decideServiceRequest, listServiceRequests, tripError, type ServiceRequest } from '../../api/trip'
+import { loadAuthorizedPreview } from '../../api/file'
 
 const branch = useSession().user?.storeId
 const status = ref('SUBMITTED')
 const items = ref<ServiceRequest[]>([])
+const previews = ref<Record<string, string>>({})
 const busy = ref<number>()
 const loading = ref(false)
 const error = ref('')
@@ -16,7 +18,14 @@ const statusLabel: Record<string,string> = { SUBMITTED: '待受理', ACCEPTED: '
 
 async function load() {
   loading.value = true; error.value = notice.value = ''
-  try { items.value = (await listServiceRequests(status.value)).items }
+  try {
+    items.value = (await listServiceRequests(status.value)).items
+    for (const item of items.value) {
+      for (const id of item.photoIds ?? []) {
+        if (!previews.value[id]) previews.value[id] = await loadAuthorizedPreview(String(id)).catch(() => '')
+      }
+    }
+  }
   catch (e) { error.value = tripError(e) }
   finally { loading.value = false }
 }
@@ -54,6 +63,9 @@ onMounted(load)
           <button v-if="item.status==='ACCEPTED'" class="go" :disabled="busy===item.id" @click="act(item,'CLOSE')">办结</button>
         </div>
       </div>
+      <div v-if="item.photoIds?.length" class="thumbs">
+        <span v-for="id in item.photoIds" :key="id" class="shot"><img v-if="previews[id]" :src="previews[id]" alt="工单照片"></span>
+      </div>
       <ol><li v-for="step in item.progress" :key="step.id">{{ new Date(step.createdAt).toLocaleString('zh-CN') }} · {{ step.action }}<span v-if="step.feedback">：{{ step.feedback }}</span></li></ol>
     </article>
   </section>
@@ -62,4 +74,6 @@ onMounted(load)
 <style scoped>
 .ticket { margin-top:14px; } .ticket h3 { margin:0; } .pill { font-size:13px; padding:3px 9px; border-radius:12px; background:#eef3fa; }
 .row { display:flex; align-items:center; } .error { color:#c0392b; } .success { color:#087443; }
+.thumbs { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+.shot img { width:72px; height:72px; object-fit:cover; border-radius:6px; }
 </style>
