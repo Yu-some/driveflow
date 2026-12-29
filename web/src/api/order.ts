@@ -71,7 +71,7 @@ export interface Order {
 export interface Page<T> { items: T[], total: number }
 export interface Dates {
   pickupStoreId?: number, returnStoreId?: number, vehicleId: string, protectionPlanId?: number,
-  startDate?: string, endDate?: string, startAt?: string, endAt?: string, couponCode?: string,
+  startDate?: string, endDate?: string, startAt?: string, endAt?: string, couponCode?: string, packageCode?: string,
 }
 export function quote(input: Dates) {
   return request<Quote>('/quotes', { method: 'POST', body: JSON.stringify(input) })
@@ -108,6 +108,11 @@ export function orderError(error: unknown) {
     RENEWAL_LICENSE_REQUIRED: '驾驶资格必须覆盖新的归还日期，请更新资格后再续租。',
     CHANGE_PAYMENT_FAILED: '模拟差额补退失败，原订单和还车预约已保留，可重新审核。',
     CHANGE_APPOINTMENTS_CHANGED: '待释放的还车预约有变化，请拒绝原申请后由租车人重新确认提交。',
+    CHANGE_QUOTE_EXPIRED: '变更报价已过期，请由租车人重新试算并提交。',
+    INVALID_PROTECTION_PLAN: '所选保障方案已停用，请刷新后选择其他方案。',
+    INVALID_PACKAGE: '所选套餐已不可用，请刷新后重新选择。',
+    PACKAGE_NOT_ELIGIBLE: '当前租期未达到所选套餐的完整日门槛。',
+    CHANGE_PACKAGE_NOT_ELIGIBLE: '新租期未达到原套餐的完整日门槛，请调整行程。',
     COUPON_NOT_ELIGIBLE: '此优惠券当前不可用，请重新选择或取消用券。',
     COUPON_NOT_AVAILABLE: '此优惠券已被其他订单使用或占用，请重新选择。',
     COUPON_NOT_OWNED: '此券不在你的券包中，请重新选择。',

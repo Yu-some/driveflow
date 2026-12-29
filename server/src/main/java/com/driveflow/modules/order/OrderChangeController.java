@@ -1,7 +1,11 @@
 package com.driveflow.modules.order;
 
 import com.driveflow.common.ApiResponse;
+import com.driveflow.modules.order.OrderData.Page;
 import com.driveflow.modules.user.entity.Account.UserView;
+import com.driveflow.modules.workflow.ReservationWorkflow.Scope;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -17,6 +21,14 @@ public class OrderChangeController {
 
     public OrderChangeController(OrderChanges changes) {
         this.changes = changes;
+    }
+
+    @GetMapping("/admin/orders/change-tasks")
+    public ApiResponse<Page<OrderChanges.Task>> tasks(@AuthenticationPrincipal UserView actor,
+            @RequestParam OrderChanges.Kind kind, @RequestParam(defaultValue = "PENDING") Scope scope,
+            @RequestParam(defaultValue = "1") @Min(1) @Max(1_000_000) int page,
+            @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size) {
+        return ApiResponse.ok(changes.tasks(actor, kind, scope, page, size));
     }
 
     @PostMapping("/orders/{id}/change-quotes")

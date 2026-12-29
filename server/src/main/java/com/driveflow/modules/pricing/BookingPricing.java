@@ -1,5 +1,6 @@
 package com.driveflow.modules.pricing;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.driveflow.modules.user.license.DriverLicenseService;
@@ -45,11 +46,34 @@ public class BookingPricing {
                          List<Plan> protectionPlans) {}
     /** 车辆列表批量估价使用的参数快照，避免逐辆车重复读取版本与方案。 */
     public record RateCard(Rate rate, Plan basicPlan) {}
+    public record PackageTerms(String code, String name, int minDays, BigDecimal discountRate) {
+        public PackageTerms {
+            // MySQL's JSON storage drops trailing zeros. Match rental_package.discount_rate on reload.
+            discountRate = discountRate.setScale(4);
+        }
+    }
     public record Quote(String ruleVersion, String quoteFingerprint, List<String> dailyAmounts,
                         String subtotal, String discount, String total, String dailyPrice, int minDays, String rate,
                         Long pickupStoreId, Long returnStoreId, String relocationFee,
                         List<Item> items, String payable, String deposit,
-                        Long protectionPlanId, String protectionPlan, String protectionTerms) {}
+                        Long protectionPlanId, String protectionPlan, String protectionTerms,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) PackageTerms packageTerms) {
+        public Quote(String ruleVersion, String quoteFingerprint, List<String> dailyAmounts,
+                     String subtotal, String discount, String total, String dailyPrice, int minDays, String rate,
+                     Long pickupStoreId, Long returnStoreId, String relocationFee,
+                     List<Item> items, String payable, String deposit,
+                     Long protectionPlanId, String protectionPlan, String protectionTerms) {
+            this(ruleVersion, quoteFingerprint, dailyAmounts, subtotal, discount, total, dailyPrice, minDays, rate,
+                    pickupStoreId, returnStoreId, relocationFee, items, payable, deposit,
+                    protectionPlanId, protectionPlan, protectionTerms, null);
+        }
+
+        public Quote withFingerprint(String fingerprint) {
+            return new Quote(ruleVersion, fingerprint, dailyAmounts, subtotal, discount, total, dailyPrice,
+                    minDays, rate, pickupStoreId, returnStoreId, relocationFee, items, payable, deposit,
+                    protectionPlanId, protectionPlan, protectionTerms, packageTerms);
+        }
+    }
     /** 改单或续租试算的对比明细。delta 为正表示补款，为负表示退款；续租时 next 是新增部分的增量报价。 */
     public record ChangeLine(String code, String label, String before, String after, String delta) {}
     public record ChangeQuote(String kind, String ruleVersion, String validUntil, Quote original, Quote next,
@@ -68,7 +92,7 @@ public class BookingPricing {
     public static final BigDecimal TRAFFIC_DEPOSIT = new BigDecimal("500.00");
     private static final ZoneId BEIJING = ZoneId.of("Asia/Shanghai");
     private static final long MAX_MINUTES = 90L * 24 * 60;
-    private static final long QUOTE_TTL_MINUTES = 15;
+    public static final Duration CHANGE_QUOTE_TTL = Duration.ofMinutes(15);
 
     private final JdbcClient db;
     private final ObjectMapper json;
@@ -607,7 +631,7 @@ public class BookingPricing {
         return new Quote(base.ruleVersion(), fingerprint(material), base.dailyAmounts(), base.subtotal(),
                 base.discount(), base.total(), base.dailyPrice(), base.minDays(), base.rate(),
                 base.pickupStoreId(), base.returnStoreId(), base.relocationFee(), base.items(), base.payable(),
-                total.toPlainString(), base.protectionPlanId(), base.protectionPlan(), base.protectionTerms());
+                total.toPlainString(), base.protectionPlanId(), base.protectionPlan(), base.protectionTerms(), base.packageTerms());
     }
 
     private ChangeQuote result(String kind, String ruleVersion, Quote original, Quote next, BigDecimal newTotal,
@@ -668,7 +692,7 @@ public class BookingPricing {
     }
 
     private String validUntil() {
-        return ZonedDateTime.now(clock).withZoneSameInstant(BEIJING).plusMinutes(QUOTE_TTL_MINUTES)
+        return ZonedDateTime.now(clock).withZoneSameInstant(BEIJING).plus(CHANGE_QUOTE_TTL)
                 .toOffsetDateTime().format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
     }
 

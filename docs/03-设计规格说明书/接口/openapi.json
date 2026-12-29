@@ -1968,6 +1968,11 @@
                     "type": "string",
                     "maxLength": 32,
                     "description": "本人券包内的优惠券代码。"
+                  },
+                  "packageCode": {
+                    "type": "string",
+                    "maxLength": 24,
+                    "description": "用户选取的套餐编码，须满足完整日数下限。"
                   }
                 },
                 "required": [
@@ -2126,6 +2131,11 @@
                     "type": "string",
                     "maxLength": 32,
                     "description": "本人券包内的优惠券代码。"
+                  },
+                  "packageCode": {
+                    "type": "string",
+                    "maxLength": 24,
+                    "description": "与下单报价一致的套餐编码。"
                   }
                 },
                 "required": [
@@ -4662,9 +4672,305 @@
         }
       }
     },
+    "/orders/{id}/change-quotes": {
+      "post": {
+        "summary": "试算本人订单的改单或续租",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "MODIFY",
+                      "EXTEND"
+                    ]
+                  },
+                  "target": {
+                    "$ref": "#/components/schemas/ChangeTarget"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "target"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "返回报价，15 分钟内可提交并审核",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ChangeQuote"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "requestId",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "报价已失效、订单已改变或复核未通过。报价过期返回 CHANGE_QUOTE_EXPIRED。"
+          }
+        }
+      }
+    },
+    "/orders/{id}/changes": {
+      "post": {
+        "summary": "提交改单或续租",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "MODIFY",
+                      "EXTEND"
+                    ]
+                  },
+                  "target": {
+                    "$ref": "#/components/schemas/ChangeTarget"
+                  },
+                  "orderVersion": {
+                    "type": "integer"
+                  },
+                  "quoteFingerprint": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "试算返回的 proposedQuote.quoteFingerprint。"
+                  },
+                  "releaseConfirm": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "target",
+                  "orderVersion",
+                  "quoteFingerprint"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "申请已进入待审核",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "integer",
+                          "format": "int64"
+                        },
+                        "status": {
+                          "type": "string"
+                        },
+                        "validUntil": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      }
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "requestId",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "报价已失效、订单已改变或复核未通过。报价过期返回 CHANGE_QUOTE_EXPIRED。"
+          }
+        }
+      }
+    },
+    "/admin/orders/change-tasks": {
+      "get": {
+        "summary": "按改单或续租筛选取车店或总部审批任务",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "MODIFY",
+                "EXTEND"
+              ]
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "PENDING",
+                "DONE"
+              ],
+              "default": "PENDING"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000000,
+              "default": 1
+            }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 10
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "分页任务，已过期的申请列在 DONE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ChangeTask"
+                          }
+                        },
+                        "page": {
+                          "type": "integer"
+                        },
+                        "size": {
+                          "type": "integer"
+                        },
+                        "total": {
+                          "type": "integer",
+                          "format": "int64"
+                        }
+                      }
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "requestId",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "需要管理员权限"
+          }
+        }
+      }
+    },
     "/admin/orders/{id}/changes/{changeId}/decision": {
       "post": {
         "summary": "取车店或总部审核改单或续租",
+        "description": "审核与提交均须在原报价有效期内，超时返回 409 CHANGE_QUOTE_EXPIRED。",
         "parameters": [
           {
             "name": "id",
@@ -5092,6 +5398,149 @@
           "rate"
         ]
       },
+      "ChangeTarget": {
+        "type": "object",
+        "properties": {
+          "startAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "returnStoreId": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "planVersionId": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "endAt"
+        ]
+      },
+      "ChangeQuote": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "MODIFY",
+              "EXTEND"
+            ]
+          },
+          "orderVersion": {
+            "type": "integer"
+          },
+          "originalPayable": {
+            "type": "string"
+          },
+          "proposedPayable": {
+            "type": "string"
+          },
+          "delta": {
+            "type": "string"
+          },
+          "originalQuote": {
+            "$ref": "#/components/schemas/Quote"
+          },
+          "proposedQuote": {
+            "$ref": "#/components/schemas/Quote"
+          },
+          "affectedAppointments": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "storeId": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "appointmentDate": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "startHour": {
+                  "type": "integer"
+                },
+                "status": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "releaseRequired": {
+            "type": "boolean"
+          },
+          "validUntil": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ChangeTask": {
+        "type": "object",
+        "properties": {
+          "taskId": {
+            "type": "string"
+          },
+          "orderId": {
+            "type": "string"
+          },
+          "orderNo": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "APPROVED",
+              "REJECTED",
+              "CANCELLED",
+              "EXPIRED"
+            ]
+          },
+          "validUntil": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        }
+      },
+      "PackageTerms": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "minDays": {
+            "type": "integer"
+          },
+          "discountRate": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "minDays",
+          "discountRate"
+        ]
+      },
       "Quote": {
         "type": "object",
         "properties": {
@@ -5109,6 +5558,9 @@
           "rate": {
             "type": "string",
             "description": "成交折扣系数"
+          },
+          "packageTerms": {
+            "$ref": "#/components/schemas/PackageTerms"
           },
           "quoteFingerprint": {
             "type": "string"

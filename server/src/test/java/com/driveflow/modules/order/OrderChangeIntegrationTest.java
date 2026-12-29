@@ -7,6 +7,7 @@ import com.driveflow.modules.settlement.PaymentService;
 import com.driveflow.modules.user.entity.Account.UserView;
 import com.driveflow.modules.user.license.DriverLicenseData.Eligibility;
 import com.driveflow.modules.user.license.DriverLicenseService;
+import com.driveflow.modules.workflow.ReservationWorkflow.Scope;
 import org.flowable.engine.HistoryService;
 import org.flowable.engine.RuntimeService;
 import org.flowable.engine.TaskService;
@@ -21,6 +22,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDate;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
@@ -178,6 +180,52 @@ class OrderChangeIntegrationTest {
     }
 
     @Test
+    void quoteDeadlineAppliesToSubmissionApprovalAndPendingTasks() {
+        long id = Long.parseLong(bookTimed(driver, startAt, endAt).id());
+        approve(id);
+        var target = new Target(startAt.plusDays(1), endAt.plusDays(1), 1L, null, null);
+        var input = new QuoteInput(Kind.MODIFY, target);
+        Instant before = Instant.now();
+        var first = changes.quote(driver, id, input);
+        String firstToken = first.proposedQuote().quoteFingerprint();
+        assertTrue(first.validUntil().isAfter(before.plusSeconds(899)));
+        assertFalse(first.validUntil().isAfter(Instant.now().plusSeconds(900)));
+        db.update("UPDATE order_change_quote SET valid_until=UTC_TIMESTAMP(3)-INTERVAL 1 SECOND WHERE token=?", firstToken);
+        var expiredSubmit = assertThrows(ResponseStatusException.class, () ->
+                changes.submit(driver, id, UUID.randomUUID(), new SubmitInput(Kind.MODIFY, target, 1, firstToken, false)));
+        assertEquals("CHANGE_QUOTE_EXPIRED", expiredSubmit.getReason());
+        assertTrue(changes.list(driver, id).isEmpty());
+
+        var second = changes.quote(driver, id, input);
+        var pending = changes.submit(driver, id, UUID.randomUUID(),
+                new SubmitInput(Kind.MODIFY, target, 1, second.proposedQuote().quoteFingerprint(), false));
+        assertEquals(second.validUntil(), pending.validUntil());
+        var pickupAdmin = new UserView(admin.id(), admin.username(), admin.nickname(), null, "ADMIN", "ACTIVE", 1L);
+        var otherStoreAdmin = new UserView(admin.id(), admin.username(), admin.nickname(), null, "ADMIN", "ACTIVE", 2L);
+        assertTrue(changes.tasks(pickupAdmin, Kind.MODIFY, Scope.PENDING, 1, 100).items().stream()
+                .anyMatch(task -> task.taskId().equals(Long.toString(pending.id()))));
+        assertFalse(changes.tasks(otherStoreAdmin, Kind.MODIFY, Scope.PENDING, 1, 100).items().stream()
+                .anyMatch(task -> task.orderId().equals(Long.toString(id))));
+        assertEquals(403, assertThrows(ResponseStatusException.class,
+                () -> changes.tasks(driver, Kind.MODIFY, Scope.PENDING, 1, 10)).getStatusCode().value());
+
+        db.update("UPDATE order_change SET quote_valid_until=UTC_TIMESTAMP(3)-INTERVAL 1 SECOND WHERE id=?", pending.id());
+        assertEquals("CHANGE_QUOTE_EXPIRED", assertThrows(ResponseStatusException.class, () ->
+                changes.decide(admin, id, pending.id(), UUID.randomUUID(), new OrderChanges.Review(Decision.APPROVE, null))).getReason());
+        assertEquals(startAt, orders.detail(id, driver, false).startAt());
+        assertFalse(changes.tasks(admin, Kind.MODIFY, Scope.PENDING, 1, 100).items().stream()
+                .anyMatch(task -> task.orderId().equals(Long.toString(id))));
+        assertTrue(changes.tasks(admin, Kind.MODIFY, Scope.DONE, 1, 100).items().stream()
+                .anyMatch(task -> task.taskId().equals(Long.toString(pending.id())) && task.status().equals("EXPIRED")));
+        var third = changes.quote(driver, id, input);
+        var resubmitted = changes.submit(driver, id, UUID.randomUUID(),
+                new SubmitInput(Kind.MODIFY, target, 1, third.proposedQuote().quoteFingerprint(), false));
+        assertEquals("APPROVED", changes.decide(admin, id, resubmitted.id(), UUID.randomUUID(),
+                new OrderChanges.Review(Decision.APPROVE, null)).status());
+        assertEquals(target.startAt(), orders.detail(id, driver, false).startAt());
+    }
+
+    @Test
     void changeConflictingWithLaterOrderIsRejectedAndOriginalStaysUsable() {
         long id = Long.parseLong(bookTimed(driver, startAt, endAt).id());
         approve(id);
@@ -232,6 +280,10 @@ class OrderChangeIntegrationTest {
         assertEquals("RELEASE_CONFIRM_REQUIRED", noConfirm.getReason());
         var view = changes.submit(driver, id, UUID.randomUUID(),
                 new SubmitInput(Kind.EXTEND, target, 1, qv.proposedQuote().quoteFingerprint(), true));
+        assertTrue(changes.tasks(admin, Kind.EXTEND, Scope.PENDING, 1, 100).items().stream()
+                .anyMatch(task -> task.taskId().equals(Long.toString(view.id()))));
+        assertFalse(changes.tasks(admin, Kind.MODIFY, Scope.PENDING, 1, 100).items().stream()
+                .anyMatch(task -> task.orderId().equals(Long.toString(id))));
         doReturn(new Eligibility("LICENSE_EXPIRED", false, false, "C1", day.minusDays(1)))
                 .when(licenses).eligibility(Long.parseLong(driver.id()), day, "C1");
         assertEquals("RENEWAL_LICENSE_REQUIRED", assertThrows(ResponseStatusException.class,

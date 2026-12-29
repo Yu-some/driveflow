@@ -38,7 +38,7 @@ const actions: Record<string,string> = { RETURN_APPLY:'提交还车预约', RETU
   SELF_RETURN_APPROVE:'自助还车复核通过', SELF_RETURN_REJECT:'自助还车退回补件',
   PAYMENT_SUCCESS:'付款成功', REFUND_SUCCESS:'退款 / 押金处理', DEPOSIT_RELEASED:'押金解冻',
   REMINDER_DUE_SOON:'到期归还提醒', REMINDER_OVERDUE:'逾期归还提醒' }
-const props = defineProps<{ id: string, admin: boolean }>()
+const props = defineProps<{ id: string, admin: boolean, focusChange?: boolean }>()
 const emit = defineEmits<{ updated: [], close: [] }>()
 const order = ref<Order>()
 const car = ref<Vehicle>()
@@ -51,6 +51,12 @@ const process = ref<Process>()
 const events = ref<EventItem[]>([])
 const dialog = ref<HTMLDialogElement>()
 const records = ref<HTMLElement>()
+const changeSection = ref<HTMLElement>()
+watch(changeSection, element => {
+  if (!props.focusChange || !element) return
+  element.focus({ preventScroll: true })
+  element.scrollIntoView({ block: 'start' })
+}, { flush: 'post' })
 function showRecord() {
   records.value?.focus({ preventScroll:true })
   records.value?.scrollIntoView({ block:'center' })
@@ -278,7 +284,9 @@ async function submit() {
           </div>
         </dl>
         <ReturnBooking v-if="order.status === 'RENTING'" :key="order.id" :order="order" :admin="admin" @updated="emit('updated')" />
-        <OrderChangePanel :order="order" :admin="admin" :branch="branch" @changed="refreshKey++" />
+        <div ref="changeSection" tabindex="-1">
+          <OrderChangePanel :order="order" :admin="admin" :branch="branch" @changed="refreshKey++" />
+        </div>
       </section>
 
       <section ref="records" tabindex="-1" class="panel records">

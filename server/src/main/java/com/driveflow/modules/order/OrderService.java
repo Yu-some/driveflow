@@ -110,13 +110,13 @@ public class OrderService {
         var vehicle = pricing.lockVehicle(Long.parseLong(input.vehicleId()));
         Quote base = price(vehicle, input.startDate(), input.endDate(), input.startAt(), input.endAt(),
                 input.pickupStoreId(), input.returnStoreId(), input.protectionPlanId(), userId).quote();
-        return withCoupon(base, input.couponCode(), userId);
+        return withPromotions(base, input.packageCode(), input.couponCode(), userId);
     }
 
-    private Quote withCoupon(Quote base, String code, Long userId) {
-        if (code == null) return base;
-        if (userId == null) throw new ResponseStatusException(FORBIDDEN, "COUPON_NOT_ELIGIBLE");
-        return promotions.applyCoupon(base, coupons.eligibleCouponCodes(userId), code);
+    private Quote withPromotions(Quote base, String packageCode, String couponCode, Long userId) {
+        if (couponCode != null && userId == null) throw new ResponseStatusException(FORBIDDEN, "COUPON_NOT_ELIGIBLE");
+        return promotions.applyForOrder(base, packageCode,
+                couponCode == null ? List.of() : coupons.eligibleCouponCodes(userId), couponCode);
     }
 
     public Order book(UserView actor, UUID key, Booking input) {
@@ -139,7 +139,8 @@ public class OrderService {
             var priced = price(vehicle, input.startDate(), input.endDate(), input.startAt(), input.endAt(),
                     input.pickupStoreId(), input.returnStoreId(), input.protectionPlanId(), userId);
             String couponCode = input.couponCode();
-            Quote quote = withCoupon(priced.quote(), couponCode, userId);
+            promotions.lockPackage(input.packageCode());
+            Quote quote = withPromotions(priced.quote(), input.packageCode(), couponCode, userId);
             if (!quote.quoteFingerprint().equals(input.quoteFingerprint())) {
                 throw new PriceChanged(quote);
             }
@@ -158,7 +159,7 @@ public class OrderService {
             if (couponCode != null) {
                 coupons.hold(userId, row.id(), couponCode);
                 // hold 锁住券及规则，按锁定后的规则再校验成交指纹。
-                Quote held = promotions.applyCoupon(priced.quote(), List.of(couponCode), couponCode);
+                Quote held = promotions.applyForOrder(priced.quote(), input.packageCode(), List.of(couponCode), couponCode);
                 if (!held.quoteFingerprint().equals(quote.quoteFingerprint())) throw new PriceChanged(held);
             }
             events.append(row.id(), "SUBMIT", null, PENDING.name(), userId, actor.role(), null,

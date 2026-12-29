@@ -136,6 +136,8 @@ class TimedSettlementIntegrationTest {
         db.update("DELETE FROM user_coupon WHERE user_id=?", driver.id());
         db.update("DELETE FROM coupon_rule WHERE code=?", tag);
         db.update("DELETE FROM rental_order WHERE vehicle_id=?", car);
+        db.update("DELETE FROM rental_package WHERE code=?", tag);
+        db.update("DELETE FROM protection_plan_version WHERE publisher_id=?", admin.id());
         db.update("DELETE FROM vehicle_status_history WHERE vehicle_id=?", car);
         db.update("DELETE FROM vehicle WHERE id=?", car);
         db.update("DELETE FROM pricing_version WHERE publisher_id=?", admin.id());
@@ -269,6 +271,52 @@ class TimedSettlementIntegrationTest {
         var quote = orders.quote(new Dates(carId, null, null, from, to, 1L, 1L, null, tag), Long.valueOf(driver.id()));
         assertEquals("90.00", quote.total());
         return new Booking(carId, null, null, from, to, quote.quoteFingerprint(), 1L, 1L, null, tag);
+    }
+
+    @Test
+    void orderSnapshotsProtectionPackageAndCouponFromTheSameQuote() {
+        db.update("INSERT INTO rental_package(code,name,min_days,discount_rate) VALUES (?,?,7,0.9800)", tag, tag);
+        db.update("INSERT INTO coupon_rule(code,name,kind,value,min_spend) VALUES (?,?,'AMOUNT',30,80)", tag, tag);
+        Long planId = db.queryForObject("SELECT MAX(id) FROM protection_plan_version WHERE code='PREMIUM' AND retired_at IS NULL",
+                Long.class);
+        if (planId == null) {
+            db.update("""
+                    INSERT INTO protection_plan_version(code,name,version_no,daily_fee,deductible,terms,publisher_id)
+                    SELECT 'PREMIUM','优享保障',COALESCE(MAX(version_no),0)+1,50,500,'优享测试条款',?
+                      FROM protection_plan_version WHERE code='PREMIUM'
+                    """, admin.id());
+            planId = db.queryForObject("SELECT id FROM protection_plan_version WHERE publisher_id=?", Long.class, admin.id());
+        }
+        coupons.claim(driver, tag);
+        var to = startAt.plusDays(7);
+        var request = new Dates(carId, null, null, startAt, to, 1L, 1L, planId, tag, tag);
+        var preview = orders.quote(request, Long.valueOf(driver.id()));
+        assertEquals(planId, preview.protectionPlanId());
+        assertEquals(tag, preview.packageTerms().code());
+        assertTrue(preview.items().stream().anyMatch(item -> item.code().equals("PACKAGE_DISCOUNT")));
+        assertTrue(preview.items().stream().anyMatch(item -> item.code().equals("COUPON_DISCOUNT")));
+        var booking = new Booking(carId, null, null, startAt, to, preview.quoteFingerprint(), 1L, 1L, planId, tag, tag);
+
+        db.update("UPDATE rental_package SET discount_rate=0.9600 WHERE code=?", tag);
+        var changed = assertThrows(OrderService.PriceChanged.class, () -> orders.book(driver, UUID.randomUUID(), booking));
+        assertEquals("AVAILABLE", coupons.myCoupons(driver).get(0).status());
+        var current = orders.quote(request, Long.valueOf(driver.id()));
+        assertEquals(current, changed.quote);
+        var order = orders.book(driver, UUID.randomUUID(),
+                new Booking(carId, null, null, startAt, to, current.quoteFingerprint(), 1L, 1L, planId, tag, tag));
+        long id = Long.parseLong(order.id());
+        var detail = orders.detail(id, driver, false);
+        assertEquals(current, detail.quote());
+        assertEquals("HELD", coupons.myCoupons(driver).get(0).status());
+
+        orders.decide(id, admin, UUID.randomUUID(), new Review(Decision.APPROVE, null));
+        db.update("UPDATE rental_package SET active=FALSE WHERE code=?", tag);
+        var target = new Target(startAt.plusDays(1), to.plusDays(1), 1L, null, planId);
+        var modified = changes.quote(driver, id, new OrderChanges.QuoteInput(Kind.MODIFY, target));
+        assertEquals(current.packageTerms(), modified.proposedQuote().packageTerms());
+        var shortened = new Target(startAt, to.minusDays(1), 1L, null, planId);
+        assertEquals("CHANGE_PACKAGE_NOT_ELIGIBLE", assertThrows(ResponseStatusException.class, () ->
+                changes.quote(driver, id, new OrderChanges.QuoteInput(Kind.MODIFY, shortened))).getReason());
     }
 
     @Test
