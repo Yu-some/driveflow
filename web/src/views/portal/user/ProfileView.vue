@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { useSession } from '../../../stores/session'
 import { updateProfile, userError } from '../../../api/user'
 import DriveIcon from '../../../components/DriveIcon.vue'
+import DriverLicensePanel from '../../../components/DriverLicensePanel.vue'
 
 const router = useRouter()
 const session = useSession()
@@ -78,6 +79,7 @@ async function save() {
           <button class="soft" type="button" @click="router.push('/portal')">返回首页</button>
         </div>
       </form>
+      <DriverLicensePanel />
     </div>
   </div>
 </template>

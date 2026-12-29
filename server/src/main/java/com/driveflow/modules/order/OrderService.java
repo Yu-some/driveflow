@@ -104,8 +104,7 @@ public class OrderService {
     }
 
     Row lock(long id) {
-        long vehicleId = store.find(id, false).vehicleId();
-        pricing.lockVehicle(vehicleId);
+        pricing.lockVehicle(store.vehicleId(id));
         return store.find(id, true);
     }
 

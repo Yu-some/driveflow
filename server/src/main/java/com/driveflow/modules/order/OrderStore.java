@@ -53,6 +53,11 @@ public class OrderStore {
                 .optional().orElseThrow(() -> new ResponseStatusException(NOT_FOUND, "ORDER_NOT_FOUND"));
     }
 
+    long vehicleId(long id) {
+        return db.sql("SELECT vehicle_id FROM rental_order WHERE id=?").param(id).query(Long.class)
+                .optional().orElseThrow(() -> new ResponseStatusException(NOT_FOUND, "ORDER_NOT_FOUND"));
+    }
+
     void transition(Row row, OrderStatus next) {
         if (db.sql("UPDATE rental_order SET status=? WHERE id=? AND status=?")
                 .params(next.name(), row.id(), row.status().name()).update() != 1) {
@@ -83,6 +88,10 @@ public class OrderStore {
     }
 
     Order view(Row row, boolean detail) {
+        return view(row, detail, null);
+    }
+
+    Order view(Row row, boolean detail, Appointment latestAppointment) {
         Settlement paid = null;
         List<Receipt> receipts = null;
         String reason = null;
@@ -107,7 +116,8 @@ public class OrderStore {
                     json.readValue(row.quoteSnapshot(), Quote.class),
                     row.overdueAmount() == null ? null : row.overdueAmount().toPlainString(),
                     paid == null ? null : paid.paidAmount(), paid, receipts, reason, row.pickupStoreId(),
-                    row.returnStoreId(), row.relocationFee().toPlainString(), detail ? appointment(row.id()) : null);
+                    row.returnStoreId(), row.relocationFee().toPlainString(),
+                    detail ? (latestAppointment == null ? appointment(row.id()) : latestAppointment) : null);
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("订单快照无效", e);
         }

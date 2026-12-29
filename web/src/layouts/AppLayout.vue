@@ -22,7 +22,7 @@ const visibleLinks = computed(() => session.user ? links : [['新闻资讯', '/p
 const adminLinks = computed(() => [
   ['工作台', '/admin'], ['门店与还车', '/admin/stores'], ['审批任务', '/admin/tasks'], ['订单管理', '/admin/orders'],
   ['车辆管理', '/admin/vehicles'], ['门店配置', '/admin/store-config'], ['计价规则', '/admin/pricing'],
-  ['账号管理', '/admin/users'], ['资讯管理', '/admin/news'], ['图片上传', '/admin/files'],
+  ['账号管理', '/admin/users'], ['驾驶资格审核', '/admin/licenses'], ['资讯管理', '/admin/news'], ['图片上传', '/admin/files'],
   ['经营大屏', '/admin/dashboard'],
 ].filter(([,path]) => !session.user?.storeId || ['/admin','/admin/orders','/admin/vehicles','/admin/stores','/admin/files','/admin/dashboard'].includes(path)))
 function isActive(path: string) {

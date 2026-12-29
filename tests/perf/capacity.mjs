@@ -3,7 +3,7 @@ import { api, counts, dates, day, login, seed, sql } from './lab.mjs'
 import { environment, measure, out, rounds, save, smoke } from './measure.mjs'
 
 const mode=process.argv[2]
-assert.ok(['P03','P04','orders'].includes(mode))
+assert.ok(['P01','P03','P04','orders'].includes(mode))
 const sizes=mode==='P03'?[1000,10000,100000]:[100000]
 console.log(out)
 save('environment',environment())
@@ -31,7 +31,7 @@ for(const size of sizes) {
       d.items.map(o=>o.id).join()===owners[i][3].split(',').slice(0,20).join(),
     events:d=>d.map(e=>e.action).join()==='SUBMIT,APPROVE,CHECKOUT,RETURN,SETTLE' && d.every((e,k)=>e.seq===k+1)
   }
-  for(const clients of mode==='orders'?[50,100]:[100]) {
+  for(const clients of ['P01','orders'].includes(mode)?[50,100]:[100]) {
     for(let round=1;round<=rounds;round++) {
       const name=[mode,size,clients,round].join('-')
       const tokens=[],logins=[]
@@ -51,12 +51,20 @@ for(const size of sizes) {
         check:d=>assert.ok(checks[label](d,i),label+' invalid response')
       })
       const labels=mode==='P03'?['vehicles','calendar','orders','events']:
-        mode==='P04'?['vehicles','calendar','quotes','orders']:['orders']
+        ['P01','P04'].includes(mode)?['vehicles','calendar','quotes','orders']:['orders']
       for(const label of labels) {
         const op=request(0,0,label)
         op.check(await op.send())
       }
-      const rows=await measure(name,clients,labels,request,mode==='P04'?250:0)
+      const rows=[]
+      if(mode==='P01') {
+        for(const label of labels) {
+          rows.push(...await measure(name+'-'+label,clients,[label],request))
+          assert.deepEqual(counts(),before,'snapshot changed')
+        }
+      } else {
+        rows.push(...await measure(name,clients,labels,request,mode==='P04'?250:0))
+      }
       assert.deepEqual(counts(),before,'snapshot changed')
       results.push({name,rows})
       save('summary',results)
