@@ -36,6 +36,14 @@ export function calendar(id: string, start: string, trip: { pickupStoreId?: numb
   return request<Day[]>('/vehicles/' + encodeURIComponent(id) + '/calendar?' + query)
 }
 
+export function timedCalendar(id: string, startAt: string, endAt: string,
+  trip: { pickupStoreId?: number; returnStoreId?: number }) {
+  const query = new URLSearchParams({ startAt, endAt })
+  if (trip.pickupStoreId !== undefined) query.set('pickupStoreId', String(trip.pickupStoreId))
+  if (trip.returnStoreId !== undefined) query.set('returnStoreId', String(trip.returnStoreId))
+  return request<{ available: boolean }>('/vehicles/' + encodeURIComponent(id) + '/calendar/timed?' + query)
+}
+
 export interface FleetQuery {
   startDate?: string
   endDate?: string

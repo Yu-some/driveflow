@@ -24,6 +24,7 @@ public class VehicleCatalog {
     public record Car(String id, String brand, String model, String category, int seats, String dailyPrice,
                       String status, long currentStoreId, String energy, String gearbox, int luggageL,
                       String totalPrice, Integer sameModelCount, List<String> imageIds) {}
+    public record TimedAvailability(boolean available) {}
     private static final String SELECT = """
             SELECT v.id,brand,model,category,seats,daily_price,status,current_store_id,energy,gearbox,luggage_l,
                    (SELECT GROUP_CONCAT(file_id ORDER BY position) FROM vehicle_image WHERE vehicle_id=v.id) AS images
@@ -130,6 +131,21 @@ public class VehicleCatalog {
         long pickup = pickupStoreId == null ? car.currentStoreId() : pickupStoreId;
         return ApiResponse.ok(availability.calendar(id, startDate, endDate,
                 pickup == car.currentStoreId(), returnStoreId != null && pickup != returnStoreId));
+    }
+
+    @GetMapping("/{id}/calendar/timed")
+    public ApiResponse<TimedAvailability> timedCalendar(@PathVariable long id,
+            @RequestParam OffsetDateTime startAt, @RequestParam OffsetDateTime endAt,
+            @RequestParam(required = false) @Min(1) Long pickupStoreId,
+            @RequestParam(required = false) @Min(1) Long returnStoreId) {
+        long current = detail(id).data().currentStoreId();
+        long pickup = pickupStoreId == null ? current : pickupStoreId;
+        long destination = returnStoreId == null ? current : returnStoreId;
+        availability.validateTime(startAt, endAt);
+        availability.validateBusinessHours(pickup, startAt);
+        availability.validateBusinessHours(destination, endAt);
+        return ApiResponse.ok(new TimedAvailability(pickup == current && availability.blockedAt(
+                List.of(id), startAt.toInstant(), endAt.toInstant(), destination).isEmpty()));
     }
 
     private static JdbcClient.StatementSpec bind(JdbcClient.StatementSpec query, Long pickup, String category,

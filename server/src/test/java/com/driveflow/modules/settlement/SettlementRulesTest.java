@@ -23,11 +23,11 @@ class SettlementRulesTest {
     void payableAddsRentRelocationAndOverdue() {
         var row = new Row(1L, "DF-TEST", 7L, 9L, 1L, LocalDate.of(2026, 1, 5), LocalDate.of(2026, 1, 8),
                 null, null, 1, OrderStatus.RETURNED, "p", "S7", new BigDecimal("900.00"), new BigDecimal("30.00"),
-                "{}", 1L, 4L, new BigDecimal("200.00"));
+                "{}", 1L, 4L, new BigDecimal("200.00"), null);
         assertEquals(new BigDecimal("1130.00"), PaymentService.payable(row));
         var noOverdue = new Row(1L, "DF-TEST", 7L, 9L, 1L, LocalDate.of(2026, 1, 5), LocalDate.of(2026, 1, 8),
                 null, null, 1, OrderStatus.RETURNED, "p", "S7", new BigDecimal("900.00"), null,
-                "{}", 1L, 4L, new BigDecimal("200.00"));
+                "{}", 1L, 4L, new BigDecimal("200.00"), null);
         assertEquals(new BigDecimal("1100.00"), PaymentService.payable(noOverdue));
     }
 
