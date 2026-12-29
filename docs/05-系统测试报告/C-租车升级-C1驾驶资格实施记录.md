@@ -25,5 +25,6 @@
 - 前端 `vue-tsc --noEmit`、`eslint src --max-warnings 0`、Vite production build 均退出 0。
 - C2 用车中入口：新增 `GET /orders/{id}/trip` 只读接口，只允许本人在 RENTING 状态查；返回服务端时间、自然日订单截止（归还日次日北京零点，`timeModel=LEGACY_DATE_END`）、剩余/超时秒、预计费用、约定还车店名称电话和未结服务请求。新增 `/portal/trip/:id` `TripView.vue`，含每秒倒计时、门店电话、模拟救援/故障/事故报备表单及处理进度；订单列表 RENTING 行增加“用车服务”入口。当前没有 A 的 startAt/endAt，倒计时为自然日兼容口径，A 接入时分订单后需替换截止字段；审批/付款/续租/退款版本化提醒尚未接 A/D 事件。
 - 前端本轮最终再次通过 `vue-tsc --noEmit`、`eslint src --max-warnings 0`、Vite build；C4 行程/工单接口由 `MultistoreAccessIntegrationTest` 第 5 项真实 MockMvc 回归，5 项全部通过。未再跑一次全量 MySQL 测试，但 C4 后端及 Trip 改动与上一轮全量 75 项相比仅新增 TripController 与页面，无共享旧逻辑改写。
-- C5 先行后端：V6 新增 `vehicle_favorite`、`order_review`、`loyalty_point_entry`；`/me/favorites` 增删查、已结算本人订单 `POST /orders/{id}/review`（每单一次、1～5 星）、公开车辆评价分页、`/me/points`。评价成功按订单实收向下取整元发放积分（order_id 唯一幂等），也可由 D 结算后调用 `awardSettlement`。尚未实现优惠券规则/券包（需与 B 对接）及 C5 前端页面；C5 后端只完成编译，未补独立集成测试。
-- 未实现/待后续轮次：C2 版本化通知/续租改约提醒、C3 自助取还用户端与 D 的提交/复核对接、C4 管理端工单工作台页面、C5 优惠券与前端及后端独立测试，以及资格门禁接入 A 的下单/交车和 D 的支付押金。当前完成 C1 前后端、C2 行程只读与用户操作页、C4 前后端基本流程、C5 后端编译通过，不能标成全部升级任务完成。
+- C4 管理端页面：新增 `/admin/service-requests` 工单工作台，按待受理/处理中/已办结筛选、查看处理进度、填反馈受理或办结；总部看全部、门店仅本店。菜单与路由对门店放行，运营角色仍由后端二次校验。前端类型检查、ESLint、Vite build 通过。
+- C5 先行后端：V6 新增 `vehicle_favorite`、`order_review`、`loyalty_point_entry`；`/me/favorites` 增删查、已结算本人订单 `POST /orders/{id}/review`（每单一次、1～5 星）、公开车辆评价分页、`/me/points`。评价成功按订单实收向下取整元发放积分（order_id 唯一幂等），也可由 D 结算后调用 `awardSettlement`。全量测试已确认 Flyway V6 在测试库正常应用、75 项无回归；C5 业务接口仍未补独立集成测试，优惠券/券包（需与 B 对接）及 C5 前端页面尚未实现。
+- 未实现/待后续轮次：C2 版本化通知/续租改约提醒（需 A/D 新变更/付款接口）、C3 自助取还用户端与 D 的提交/复核对接、C5 优惠券与前端及后端独立测试，以及资格门禁接入 A 的下单/交车和 D 的支付押金。当前完成 C1 前后端、C2 行程只读与用户操作页、C4 前后端基本流程、C5 后端与 V6 迁移验证，不能标成全部升级任务完成。
