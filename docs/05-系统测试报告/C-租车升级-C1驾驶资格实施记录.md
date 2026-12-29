@@ -68,3 +68,4 @@ B 的 PR #50 已合入 V12 优惠规则、`GET /promotions` 与 `PromotionPricin
 - 租后事项管理页面：新增 `GET /admin/orders/{id}/after-rental-targets`（约定还车店或总部）返回可关联的 handovers 和 serviceRequests；`OrderAfterSalesPanel` 的登记租后事项表单增加两个下拉选择并提交 `handoverId`、`serviceRequestId`，列表回显关联编号。
 - 文档：同步更新接口清单、数据字典和需求验证矩阵 T20/T21 证据行。
 - 验证：`MultistoreAccessIntegrationTest` 新增 `pickupGuideIsOrderScopedAndOpensOnlyAfterPayment` 与 `serviceRequestPhotosStayAuthorizedAndReturnedOrdersRemainReadable`（含 after-rental-targets 选项），全类 **9 项通过**；空 `driveflow_test` 库全量 **154 项通过，0 失败 0 错误 0 跳过**，Flyway 共 18 个迁移应用到 v26；前端 `vue-tsc --noEmit`、`eslint src --max-warnings 0`、Vite production build 退出 0。未做浏览器人工验收。
+- 合并 main（`392a502`，含 D 的结算超付退款补齐）时解决 `web/src/api/order.ts` 错误文案冲突（保留取车指引与结算差额提示）；D 的合并曾把 C 的 V25 提醒迁移名回退为 V16，合并解决时恢复 `V25__order_reminders.sql`，未与 A 的 V18 冲突。合并后在空库应用 18 个迁移到 v26，全量 **155 项通过，0 失败 0 错误 0 跳过**；前端 typecheck、ESLint、Vite build 通过。
