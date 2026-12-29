@@ -189,6 +189,16 @@ public class OrderService {
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
+    public void requireReturnMileage(long id, int mileageKm) {
+        int previous = db.sql("""
+                SELECT mileage_km FROM handover
+                 WHERE order_id=? AND (kind='OUT' OR (kind='SWAP' AND swap_change_id IS NOT NULL))
+                 ORDER BY id DESC LIMIT 1
+                """).param(id).query(Integer.class).optional()
+                .orElseThrow(() -> new ResponseStatusException(CONFLICT, "INVALID_STATE"));
+        if (mileageKm < previous) throw new ResponseStatusException(BAD_REQUEST, "MILEAGE_BACKWARD");
+    }
+
     public Row lockForPayment(long id, UserView actor) {
         Row row = lock(id);
         if ("ADMIN".equals(actor.role())) {

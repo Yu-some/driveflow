@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import {
-  publish, planVersions, publishPlan, retirePlan, rule,
-  type PlanVersion, type Rule, type Tier,
+  publish, planVersions, publishPlan, retirePlan, rule, rateHistory,
+  type PlanVersion, type RateVersion, type Rule, type Tier,
 } from '../../../api/pricing'
 import { vehicleError } from '../../../api/vehicle'
 import PromotionAdmin from '../../../components/PromotionAdmin.vue'
@@ -16,6 +16,17 @@ const graceMinutes = ref(30)
 const prepMinutes = ref(30)
 const prepFee = ref(20)
 const versions = ref<PlanVersion[]>([])
+const rates = ref<RateVersion[]>([])
+const beforeVersion = ref<number>()
+const afterVersion = ref<number>()
+const ratesToCompare = computed(() => [beforeVersion.value, afterVersion.value]
+  .map(number => rates.value.find(item => item.versionNo === number))
+  .filter((version): version is RateVersion => !!version))
+const rateFields: [keyof Omit<RateVersion, 'tiers' | 'versionNo'>, string, string][] = [
+  ['weekendRate', '周末系数', ''], ['hourRate', '尾段小时费', ' 元'],
+  ['overdueHourRate', '超时小时费', ' 元'], ['graceMinutes', '超时宽限', ' 分钟'],
+  ['prepMinutes', '整备时长', ' 分钟'], ['prepFee', '整备费', ' 元'],
+]
 const plan = ref({ code: 'BASIC', name: '基础保障', dailyFee: 30, deductible: 2000, terms: '' })
 const error = ref('')
 const notice = ref('')
@@ -24,6 +35,12 @@ const busy = ref(false)
 const percent = computed(() => Math.round(Number(weekendRate.value) * 100))
 const folds = (rate: number) => Number((Number(rate) * 10).toFixed(2))
 const active = computed(() => versions.value.filter(item => item.status === 'ACTIVE'))
+
+async function loadRates() {
+  rates.value = await rateHistory()
+  beforeVersion.value = rates.value[1]?.versionNo ?? rates.value[0]?.versionNo
+  afterVersion.value = rates.value[0]?.versionNo
+}
 
 async function load() {
   busy.value = true
@@ -38,7 +55,7 @@ async function load() {
     graceMinutes.value = data.graceMinutes
     prepMinutes.value = data.prepMinutes
     prepFee.value = data.prepFee
-    versions.value = await planVersions()
+    await Promise.all([planVersions().then(data => { versions.value = data }), loadRates()])
   } catch (e) {
     current.value = undefined
     error.value = vehicleError(e)
@@ -71,6 +88,7 @@ async function save() {
     })
     current.value = data
     tiers.value = data.tiers.map(tier => ({ ...tier }))
+    await loadRates()
     notice.value = '已发布第 ' + data.versionNo + ' 版规则。新试算与新订单按此版本计价，已下单订单沿用原快照。'
   } catch (e) { error.value = vehicleError(e) }
   finally { busy.value = false }
@@ -119,6 +137,25 @@ async function retire(id: string) {
     </div>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <p v-if="notice" class="note">{{ notice }}</p>
+    <section v-if="rates.length" class="box">
+      <h3>历史计价规则对比</h3>
+      <div class="two">
+        <label>对比版本<select v-model="beforeVersion"><option v-for="rate in rates" :key="rate.versionNo" :value="rate.versionNo">V{{ rate.versionNo }}</option></select></label>
+        <label>目标版本<select v-model="afterVersion"><option v-for="rate in rates" :key="rate.versionNo" :value="rate.versionNo">V{{ rate.versionNo }}</option></select></label>
+      </div>
+      <table>
+        <thead><tr><th>计价项</th><th v-for="(rate, i) in ratesToCompare" :key="i">V{{ rate.versionNo }}</th></tr></thead>
+        <tbody>
+          <tr v-for="[field, label, unit] in rateFields" :key="field">
+            <th scope="row">{{ label }}</th>
+            <td v-for="(rate, i) in ratesToCompare" :key="i">{{ rate[field] }}{{ unit }}</td>
+          </tr>
+          <tr><th scope="row">长租档位</th><td v-for="(rate, i) in ratesToCompare" :key="i">
+            {{ rate.tiers.map(tier => `满 ${tier.minDays} 天 ${folds(tier.rate)} 折`).join('、') || '无' }}
+          </td></tr>
+        </tbody>
+      </table>
+    </section>
     <div class="two">
       <form class="box" @submit.prevent="save">
         <h3>发布新版本</h3>

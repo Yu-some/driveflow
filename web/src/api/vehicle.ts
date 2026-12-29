@@ -55,30 +55,23 @@ export interface FleetQuery {
   gearbox?: string
   minSeats?: number
   minLuggage?: number
+  brand?: string
+  model?: string
+  category?: string
+  minPrice?: number
+  maxPrice?: number
+  favoritesOnly?: boolean
+  sort?: string
+  page?: number
+  size?: number
 }
 
-export async function fleet(query: FleetQuery) {
-  const cars: Vehicle[] = []
-  for (let page = 1; ; page++) {
-    const params = new URLSearchParams({
-      pickupStoreId: query.pickupStoreId, returnStoreId: query.returnStoreId,
-      size: '100', page: String(page),
-    })
-    if (query.startAt && query.endAt) {
-      params.set('startAt', query.startAt)
-      params.set('endAt', query.endAt)
-    } else if (query.startDate && query.endDate) {
-      params.set('startDate', query.startDate)
-      params.set('endDate', query.endDate)
-    }
-    if (query.energy) params.set('energy', query.energy)
-    if (query.gearbox) params.set('gearbox', query.gearbox)
-    if (query.minSeats) params.set('minSeats', String(query.minSeats))
-    if (query.minLuggage) params.set('minLuggage', String(query.minLuggage))
-    const batch = await request<Page<Vehicle>>('/vehicles?' + params)
-    cars.push(...batch.items)
-    if (cars.length >= batch.total || !batch.items.length) return cars
+export function fleet(query: FleetQuery) {
+  const params = new URLSearchParams()
+  for (const [name, value] of Object.entries(query)) {
+    if (value !== undefined && value !== '') params.set(name, String(value))
   }
+  return request<Page<Vehicle>>('/vehicles?' + params)
 }
 
 export const statuses = [

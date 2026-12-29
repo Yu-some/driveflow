@@ -1,21 +1,27 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ApiError, request } from '../api/client'
 import { orderError, type Order, type Quote } from '../api/order'
 import { useStores } from '../api/stores'
-import { bookingOffers, type Plan } from '../api/pricing'
+import { bookingOffers, type Plan, type ChangeLine } from '../api/pricing'
+import QuoteDiff from './QuoteDiff.vue'
+import HandoverForm from './HandoverForm.vue'
+import SwapEvidenceView, { type SwapEvidence } from './SwapEvidenceView.vue'
+import { loadAuthorizedPreview, uploadError, uploadImage } from '../api/file'
 
 interface Change {
   id: number, orderId: number, kind: 'MODIFY'|'EXTEND'|'SWAP', status: string, orderVersion: number,
   newStartAt?: string | null, newEndAt?: string | null, newReturnStoreId?: number | null,
   newVehicleId?: number | null, delta: string, releaseAppointments: number[], releaseConfirmed: boolean,
   reason?: string | null, createdAt?: string, decidedAt?: string | null, newQuote?: Quote, validUntil?: string,
+  swapEvidence?: SwapEvidence | null, lines?: ChangeLine[],
 }
 interface Appt { id: number, storeId: number, appointmentDate: string, startHour: number, status: string }
 interface SwapCandidate { id: string, model: string, category: string, dailyPrice: string }
 interface QuoteView {
   kind: string, orderVersion: number, originalPayable: string, proposedPayable: string, delta: string,
   originalQuote: Quote, proposedQuote: Quote, affectedAppointments: Appt[], releaseRequired: boolean, validUntil: string,
+  lines: ChangeLine[],
 }
 const props = defineProps<{ order: Order, admin: boolean, branch?: number }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -34,6 +40,8 @@ const canExtend = computed(() => !props.admin && timed.value && props.order.stat
 const canDecide = computed(() => props.admin && !!pending.value && ['MODIFY', 'EXTEND'].includes(pending.value.kind)
   && (!props.branch || props.branch === props.order.pickupStoreId))
 const canConfirm = computed(() => !props.admin && pending.value?.kind === 'SWAP')
+const canWithdraw = computed(() => props.admin && pending.value?.kind === 'SWAP'
+  && (!props.branch || props.branch === props.order.pickupStoreId))
 const canPropose = computed(() => props.admin && timed.value && ['APPROVED', 'RENTING'].includes(props.order.status)
   && !pending.value && (!props.branch || props.branch === props.order.pickupStoreId))
 
@@ -50,6 +58,18 @@ const simulatePaymentFailure = ref(false)
 const reason = ref('')
 const swapVehicleId = ref('')
 const swapCandidates = ref<SwapCandidate[]>([])
+const sides = [['original', '原车交接'], ['replacement', '替代车交接']] as const
+type Side = typeof sides[number][0]
+const inspection = () => ({ mileageKm: undefined as number | undefined, condition: '', photoIds: [] as string[] })
+const swapEvidence = ref({ original: inspection(), replacement: inspection() })
+const swapPhotos = ref<Record<string, string>>({})
+const photoBusy = ref(false)
+const photoError = ref('')
+const canSubmitSwap = computed(() => !!swapVehicleId.value && sides.every(([side]) => {
+  const data = swapEvidence.value[side]
+  return typeof data.mileageKm === 'number' && data.mileageKm >= 0 && !!data.condition.trim() && data.photoIds.length > 0
+}))
+let disposed = false
 const loadingCandidates = ref(false)
 const candidateError = ref('')
 const actionError = ref('')
@@ -84,8 +104,41 @@ const deltaText = computed(() => {
 async function load() {
   try {
     list.value = await request<Change[]>((props.admin ? '/admin' : '') + `/orders/${props.order.id}/changes`)
+    const ids = [...new Set(list.value.flatMap(change =>
+      change.swapEvidence ? [change.swapEvidence.original, change.swapEvidence.replacement].flatMap(item => item.photoIds) : []))]
+    await Promise.all(ids.filter(id => !swapPhotos.value[id]).map(previewSwapPhoto))
   } catch (e) { error.value = orderError(e) }
 }
+async function previewSwapPhoto(id: string) {
+  const url = await loadAuthorizedPreview(id).catch(() => '')
+  if (!url) return
+  if (disposed || swapPhotos.value[id]) URL.revokeObjectURL(url)
+  else swapPhotos.value[id] = url
+}
+async function pickSwapPhotos(side: Side, event: Event) {
+  const input = event.target as HTMLInputElement
+  const draft = swapEvidence.value[side]
+  const photos = Array.from(input.files ?? [])
+  input.value = ''
+  if (photos.length + draft.photoIds.length > 8) {
+    photoError.value = '每辆车最多上传 8 张车况照片。'
+    return
+  }
+  photoBusy.value = true
+  photoError.value = ''
+  try {
+    for (const photo of photos) {
+      const { id } = await uploadImage(photo, 'HANDOVER')
+      draft.photoIds.push(id)
+      await previewSwapPhoto(id)
+    }
+  } catch (e) { photoError.value = uploadError(e) }
+  finally { photoBusy.value = false }
+}
+onBeforeUnmount(() => {
+  disposed = true
+  Object.values(swapPhotos.value).forEach(url => URL.revokeObjectURL(url))
+})
 function resetForm() {
   kind.value = props.order.status === 'APPROVED' ? 'MODIFY' : 'EXTEND'
   newStart.value = local(props.order.startAt)
@@ -97,6 +150,7 @@ function resetForm() {
   simulatePaymentFailure.value = false
   reason.value = ''
   swapVehicleId.value = ''
+  swapEvidence.value = { original: inspection(), replacement: inspection() }
   actionError.value = ''
 }
 watch(() => [props.order.id, props.order.orderVersion, props.order.status, props.order.startAt, props.order.endAt], () => {
@@ -198,15 +252,31 @@ async function confirmSwap() {
   finally { busy.value = false }
 }
 async function proposeSwap() {
-  if (busy.value || !swapVehicleId.value) return
+  if (busy.value || photoBusy.value || !canSubmitSwap.value) return
   busy.value = true
   actionError.value = ''
   try {
     await request(`/admin/orders/${props.order.id}/changes`, {
       method: 'POST',
       headers: { 'Idempotency-Key': crypto.randomUUID() },
-      body: JSON.stringify({ vehicleId: swapVehicleId.value, reason: reason.value }),
+      body: JSON.stringify({ vehicleId: swapVehicleId.value, reason: reason.value, evidence: swapEvidence.value }),
     })
+    emit('changed')
+    await load()
+  } catch (e) { actionError.value = orderError(e) }
+  finally { busy.value = false }
+}
+async function closeSwap(withdraw: boolean) {
+  if (!pending.value || busy.value || !reason.value.trim()) return
+  busy.value = true
+  actionError.value = ''
+  try {
+    const path = `${withdraw ? '/admin' : ''}/orders/${props.order.id}/changes/${pending.value.id}`
+    await request(path + (withdraw ? '/withdraw-swap' : '/reject-swap'), {
+      method: 'POST', headers: { 'Idempotency-Key': crypto.randomUUID() },
+      body: JSON.stringify({ reason: reason.value }),
+    })
+    reason.value = ''
     emit('changed')
     await load()
   } catch (e) { actionError.value = orderError(e) }
@@ -229,10 +299,21 @@ async function proposeSwap() {
       </p>
       <p v-if="pending.validUntil" class="sub">报价有效至 {{ expiryText(pending.validUntil) }}（北京时间）</p>
       <p v-if="pending.reason" class="sub">说明：{{ pending.reason }}</p>
+      <QuoteDiff v-if="pending.lines?.length" :lines="pending.lines" />
+      <SwapEvidenceView v-if="pending.swapEvidence" :evidence="pending.swapEvidence" :photos="swapPhotos" />
 
       <template v-if="canConfirm">
-        <button type="button" class="go" :disabled="busy" @click="confirmSwap">确认接受替代车辆</button>
+        <button type="button" class="go" :disabled="busy || !pending.swapEvidence" @click="confirmSwap">确认接受替代车辆</button>
+        <p v-if="!pending.swapEvidence" class="sub">这笔换车提议缺少两车交接凭证，可拒绝后请门店重新提交。</p>
         <p class="sub">确认后原车转入维保，订单车辆与报价按新方案更新。</p>
+      </template>
+      <template v-if="canConfirm || canWithdraw">
+        <label>{{ canWithdraw ? '撤回原因' : '拒绝换车原因' }}
+          <textarea v-model="reason" rows="2" maxlength="300" :disabled="busy" />
+        </label>
+        <button type="button" class="danger" :disabled="busy || !reason.trim()" @click="closeSwap(canWithdraw)">
+          {{ canWithdraw ? '撤回换车提议' : '拒绝换车' }}
+        </button>
       </template>
       <template v-if="canDecide">
         <label>审核意见（拒绝时必填）
@@ -283,6 +364,7 @@ async function proposeSwap() {
       <p class="split"><span>原价</span><strong>{{ money(preview.originalPayable) }}</strong></p>
       <p class="split"><span>新价</span><strong>{{ money(preview.proposedPayable) }}</strong></p>
       <p class="split"><span>差额</span><strong>{{ deltaText }}</strong></p>
+      <QuoteDiff :lines="preview.lines" />
       <p v-if="quoteExpired" class="error" role="status">报价已过期，请重新试算。</p>
       <p v-else class="sub">报价有效至 {{ expiryText(preview.validUntil) }}（北京时间）</p>
       <ul v-if="preview.affectedAppointments.length" class="appts">
@@ -316,19 +398,33 @@ async function proposeSwap() {
           </label>
           <label>换车原因<input v-model="reason" maxlength="300" placeholder="如：原车故障" :disabled="busy" required></label>
         </div>
-        <button class="soft" :disabled="busy || !swapVehicleId">向用户提出换车方案</button>
+        <div v-if="swapVehicleId" class="cols">
+          <section v-for="[side, label] in sides" :key="side">
+            <h5>{{ label }}</h5>
+            <HandoverForm mode="SWAP" v-model:mileage-km="swapEvidence[side].mileageKm"
+              v-model:reason="swapEvidence[side].condition" :busy="busy" :photo-busy="photoBusy"
+              :photo-error="''" :previews="swapEvidence[side].photoIds.filter(id => !!swapPhotos[id]).map(id => ({ id, url: swapPhotos[id] }))"
+              @pick="pickSwapPhotos(side, $event)"
+              @remove="id => { swapEvidence[side].photoIds = swapEvidence[side].photoIds.filter(photo => photo !== id) }" />
+          </section>
+        </div>
+        <p v-if="photoError" class="error" role="alert">{{ photoError }}</p>
+        <button class="soft" :disabled="busy || photoBusy || !canSubmitSwap">向用户提出换车方案</button>
         <p class="sub">同车型类别优先显示，替代车日租价须不低于原车。用户确认后生效。</p>
       </template>
     </form>
 
     <details v-if="list.length" class="history">
       <summary>变更记录（{{ list.length }}）</summary>
-      <p v-for="c in list" :key="c.id" class="sub">
+      <div v-for="c in list" :key="c.id" class="sub">
+        <p>
         #{{ c.id }} {{ kindLabels[c.kind] }} · {{ statusLabels[c.status] }} · 差价 {{ money(c.delta) }}
         <template v-if="c.newEndAt"> · 新归还 {{ c.newEndAt.slice(5,16).replace('T',' ') }}</template>
         <template v-if="c.newVehicleId"> · 替代车辆 {{ c.newVehicleId }}</template>
         <template v-if="c.reason"> · {{ c.reason }}</template>
-      </p>
+        </p>
+        <SwapEvidenceView v-if="c.swapEvidence && c.status !== 'PENDING'" :evidence="c.swapEvidence" :photos="swapPhotos" />
+      </div>
     </details>
   </div>
 </template>

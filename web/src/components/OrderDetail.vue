@@ -33,7 +33,7 @@ const actions: Record<string,string> = { RETURN_APPLY:'提交还车预约', RETU
   CANCEL:'取消预约', CHECKOUT:'办理出车', RETURN:'办理归还', SETTLE:'确认收款',
   CHANGE_SUBMIT:'提交改单申请', CHANGE:'改单生效', CHANGE_REJECT:'改单被拒绝',
   EXTEND_SUBMIT:'提交续租申请', EXTEND:'续租生效', EXTEND_REJECT:'续租被拒绝',
-  SWAP_PROPOSE:'门店提出换车', SWAP:'换车确认生效',
+  SWAP_PROPOSE:'门店提出换车', SWAP:'换车确认生效', SWAP_REJECT:'用户拒绝换车', SWAP_WITHDRAW:'门店撤回换车',
   SELF_CHECKOUT:'自助取车', SELF_RETURN_SUBMIT:'提交自助还车',
   SELF_RETURN_APPROVE:'自助还车复核通过', SELF_RETURN_REJECT:'自助还车退回补件',
   PAYMENT_SUCCESS:'付款成功', REFUND_SUCCESS:'退款 / 押金处理', DEPOSIT_RELEASED:'押金解冻',
@@ -315,7 +315,7 @@ async function submit() {
     <div class="order-column">
       <section class="panel vehicle-info">
         <h3><DriveIcon name="car" />车辆信息</h3>
-        <CarPhoto :model="order.model" />
+        <CarPhoto :model="order.model" :image-id="car?.imageIds[0]" />
         <div class="model">{{ order.model }} <span v-if="car">{{ car.category }}</span></div>
         <div class="specs">
           <span v-if="car"><DriveIcon name="person" />{{ car.seats }} 座</span>
@@ -360,18 +360,18 @@ async function submit() {
       </section>
 
       <OrderBillPanel :order="order" />
-      <PaymentDesk :id="props.id" :admin="admin" :status="order.status" @updated="emit('updated')" />
+      <PaymentDesk :id="props.id" :admin="admin" :status="order.status" :order-version="order.orderVersion" @updated="emit('updated')" />
       <OrderReviewPanel v-if="!admin && order.status === 'SETTLED' && session.user?.role === 'USER'" :order-id="order.id" />
       <OrderAfterSalesPanel :order="order" :admin="admin" :branch="branch" @changed="refreshKey++" />
 
       <section v-if="order.receipts?.length" class="panel receipts">
         <h3><DriveIcon name="order" />交接凭证</h3>
-        <article v-for="r in order.receipts" :key="r.kind" class="receipt">
+        <article v-for="(r, index) in order.receipts" :key="index" class="receipt">
           <div class="split">
             <b>{{ r.kind === 'OUT' ? '出车交接' : r.kind === 'IN' ? '归还交接' : '换车交接' }}</b>
             <time>{{ dateTime(r.occurredAt) }}</time>
           </div>
-          <p><template v-if="r.kind !== 'SWAP'">里程 {{ r.mileageKm }} km　</template><template v-if="r.energyLevel">油电 {{ r.energyLevel }}　</template>{{ r.condition }}</p>
+          <p><template v-if="r.kind !== 'SWAP' || r.swapChangeId">{{ r.swapChangeId ? '替代车里程' : '里程' }} {{ r.mileageKm }} km　</template><template v-if="r.energyLevel">油电 {{ r.energyLevel }}　</template>{{ r.condition }}</p>
           <div v-if="r.photoIds?.length" class="thumbs">
             <span v-for="id in r.photoIds" :key="id" class="thumb">
               <img v-if="photoUrls[id]" :src="photoUrls[id]" alt="交接凭证" />

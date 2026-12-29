@@ -22,6 +22,8 @@ export const markMessageRead = (id: string) =>
  * 首帧发送内存中的访问令牌，不在 URL 放凭据；收到 READY 或 INBOX_CHANGED 即刷新列表。
  * 断线自动退避重连，页面原有 5 秒轮询会继续作为推送不可用时的兜底。
  */
+export const inboxChanged = 'driveflow:inbox-changed'
+
 export function connectInbox(onReady: () => void, onChanged: () => void): InboxConnection {
   let socket: WebSocket | undefined
   let timer: number | undefined

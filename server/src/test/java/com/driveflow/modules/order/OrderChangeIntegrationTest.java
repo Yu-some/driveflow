@@ -5,6 +5,7 @@ import com.driveflow.modules.order.OrderChanges.*;
 import com.driveflow.modules.settlement.PaymentData.Pay;
 import com.driveflow.modules.settlement.PaymentService;
 import com.driveflow.modules.user.entity.Account.UserView;
+import com.driveflow.modules.user.file.FileStorageService;
 import com.driveflow.modules.user.license.DriverLicenseData.Eligibility;
 import com.driveflow.modules.user.license.DriverLicenseService;
 import com.driveflow.modules.workflow.ReservationWorkflow.Scope;
@@ -18,6 +19,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -26,7 +28,10 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
+import java.util.Base64;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CyclicBarrier;
@@ -39,7 +44,8 @@ import static org.mockito.Mockito.doReturn;
 
 /** T17/A3–A5：取车前改单、在租续租（含预约释放确认）、故障换车（提议→确认）与交车前置条件。 */
 @EnabledIfEnvironmentVariable(named = "RUN_MYSQL_TESTS", matches = "true")
-@SpringBootTest(properties = {"DB_NAME=driveflow_test", "driveflow.demo-enabled=false"})
+@SpringBootTest(properties = {"DB_NAME=driveflow_test", "driveflow.demo-enabled=false",
+        "driveflow.file-storage-dir=target/swap-test-files"})
 class OrderChangeIntegrationTest {
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
 
@@ -47,6 +53,7 @@ class OrderChangeIntegrationTest {
     @Autowired OrderService orders;
     @Autowired OrderChanges changes;
     @Autowired PaymentService payments;
+    @Autowired FileStorageService files;
     @MockitoSpyBean DriverLicenseService licenses;
     @Autowired TaskService tasks;
     @Autowired RuntimeService runtime;
@@ -103,7 +110,7 @@ class OrderChangeIntegrationTest {
     private long spare() { return spareId == null ? -1L : spareId; }
 
     @AfterEach
-    void cleanup() {
+    void cleanup() throws java.io.IOException {
         if (admin == null) return;
         var ids = db.queryForList("SELECT process_id FROM rental_order WHERE vehicle_id IN (?,?)", String.class, car,
                 spare());
@@ -114,9 +121,14 @@ class OrderChangeIntegrationTest {
                 history.deleteHistoricProcessInstance(id);
             }
         }
-        db.update("DELETE FROM order_change WHERE order_id IN (SELECT id FROM rental_order WHERE vehicle_id IN (?,?))", car, spare());
         db.update("DELETE hp FROM handover_photo hp JOIN handover h ON h.id=hp.handover_id JOIN rental_order o ON o.id=h.order_id WHERE o.vehicle_id IN (?,?)", car, spare());
         db.update("DELETE h FROM handover h JOIN rental_order o ON o.id=h.order_id WHERE o.vehicle_id IN (?,?)", car, spare());
+        db.update("DELETE FROM order_change WHERE order_id IN (SELECT id FROM rental_order WHERE vehicle_id IN (?,?))", car, spare());
+        for (String key : db.queryForList("SELECT storage_key FROM file_asset WHERE uploader_id=?", String.class, admin.id())) {
+            Files.deleteIfExists(Path.of("target/swap-test-files", key));
+        }
+        db.update("DELETE FROM admin_audit WHERE actor_id=?", admin.id());
+        db.update("DELETE FROM file_asset WHERE uploader_id=?", admin.id());
         db.update("DELETE FROM return_appointment WHERE order_id IN (SELECT id FROM rental_order WHERE vehicle_id IN (?,?))", car, spare());
         db.update("UPDATE payment_entry p JOIN rental_order o ON o.id=p.order_id SET p.source_entry_id=NULL WHERE o.vehicle_id IN (?,?)", car, spare());
         db.update("DELETE p FROM payment_entry p JOIN rental_order o ON o.id=p.order_id WHERE o.vehicle_id IN (?,?)", car, spare());
@@ -272,6 +284,8 @@ class OrderChangeIntegrationTest {
         // 15:00 → 17:30 为 2.5 小时，向上计 3 小时 × 20 = 60，不重复收整备费。
         assertEquals("60.00", qv.delta());
         assertEquals("180.00", qv.proposedPayable());
+        assertEquals(new java.math.BigDecimal("60.00"), qv.lines().stream()
+                .map(line -> new java.math.BigDecimal(line.delta())).reduce(java.math.BigDecimal.ZERO, java.math.BigDecimal::add));
         assertEquals(1, qv.affectedAppointments().size());
         assertTrue(qv.releaseRequired());
 
@@ -361,10 +375,30 @@ class OrderChangeIntegrationTest {
         spareId = spare;
         assertTrue(changes.swapCandidates(admin, id).stream().anyMatch(candidate -> candidate.id().equals(String.valueOf(spare))));
         assertFalse(changes.swapCandidates(admin, id).stream().anyMatch(candidate -> candidate.id().equals(carId)));
-        var view = changes.proposeSwap(admin, id, UUID.randomUUID(), new SwapInput(spare, "原车故障"));
+        byte[] png = Base64.getDecoder().decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAANUlEQVR4nGPkyP7FgAoed7IyMDAwYRVFl4CLokggiyIk0EShEpiiDAwMjK+//McUxeIqOAAA6EsNAFH60G4AAAAASUVORK5CYII=");
+        String original = Long.toString(files.upload(admin, "HANDOVER",
+                new MockMultipartFile("file", "old.png", "image/png", png)).id());
+        String replacement = Long.toString(files.upload(admin, "HANDOVER",
+                new MockMultipartFile("file", "new.png", "image/png", png)).id());
+        var evidence = new SwapEvidence(new SwapInspection(7050, "仪表故障", List.of(original)),
+                new SwapInspection(250, "替代车外观正常", List.of(replacement)));
+        var swap = new SwapInput(spare, "原车故障", evidence);
+        assertEquals("SWAP_EVIDENCE_REQUIRED", assertThrows(ResponseStatusException.class, () ->
+                changes.proposeSwap(admin, id, UUID.randomUUID(), new SwapInput(spare, "原车故障", null))).getReason());
+        var rejected = changes.proposeSwap(admin, id, UUID.randomUUID(), swap);
+        assertEquals("REJECTED", changes.closeSwap(driver, id, rejected.id(), UUID.randomUUID(),
+                new SwapClosure("不接受该替代车"), false).status());
+        var withdrawn = changes.proposeSwap(admin, id, UUID.randomUUID(), swap);
+        assertEquals("CANCELLED", changes.closeSwap(admin, id, withdrawn.id(), UUID.randomUUID(),
+                new SwapClosure("需重新检查"), true).status());
+        var view = changes.proposeSwap(admin, id, UUID.randomUUID(), swap);
         assertEquals("PENDING", view.status());
         assertEquals("SWAP", view.kind());
         assertEquals("0.00", view.delta());
+        assertNotNull(files.download(driver, Long.parseLong(original)));
+        assertEquals(404, assertThrows(ResponseStatusException.class,
+                () -> files.download(other, Long.parseLong(original))).getStatusCode().value());
         var wrong = assertThrows(ResponseStatusException.class,
                 () -> changes.confirmSwap(other, id, view.id(), UUID.randomUUID()));
         assertEquals(404, wrong.getStatusCode().value());
@@ -375,7 +409,18 @@ class OrderChangeIntegrationTest {
         assertEquals("S8", detail.model());
         assertEquals(2, detail.orderVersion());
         assertEquals(APPROVED, detail.status());
+        var receipt = detail.receipts().stream().filter(item -> item.kind().equals("SWAP")).findFirst().orElseThrow();
+        assertEquals(250, receipt.mileageKm());
+        assertEquals(List.of(original, replacement), receipt.photoIds());
+        assertEquals(view.id(), receipt.swapChangeId());
         assertEquals("MAINTENANCE", db.queryForObject("SELECT status FROM vehicle WHERE id=?", String.class, car));
+
+        // 测试车修复并次日回场，用第二次确认验证换车凭证按变更保存。
+        db.update("UPDATE vehicle SET status='LISTED' WHERE id=?", car);
+        var again = changes.proposeSwap(admin, id, UUID.randomUUID(), new SwapInput(car, "更换另一辆车",
+                new SwapEvidence(evidence.replacement(), evidence.original())));
+        changes.confirmSwap(driver, id, again.id(), UUID.randomUUID());
+        assertEquals(2, db.queryForObject("SELECT COUNT(*) FROM handover WHERE order_id=? AND kind='SWAP'", Integer.class, id));
     }
 
     @Test

@@ -5,7 +5,7 @@ import BrandMark from '../components/BrandMark.vue'
 import DriveIcon from '../components/DriveIcon.vue'
 import ServiceStatus from '../components/ServiceStatus.vue'
 import { useSession } from '../stores/session'
-import { connectInbox, listMessages, type InboxConnection } from '../api/message'
+import { connectInbox, inboxChanged, listMessages, type InboxConnection } from '../api/message'
 
 const route = useRoute()
 const router = useRouter()
@@ -24,7 +24,7 @@ const adminLinks = computed(() => [
   ['车辆管理', '/admin/vehicles'], ['门店配置', '/admin/store-config'], ['计价规则', '/admin/pricing'],
   ['账号管理', '/admin/users'], ['驾驶资格审核', '/admin/licenses'], ['资讯管理', '/admin/news'], ['图片上传', '/admin/files'],
   ['经营大屏', '/admin/dashboard'],
-].filter(([,path]) => !session.user?.storeId || ['/admin','/admin/orders','/admin/tasks','/admin/vehicles','/admin/stores','/admin/files','/admin/dashboard','/admin/service-requests'].includes(path)))
+].filter(([,path]) => !session.user?.storeId || router.resolve(path).meta.branch))
 function isActive(path: string) {
   return route.path === path || (path !== '/admin' && route.path.startsWith(path + '/'))
     || (route.path === '/portal/book' && path === '/portal/vehicles')
@@ -56,7 +56,11 @@ async function checkInbox() {
 function syncInbox() {
   const needed = !route.meta.admin && !!session.user
   if (needed && !inboxSocket) {
-    inboxSocket = connectInbox(() => void checkInbox(), () => void checkInbox())
+    const refresh = () => {
+      void checkInbox()
+      window.dispatchEvent(new Event(inboxChanged))
+    }
+    inboxSocket = connectInbox(refresh, refresh)
   } else if (!needed && inboxSocket) {
     inboxSocket.close()
     inboxSocket = undefined

@@ -12,6 +12,9 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
+
+import static org.springframework.http.HttpStatus.BAD_REQUEST;
 
 /** T18 模拟收银台：本人付款与查账，总部或有权门店重试退款、解冻流水。 */
 @RestController
@@ -26,6 +29,9 @@ public class Payments {
     @PostMapping("/orders/{id}/payments")
     public ApiResponse<Ledger> pay(@AuthenticationPrincipal UserView actor, @PathVariable long id,
                                    @Valid @RequestBody Pay input) {
+        if (input.kind() != null && "INITIAL".equalsIgnoreCase(input.kind().strip()) && input.orderVersion() == null) {
+            throw new ResponseStatusException(BAD_REQUEST, "ORDER_VERSION_REQUIRED");
+        }
         return ApiResponse.ok(payments.pay(actor, id, input));
     }
 

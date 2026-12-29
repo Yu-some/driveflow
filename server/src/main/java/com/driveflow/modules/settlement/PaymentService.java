@@ -82,6 +82,9 @@ public class PaymentService {
                     throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
                 // 同一动作重放直接回原有账目；已用其他途径付过款才判为重复付款。
                 if (succeeded(key(id, "INITIAL"))) return aggregate(row);
+                if (input.orderVersion() != null && input.orderVersion() != row.orderVersion()) {
+                    throw new ResponseStatusException(CONFLICT, "ORDER_VERSION_CHANGED");
+                }
                 if (netPaid(id).compareTo(BigDecimal.ZERO) > 0)
                     throw new ResponseStatusException(CONFLICT, "ALREADY_PAID");
                 BigDecimal amount = initialAmount(row);
@@ -98,13 +101,20 @@ public class PaymentService {
                 if (row.status() != OrderStatus.RETURNED && row.status() != OrderStatus.RENTING)
                     throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
                 String frozenBill = billNo(id);
-                if (input.billNo() != null && frozenBill != null && !input.billNo().equals(frozenBill))
+                if (input.billNo() != null && !input.billNo().equals(frozenBill))
                     throw new ResponseStatusException(CONFLICT, "BILL_CHANGED");
-                String balanceKey = key(id, "BALANCE");
+                BigDecimal payable = payable(row);
+                BigDecimal paid = netPaid(id);
+                BigDecimal due = due(payable, paid);
+                String stage = row.status() == OrderStatus.RETURNED ? "BALANCE:FINAL"
+                        : "BALANCE:RENTING:" + row.orderVersion() + ":" + payable + ":" + paid;
+                String balanceKey = key(id, frozenBill == null ? stage : "BALANCE:BILL:" + frozenBill);
                 if (succeeded(balanceKey)) return aggregate(row);
-                BigDecimal due = due(payable(row), netPaid(id));
-                if (due.compareTo(BigDecimal.ZERO) <= 0)
+                if (due.signum() == 0) {
+                    if (db.sql("SELECT 1 FROM payment_entry WHERE order_id=? AND kind='SUPPLEMENT' AND status='SUCCESS' LIMIT 1")
+                            .param(id).query(Integer.class).optional().isPresent()) return aggregate(row);
                     throw new ResponseStatusException(BAD_REQUEST, "NOTHING_DUE");
+                }
                 record(id, balanceKey, "SUPPLEMENT", due, fail, null, frozenBill, null,
                         fail ? "模拟补款失败" : null, operator);
                 if (!fail) notifyChange(row.id(), row.userId(), row.status().name(), operator, actor.role(),
@@ -316,7 +326,7 @@ public class PaymentService {
                         rs.getString("failure_reason"), text(rs.getTimestamp("created_at")),
                         text(rs.getTimestamp("succeeded_at"))))
                 .list();
-        return new Ledger(Long.toString(row.id()), row.orderNo(), row.status().name(), billNo(row.id()),
+        return new Ledger(Long.toString(row.id()), row.orderNo(), row.status().name(), row.orderVersion(), billNo(row.id()),
                 money(payable), money(net), money(due(payable, net)), money(refundable(payable, net)),
                 depositStatus(row.id()), money(frozenDeposit(row.id())), deposits(row.id()), entries, clock.instant());
     }

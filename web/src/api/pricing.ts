@@ -15,6 +15,8 @@ export interface Rule {
 }
 
 export const rule = () => request<Rule>('/admin/pricing-rules')
+export type RateVersion = Omit<Rule, 'protectionPlans'>
+export const rateHistory = () => request<RateVersion[]>('/admin/pricing-rules/versions')
 export const bookingOffers = () => request<Pick<Rule, 'protectionPlans'>>('/offers')
 
 export interface QuoteItem { code: string, label: string, quantity: string, unitPrice: string, amount: string }

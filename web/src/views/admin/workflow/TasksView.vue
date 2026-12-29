@@ -3,12 +3,10 @@ import { onMounted, ref } from 'vue'
 import { tasks, type Task, type TaskKind, type TaskScope } from '../../../api/workflow'
 import { orderError, type Page } from '../../../api/order'
 import OrderDetail from '../../../components/OrderDetail.vue'
-import { useSession } from '../../../stores/session'
 
 const selected = ref('')
-const branch = useSession().user?.storeId
 const scope = ref<TaskScope>('PENDING')
-const kind = ref<TaskKind>(branch ? 'MODIFY' : 'RESERVATION')
+const kind = ref<TaskKind>('RESERVATION')
 const kindLabels: Record<TaskKind, string> = { RESERVATION: '预约审批', MODIFY: '取车前改单', EXTEND: '在租续租' }
 const statuses: Record<string, string> = { PENDING: '待审核', APPROVED: '已生效', REJECTED: '已拒绝', CANCELLED: '已取消', EXPIRED: '已过期' }
 const time = (value: string) => new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
@@ -41,7 +39,7 @@ onMounted(() => load(scope.value))
     <template v-else>
       <div class="split title"><h2>审批任务</h2><button class="soft" @click="load(scope)">刷新</button></div>
       <div class="tabs pad" aria-label="任务类型">
-        <button v-if="!branch" :class="{on:kind === 'RESERVATION'}" @click="filterKind('RESERVATION')">预约审批</button>
+        <button :class="{on:kind === 'RESERVATION'}" @click="filterKind('RESERVATION')">预约审批</button>
         <button :class="{on:kind === 'MODIFY'}" @click="filterKind('MODIFY')">取车前改单</button>
         <button :class="{on:kind === 'EXTEND'}" @click="filterKind('EXTEND')">在租续租</button>
       </div>

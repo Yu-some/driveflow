@@ -32,6 +32,7 @@ const slots = Array.from({ length: 48 }, (_, i) => String(Math.floor(i / 2)).pad
 const startAt = computed(() => `${start.value}T${startTime.value}:00+08:00`)
 const endAt = computed(() => `${end.value}T${endTime.value}:00+08:00`)
 const car = ref<Vehicle>()
+const selectedPhoto = ref(0)
 const days = ref<Day[]>([])
 const timeAvailable = ref<boolean>()
 const plans = ref<Plan[]>([])
@@ -70,7 +71,9 @@ function payload() {
 function back() {
   const dates = mode.value === 'TIME' ? { startAt: startAt.value, endAt: endAt.value }
     : { startDate: start.value, endDate: end.value }
-  router.push({ path:'/portal/vehicles', query:{...trip,...dates,category:route.query.category} })
+  const filters = { ...route.query }
+  for (const key of ['vehicleId', 'startAt', 'endAt', 'startDate', 'endDate']) delete filters[key]
+  router.push({ path:'/portal/vehicles', query:{...filters,...trip,...dates} })
 }
 watch([start, end, startTime, endTime, mode], () => {
   price.value = undefined
@@ -162,7 +165,11 @@ async function submit() {
     <div class="split title"><h2>{{ car?.model || '车辆详情' }}</h2><button class="soft" @click="back">← 返回选车</button></div>
     <div class="two">
       <section v-if="car" class="box">
-        <CarPhoto :model="car.model" />
+        <CarPhoto :model="car.model" :image-id="car.imageIds[selectedPhoto]" />
+        <div v-if="car.imageIds.length > 1" class="row pad" aria-label="车辆照片">
+          <button v-for="(photo, index) in car.imageIds" :key="photo" type="button" class="soft"
+            :aria-pressed="selectedPhoto === index" @click="selectedPhoto = index">照片 {{ index + 1 }}</button>
+        </div>
         <div class="split">{{ car.brand }}　{{ car.category }}　{{ car.seats }} 座<strong>基础日租 ¥{{ Number(car.dailyPrice) }}</strong></div>
         <h3>可用日历</h3>
         <div v-if="mode === 'TIME'" class="cal" aria-live="polite">

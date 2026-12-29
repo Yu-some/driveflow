@@ -17,13 +17,14 @@ public final class PaymentData {
     public record Deposit(String type, String amount, String status) {}
 
     /** 收银台视图：最终应付、净已付、待补或待退、押金状态与金额、押金明细与全部流水。 */
-    public record Ledger(String orderId, String orderNo, String status, String billNo,
+    public record Ledger(String orderId, String orderNo, String status, int orderVersion, String billNo,
                          String payable, String netPaid, String due, String refundable,
                          String depositStatus, String depositAmount, List<Deposit> deposits,
                          List<Entry> entries, Instant asOf) {}
 
     /** 付款入参：INITIAL 首付租金与押金，BALANCE 归还后补款；simulateFailure 用于演练失败分支。 */
-    public record Pay(String kind, Boolean simulateFailure, String billNo) {
-        public Pay(String kind, Boolean simulateFailure) { this(kind, simulateFailure, null); }
+    public record Pay(String kind, Boolean simulateFailure, String billNo, Integer orderVersion) {
+        public Pay(String kind, Boolean simulateFailure) { this(kind, simulateFailure, null, null); }
+        public Pay(String kind, Boolean simulateFailure, String billNo) { this(kind, simulateFailure, billNo, null); }
     }
 }

@@ -52,6 +52,20 @@ public class OrderChangeController {
         return ApiResponse.ok(changes.confirmSwap(actor, id, changeId, key));
     }
 
+    @PostMapping("/orders/{id}/changes/{changeId}/reject-swap")
+    public ApiResponse<OrderChanges.ChangeView> rejectSwap(@AuthenticationPrincipal UserView actor, @PathVariable long id,
+            @PathVariable long changeId, @RequestHeader("Idempotency-Key") UUID key,
+            @RequestBody OrderChanges.SwapClosure input) {
+        return ApiResponse.ok(changes.closeSwap(actor, id, changeId, key, input, false));
+    }
+
+    @PostMapping("/admin/orders/{id}/changes/{changeId}/withdraw-swap")
+    public ApiResponse<OrderChanges.ChangeView> withdrawSwap(@AuthenticationPrincipal UserView actor, @PathVariable long id,
+            @PathVariable long changeId, @RequestHeader("Idempotency-Key") UUID key,
+            @RequestBody OrderChanges.SwapClosure input) {
+        return ApiResponse.ok(changes.closeSwap(actor, id, changeId, key, input, true));
+    }
+
     @PostMapping("/admin/orders/{id}/changes")
     @ResponseStatus(HttpStatus.CREATED)
     public ApiResponse<OrderChanges.ChangeView> proposeSwap(@AuthenticationPrincipal UserView actor, @PathVariable long id,

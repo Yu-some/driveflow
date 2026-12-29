@@ -230,6 +230,15 @@ class MultistoreAccessIntegrationTest {
         return false;
     }
 
+    private boolean listsReservationTask(String token, long id, String scope) throws Exception {
+        MvcResult result = getWith("/api/v1/admin/tasks?size=100&scope=" + scope, token);
+        assertEquals(200, result.getResponse().getStatus());
+        for (JsonNode item : json.readTree(result.getResponse().getContentAsByteArray()).at("/data/items")) {
+            if (item.path("orderId").asText().equals(String.valueOf(id))) return true;
+        }
+        return false;
+    }
+
     private long uploadPhoto(String token) throws Exception {
         MockMultipartFile file = new MockMultipartFile("file", "handover.png", "image/png", TINY_PNG);
         MvcResult result = http.perform(multipart("/api/v1/files").file(file)
@@ -338,6 +347,10 @@ class MultistoreAccessIntegrationTest {
         assertTrue(listsOrder(pickupToken, id));
         assertTrue(listsOrder(receiverToken, id));
         assertFalse(listsOrder(unrelatedToken, id));
+        assertTrue(listsReservationTask(hqToken, id, "PENDING"));
+        assertTrue(listsReservationTask(pickupToken, id, "PENDING"));
+        assertFalse(listsReservationTask(receiverToken, id, "PENDING"));
+        assertFalse(listsReservationTask(unrelatedToken, id, "PENDING"));
 
         String decision = order + "/decision";
         assertEquals(403, postJson(decision, receiverToken, "{\"decision\":\"APPROVE\"}", true)
@@ -351,6 +364,9 @@ class MultistoreAccessIntegrationTest {
         MvcResult approved = postJson(decision, pickupToken, "{\"decision\":\"APPROVE\"}", true);
         assertEquals(200, approved.getResponse().getStatus());
         assertEquals("APPROVED", json.readTree(approved.getResponse().getContentAsByteArray()).at("/data/status").asText());
+        assertFalse(listsReservationTask(pickupToken, id, "PENDING"));
+        assertTrue(listsReservationTask(pickupToken, id, "DONE"));
+        assertFalse(listsReservationTask(receiverToken, id, "DONE"));
 
         long photoId = uploadPhoto(pickupToken);
         assertEquals(404, getWith("/api/v1/files/" + photoId, receiverToken).getResponse().getStatus());

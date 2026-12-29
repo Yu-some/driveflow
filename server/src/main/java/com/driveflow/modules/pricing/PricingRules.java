@@ -53,6 +53,11 @@ public class PricingRules {
         return ApiResponse.ok(pricing.offers());
     }
 
+    @GetMapping("/versions")
+    public ApiResponse<List<Rate>> history() {
+        return ApiResponse.ok(pricing.rateHistory());
+    }
+
     @PutMapping
     @Transactional
     public ApiResponse<Offers> publish(@AuthenticationPrincipal UserView actor, @Valid @RequestBody Input input) {

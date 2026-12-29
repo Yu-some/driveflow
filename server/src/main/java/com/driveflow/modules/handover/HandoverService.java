@@ -79,13 +79,7 @@ public class HandoverService {
         return retries.execute(actorId, route, key, input, Order.class, () -> {
             Row row = orders.lockForHandover(id, actor);
             row.status().requireNext(OrderStatus.RETURNED);
-            Integer outMileage = db.sql("""
-                    SELECT mileage_km FROM handover WHERE order_id=? AND kind='OUT'
-                    """).param(id).query(Integer.class).optional()
-                    .orElseThrow(() -> new ResponseStatusException(CONFLICT, "INVALID_STATE"));
-            if (input.mileageKm() < outMileage) {
-                throw new ResponseStatusException(BAD_REQUEST, "MILEAGE_BACKWARD");
-            }
+            orders.requireReturnMileage(id, input.mileageKm());
             BigDecimal overdueFee;
             if (row.startAt() != null) {
                 // T16 时分订单：按服务端收到的有效归还时刻计算，先扣一次宽限，再按每开始一小时补收，

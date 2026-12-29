@@ -23,19 +23,19 @@ const router = createRouter({
         { path: 'portal/book', component: () => import('../views/portal/order/BookingView.vue') },
         { path: 'portal/orders', component: () => import('../views/portal/order/OrdersView.vue') },
         { path: 'portal/trip/:id', component: () => import('../views/portal/TripView.vue') },
-        { path: 'admin/stores', meta: { admin: true }, component: () => import('../views/admin/StoreDesk.vue') },
-        { path: 'admin/orders', meta: { admin: true }, component: () => import('../views/portal/order/OrdersView.vue') },
-        { path: 'admin/tasks', meta: { admin: true }, component: () => import('../views/admin/workflow/TasksView.vue') },
+        { path: 'admin/stores', meta: { admin: true, branch: true }, component: () => import('../views/admin/StoreDesk.vue') },
+        { path: 'admin/orders', meta: { admin: true, branch: true }, component: () => import('../views/portal/order/OrdersView.vue') },
+        { path: 'admin/tasks', meta: { admin: true, branch: true }, component: () => import('../views/admin/workflow/TasksView.vue') },
         { path: 'admin/users', meta: { admin: true }, component: () => import('../views/admin/user/UsersView.vue') },
         { path: 'admin/licenses', meta: { admin: true }, component: () => import('../views/admin/user/LicenseReviewView.vue') },
-        { path: 'admin/service-requests', meta: { admin: true }, component: () => import('../views/admin/ServiceRequestsView.vue') },
+        { path: 'admin/service-requests', meta: { admin: true, branch: true }, component: () => import('../views/admin/ServiceRequestsView.vue') },
         { path: 'admin/news', meta: { admin: true }, component: () => import('../views/admin/news/AdminNewsView.vue') },
-        { path: 'admin/files', meta: { admin: true }, component: () => import('../views/admin/user/FileUploadView.vue') },
-{ path: 'admin/dashboard', meta: { admin: true }, component: () => import('../views/dashboard/DashboardView.vue') },
-        { path: 'admin/vehicles', meta: { admin: true }, component: () => import('../views/admin/vehicle/VehicleAdminView.vue') },
+        { path: 'admin/files', meta: { admin: true, branch: true }, component: () => import('../views/admin/user/FileUploadView.vue') },
+        { path: 'admin/dashboard', meta: { admin: true, branch: true }, component: () => import('../views/dashboard/DashboardView.vue') },
+        { path: 'admin/vehicles', meta: { admin: true, branch: true }, component: () => import('../views/admin/vehicle/VehicleAdminView.vue') },
         { path: 'admin/store-config', meta: { admin: true }, component: () => import('../views/admin/store/StoreConfigView.vue') },
         { path: 'admin/pricing', meta: { admin: true }, component: () => import('../views/admin/pricing/PricingRuleView.vue') },
-        { path: 'admin', meta: { admin: true }, component: () => import('../views/admin/AdminHome.vue') },
+        { path: 'admin', meta: { admin: true, branch: true }, component: () => import('../views/admin/AdminHome.vue') },
       ],
     },
     { path: '/:pathMatch(.*)*', redirect: '/' },
@@ -48,8 +48,8 @@ router.beforeEach(to => {
   if (to.name === 'login' || to.name === 'register' || to.path === '/') {
     return user.role === 'ADMIN' ? '/admin' : '/portal'
   }
-  if (to.meta.admin && user.storeId && !['/admin','/admin/orders','/admin/tasks','/admin/vehicles','/admin/stores','/admin/files','/admin/dashboard'].includes(to.path)) return '/admin/stores'
   if (to.meta.admin && user.role !== 'ADMIN') return '/portal'
+  if (to.meta.admin && user.storeId && !to.meta.branch) return '/admin/stores'
 })
 
 export default router
