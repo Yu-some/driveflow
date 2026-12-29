@@ -33,10 +33,12 @@ public class OrderPickupGuides {
 
     private final JdbcClient db;
     private final OrderService orders;
+    private final OrderPaymentPort payments;
 
-    public OrderPickupGuides(JdbcClient db, OrderService orders) {
+    public OrderPickupGuides(JdbcClient db, OrderService orders, OrderPaymentPort payments) {
         this.db = db;
         this.orders = orders;
+        this.payments = payments;
     }
 
     private GuideView load(long orderId) {
@@ -48,23 +50,21 @@ public class OrderPickupGuides {
                 rs.getTimestamp("updated_at").toInstant())).optional().orElse(null);
     }
 
-    private boolean ownerCanView(long orderId, Row row) {
-        if (row.status() != OrderStatus.APPROVED && row.status() != OrderStatus.RENTING
-                && row.status() != OrderStatus.RETURNED && row.status() != OrderStatus.SETTLED) return false;
-        boolean hasPayments = db.sql("SELECT EXISTS(SELECT 1 FROM payment_entry WHERE order_id=?)")
-                .param(orderId).query(Boolean.class).single();
-        if (!hasPayments) return true;
-        return db.sql("""
-                SELECT EXISTS(SELECT 1 FROM payment_entry WHERE order_id=? AND kind='PAY' AND status='SUCCESS')
-                """).param(orderId).query(Boolean.class).single();
+    /** 本人仅待取车且已满足首付/押金条件时可见；取车后取车资格失效，不再返回具体车位。 */
+    private boolean ownerCanView(Row row) {
+        return row.status() == OrderStatus.APPROVED && payments.paidAndDeposited(row.id());
     }
 
     @GetMapping("/orders/{id}/pickup-instructions")
     public ApiResponse<GuideView> guide(@AuthenticationPrincipal UserView actor, @PathVariable long id) {
         boolean admin = "ADMIN".equals(actor.role());
         Row row = orders.requireVisible(id, actor, admin);
-        if (admin) actor.requireStore(row.pickupStoreId());
-        else if (!ownerCanView(id, row))
+        if (admin) {
+            actor.requireStore(row.pickupStoreId());
+            // 取车店/总部仅在待审核或待取车阶段可维护并读取指引；交车后不再返回。
+            if (row.status() != OrderStatus.PENDING && row.status() != OrderStatus.APPROVED)
+                throw new ResponseStatusException(FORBIDDEN, "PICKUP_GUIDE_LOCKED");
+        } else if (!ownerCanView(row))
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "PICKUP_GUIDE_LOCKED");
         GuideView guide = load(id);
         if (guide == null) throw new ResponseStatusException(NOT_FOUND, "PICKUP_GUIDE_NOT_FOUND");
