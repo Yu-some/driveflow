@@ -141,6 +141,23 @@ public class BookingPricing {
         return offers(rate(latest(false)));
     }
 
+    /** 续租只对新增时段报价：沿用原订单的计价版本与保障方案，不重复收整备费与异地费。 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Priced routeRenewal(Vehicle vehicle, long pricingId, Long planVersionId,
+                               OffsetDateTime from, OffsetDateTime to) {
+        Version version = db.sql("""
+                SELECT id,version_no,weekend_rate,tiers,hour_rate,overdue_hour_rate,grace_minutes,prep_minutes,prep_fee
+                FROM pricing_version WHERE id=? FOR SHARE
+                """).param(pricingId).query(Version.class).optional()
+                .orElseThrow(() -> new ResponseStatusException(CONFLICT, "PRICING_UNAVAILABLE"));
+        Plan plan = planVersionId == null ? null : db.sql("""
+                SELECT id,code,name,daily_fee,deductible,terms FROM protection_plan_version WHERE id=?
+                """).param(planVersionId).query(Plan.class).optional()
+                .orElseThrow(() -> new ResponseStatusException(BAD_REQUEST, "INVALID_PROTECTION_PLAN"));
+        return new Priced(version.id(), timed(vehicle, from.toInstant(), to.toInstant(), rate(version), plan,
+                0, 0, BigDecimal.ZERO.setScale(2), false));
+    }
+
     public List<Plan> plans() {
         return db.sql("""
                 SELECT id,code,name,daily_fee,deductible,terms FROM protection_plan_version
@@ -288,6 +305,11 @@ public class BookingPricing {
      */
     static Quote calculateTimed(Vehicle vehicle, Instant start, Instant end, Rate rate, Plan plan,
                                 long pickup, long destination, BigDecimal relocation) {
+        return timed(vehicle, start, end, rate, plan, pickup, destination, relocation, true);
+    }
+
+    private static Quote timed(Vehicle vehicle, Instant start, Instant end, Rate rate, Plan plan,
+                               long pickup, long destination, BigDecimal relocation, boolean chargePrep) {
         long totalMinutes = Duration.between(start, end).toMinutes();
         if (totalMinutes < 30 || totalMinutes > 90L * 24 * 60 || totalMinutes % 30 != 0) {
             throw new ResponseStatusException(BAD_REQUEST, "INVALID_TIME_RANGE");
@@ -333,7 +355,7 @@ public class BookingPricing {
         long protectionUnits = fullDays + (tailMinutes > 0 ? 1 : 0);
         BigDecimal protection = plan == null ? BigDecimal.ZERO.setScale(2)
                 : plan.dailyFee().multiply(BigDecimal.valueOf(protectionUnits)).setScale(2, RoundingMode.HALF_UP);
-        BigDecimal prepFee = (rate.prepFee() == null ? BigDecimal.ZERO : rate.prepFee())
+        BigDecimal prepFee = (chargePrep && rate.prepFee() != null ? rate.prepFee() : BigDecimal.ZERO)
                 .setScale(2, RoundingMode.HALF_UP);
         BigDecimal payable = rent.add(tailAmount).add(protection).add(prepFee).add(relocation)
                 .setScale(2, RoundingMode.HALF_UP);
@@ -370,7 +392,7 @@ public class BookingPricing {
 
         String material = List.of(vehicle.id(), start, end, vehicle.dailyPrice(), rate.versionNo(), amounts,
                 tier.minDays(), tier.rate(), pickup, destination, relocation, plan == null ? 0L : plan.id(), items,
-                payable, rate.hourRate(), rate.prepFee(), rate.prepMinutes(), rate.graceMinutes()).toString();
+                payable, rate.hourRate(), rate.prepFee(), rate.prepMinutes(), rate.graceMinutes(), chargePrep).toString();
         return new Quote(String.valueOf(rate.versionNo()), fingerprint(material), amounts, subtotal.toPlainString(),
                 discount.toPlainString(), payable.toPlainString(), vehicle.dailyPrice().toPlainString(),
                 tier.minDays(), tier.rate().toPlainString(), pickup, destination, relocation.toPlainString(),

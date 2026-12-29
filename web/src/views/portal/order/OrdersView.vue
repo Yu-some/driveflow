@@ -54,6 +54,13 @@ watch(() => route.fullPath, () => {
 function due(order: Order) {
   return (Number(order.total) + Number(order.overdueAmount || 0)).toFixed(2)
 }
+function when(order: Order) {
+  if (order.startAt && order.endAt) {
+    const f = (v: string) => v.slice(5, 16).replace('T', ' ')
+    return `${f(order.startAt)} → ${f(order.endAt)}`
+  }
+  return `${order.startDate} / ${order.endDate}`
+}
 </script>
 <template>
   <div class="wrap">
@@ -90,7 +97,7 @@ function due(order: Order) {
               <tbody>
                 <tr v-for="item in data.items" :key="item.id">
                   <td class="order-no">{{ item.orderNo }}</td><td>{{ item.model }}</td>
-                  <td>{{ item.startDate }} / {{ item.endDate }}<br>{{ name(item.pickupStoreId) }} → {{ name(item.returnStoreId) }}</td><td>¥{{ due(item) }}</td>
+                  <td>{{ when(item) }}<br>{{ name(item.pickupStoreId) }} → {{ name(item.returnStoreId) }}</td><td>¥{{ due(item) }}</td>
                   <td><span class="tag">{{ labels[item.status] }}</span></td>
                   <td><button class="soft" @click="open(item.id)">{{ admin ? '办理' : '查看详情' }}</button>
                     <button v-if="!admin && item.status === 'RENTING'" class="soft" @click="router.push('/portal/trip/' + item.id)">用车服务</button></td>
