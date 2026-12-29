@@ -1,0 +1,87 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { useRoute } from 'vue-router'
+import { createServiceRequest, getTrip, tripError, type Trip } from '../../api/trip'
+
+const route = useRoute()
+const trip = ref<Trip>()
+const error = ref('')
+const notice = ref('')
+const busy = ref(false)
+const elapsed = ref(0)
+const form = reactive({ type: 'FAULT', locationNote: '', description: '' })
+const orderId = computed(() => String(route.params.id ?? ''))
+const remaining = computed(() => Math.max(0, (trip.value?.remainingSeconds ?? 0) - elapsed.value))
+const overdue = computed(() => Math.max(0, (trip.value?.overdueSeconds ?? 0) + elapsed.value))
+const clockText = (seconds: number) => {
+  const hours = Math.floor(seconds / 3600), minutes = Math.floor(seconds % 3600 / 60), sec = seconds % 60
+  return `${hours} 小时 ${minutes} 分 ${sec} 秒`
+}
+const labels: Record<string, string> = { FAULT: '故障', ACCIDENT: '事故', RESCUE: '模拟救援（不会真实派单）', SUPPORT: '客服', SUBMITTED: '已提交', ACCEPTED: '已受理', CLOSED: '已办结' }
+async function load() {
+  error.value = ''
+  try { trip.value = await getTrip(orderId.value); elapsed.value = 0 }
+  catch (e) { error.value = tripError(e) }
+}
+async function submit() {
+  busy.value = true; error.value = notice.value = ''
+  try {
+    await createServiceRequest(orderId.value, { ...form })
+    notice.value = '服务请求已提交，可在下方查看受理与办结进度。'
+    form.locationNote = form.description = ''
+    await load()
+  } catch (e) { error.value = tripError(e) }
+  finally { busy.value = false }
+}
+let timer: number | undefined
+onMounted(() => { void load(); timer = window.setInterval(() => { if (trip.value) elapsed.value++ }, 1000) })
+onBeforeUnmount(() => window.clearInterval(timer))
+</script>
+
+<template>
+  <section class="wrap trip">
+    <div class="split title"><h2>我的行程</h2><button class="soft" @click="load">刷新</button></div>
+    <p v-if="error" class="error" role="alert">{{ error }}</p>
+    <template v-if="trip">
+      <div class="grid">
+        <div class="box"><small>订单</small><h3>{{ trip.order.orderNo }}</h3><span class="pill">{{ trip.order.status }}</span></div>
+        <div class="box"><small>{{ remaining > 0 ? '距离约定归还' : '已超时' }}</small>
+          <h3>{{ remaining > 0 ? clockText(remaining) : clockText(overdue) }}</h3>
+          <p class="sub">当前为自然日订单，截止：{{ new Date(trip.returnAt).toLocaleString('zh-CN') }}</p></div>
+        <div class="box"><small>预计费用</small><h3>¥{{ trip.estimatedAmount }}</h3>
+          <p class="sub">实际以还车验收和门店结算为准。</p></div>
+      </div>
+      <div class="box contact">
+        <h3>约定还车门店 · {{ trip.returnStore.name }}</h3>
+        <p>联系电话：{{ trip.returnStore.phone }}　<a :href="'tel:' + trip.returnStore.phone">拨打门店电话</a></p>
+        <p class="note">倒计时来自服务端时间；续租、还车预约请以订单页实际可用操作为准，本页不修改订单状态。</p>
+      </div>
+      <form class="box request-form" @submit.prevent="submit">
+        <h3>故障 / 事故报备与模拟救援</h3>
+        <p class="note">本系统只模拟受理流程，不会联系真实救援、保险或交警。</p>
+        <label>请求类型<select v-model="form.type"><option value="FAULT">故障</option><option value="ACCIDENT">事故</option><option value="RESCUE">模拟救援（不会真实派单）</option><option value="SUPPORT">客服</option></select></label>
+        <label>位置或路段说明<input v-model="form.locationNote" maxlength="300" required placeholder="仅填虚构测试地点"></label>
+        <label>情况描述<textarea v-model="form.description" maxlength="500" required rows="3"></textarea></label>
+        <button class="go" :disabled="busy">{{ busy ? '正在提交…' : '提交服务请求' }}</button>
+        <p v-if="notice" class="success" role="status">{{ notice }}</p>
+      </form>
+      <div class="box">
+        <h3>服务进度</h3>
+        <p v-if="!trip.serviceRequests.length" class="note">暂无服务请求。</p>
+        <article v-for="item in trip.serviceRequests" :key="item.id" class="progress-item">
+          <div class="split"><b>#{{ item.id }}　{{ labels[item.type] ?? item.type }}</b><span class="pill">{{ labels[item.status] ?? item.status }}</span></div>
+          <p>{{ item.locationNote }}　{{ item.description }}</p>
+          <ol><li v-for="step in item.progress" :key="step.id">{{ new Date(step.createdAt).toLocaleString('zh-CN') }} · {{ labels[step.action] ?? ({ SUBMIT: '提交', ACCEPT: '受理', CLOSE: '办结' } as Record<string,string>)[step.action] ?? step.action }}<span v-if="step.feedback">：{{ step.feedback }}</span></li></ol>
+        </article>
+      </div>
+    </template>
+  </section>
+</template>
+
+<style scoped>
+.trip .box { margin-top:16px; } .trip .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:16px; margin-top:16px; }
+.trip .pill { display:inline-block; border-radius:14px; padding:3px 10px; background:#eaf3ff; color:#1659ba; font-size:13px; }
+.trip .contact { margin-top:16px; } .request-form { display:grid; gap:10px; } .request-form label { display:grid; gap:6px; font-weight:600; }
+.request-form input,.request-form select,.request-form textarea { padding:9px; border:1px solid var(--line); border-radius:8px; }
+.progress-item { border-top:1px solid var(--line); padding-top:12px; margin-top:12px; } .error { color:#c0392b; } .success { color:#087443; }
+</style>

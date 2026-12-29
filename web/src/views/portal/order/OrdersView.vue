@@ -92,7 +92,8 @@ function due(order: Order) {
                   <td class="order-no">{{ item.orderNo }}</td><td>{{ item.model }}</td>
                   <td>{{ item.startDate }} / {{ item.endDate }}<br>{{ name(item.pickupStoreId) }} → {{ name(item.returnStoreId) }}</td><td>¥{{ due(item) }}</td>
                   <td><span class="tag">{{ labels[item.status] }}</span></td>
-                  <td><button class="soft" @click="open(item.id)">{{ admin ? '办理' : '查看详情' }}</button></td>
+                  <td><button class="soft" @click="open(item.id)">{{ admin ? '办理' : '查看详情' }}</button>
+                    <button v-if="!admin && item.status === 'RENTING'" class="soft" @click="router.push('/portal/trip/' + item.id)">用车服务</button></td>
                 </tr>
               </tbody>
             </table>

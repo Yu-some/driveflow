@@ -51,10 +51,25 @@ public class FileStorageService {
     @Transactional
     public Uploaded upload(UserView actor, String scopeValue, MultipartFile file) {
         requireAdmin(actor);
+        Scope scope = parseScope(scopeValue);
+        if (scope == Scope.LICENSE) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "INVALID_SCOPE");
+        return persist(actor, scope, file);
+    }
+
+    /** 普通用户只能上传自己的驾驶资格附件；LICENSE 文件私有，仅本人、总部可读。 */
+    @Transactional
+    public Uploaded uploadLicenseDocument(UserView actor, MultipartFile file) {
+        if (actor == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED");
+        if (!"USER".equals(actor.role())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "LICENSE_USER_ONLY");
+        }
+        return persist(actor, Scope.LICENSE, file);
+    }
+
+    private Uploaded persist(UserView actor, Scope scope, MultipartFile file) {
         if (file == null || file.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "EMPTY_FILE");
         }
-        Scope scope = parseScope(scopeValue);
         if (file.getSize() > MAX_BYTES) {
             throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "FILE_TOO_LARGE");
         }
@@ -91,7 +106,8 @@ public class FileStorageService {
             summary.put("mimeType", mimeType);
             summary.put("byteSize", bytes.length);
             summary.put("originalName", safeName(file.getOriginalFilename()));
-            audit.record(Long.parseLong(actor.id()), "FILE_UPLOAD", "FILE", id, summary);
+            audit.record(Long.parseLong(actor.id()), scope == Scope.LICENSE ? "LICENSE_FILE_UPLOAD" : "FILE_UPLOAD",
+                    "FILE", id, summary);
             // 事务在提交前失败或回滚时，清理已经落盘的随机文件，避免孤立文件被当作有效凭证。
             if (TransactionSynchronizationManager.isSynchronizationActive()) {
                 TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
@@ -135,6 +151,26 @@ public class FileStorageService {
         return stored.id();
     }
 
+    /** 驾驶资格提交只能引用本人刚上传的 LICENSE 私有文件，文件必须真实存在。 */
+    public long requireOwnLicenseDocument(UserView actor, String rawId) {
+        long id;
+        try {
+            id = Long.parseLong(rawId == null ? "" : rawId.strip());
+        } catch (NumberFormatException ex) {
+            throw invalidLicenseFile();
+        }
+        Stored stored = findStored(id);
+        if (actor == null || stored == null || !"LICENSE".equals(stored.scope())
+                || stored.uploaderId() != Long.parseLong(actor.id())) throw invalidLicenseFile();
+        Path target = root.resolve(stored.storageKey()).normalize();
+        if (!target.startsWith(root) || !Files.isRegularFile(target)) throw invalidLicenseFile();
+        return id;
+    }
+
+    private static ResponseStatusException invalidLicenseFile() {
+        return new ResponseStatusException(HttpStatus.BAD_REQUEST, "INVALID_LICENSE_FILE");
+    }
+
     private Stored findStored(long id) {
         return db.sql("""
                         SELECT id, uploader_id, storage_key, mime_type, byte_size, scope
@@ -156,7 +192,8 @@ public class FileStorageService {
         if (!"VEHICLE".equals(stored.scope())) {
             if (actor == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED");
             boolean headquarters = "ADMIN".equals(actor.role()) && actor.storeId() == null;
-            if (!headquarters) {
+            boolean ownLicense = "LICENSE".equals(stored.scope()) && stored.uploaderId() == Long.parseLong(actor.id());
+            if (!headquarters && !ownLicense) {
                 long owned = db.sql("""
                                 SELECT COUNT(*) FROM handover_photo hp
                                 JOIN handover h ON h.id = hp.handover_id

@@ -156,6 +156,13 @@ class MultistoreAccessIntegrationTest {
         db.update("DELETE h FROM handover h WHERE h.order_id IN (SELECT id FROM rental_order WHERE vehicle_id=?)", car);
         db.update("DELETE s FROM settlement s WHERE s.order_id IN (SELECT id FROM rental_order WHERE vehicle_id=?)", car);
         db.update("DELETE e FROM order_event e JOIN rental_order o ON e.order_id=o.id WHERE o.vehicle_id=?", car);
+        db.update("""
+                DELETE e FROM service_request_event e JOIN service_request r ON r.id=e.request_id
+                JOIN rental_order o ON o.id=r.order_id WHERE o.vehicle_id=?
+                """, car);
+        db.update("""
+                DELETE r FROM service_request r JOIN rental_order o ON o.id=r.order_id WHERE o.vehicle_id=?
+                """, car);
         db.update("DELETE r FROM return_appointment r JOIN rental_order o ON r.order_id=o.id WHERE o.vehicle_id=?", car);
         db.update("DELETE FROM vehicle_transfer WHERE vehicle_id=?", car);
         db.update("DELETE FROM rental_order WHERE vehicle_id=?", car);
@@ -442,5 +449,95 @@ class MultistoreAccessIntegrationTest {
         assertEquals(403, getWith(company, pickupToken).getResponse().getStatus());
         assertEquals(200, getWith(company, hqToken).getResponse().getStatus());
         assertEquals(401, http.perform(get(ledger)).andReturn().getResponse().getStatus());
+    }
+
+    @Test
+    void rentingUserCanSubmitServiceRequestsWithStoreScopedHandling() throws Exception {
+        long id = book(PICKUP_STORE, RETURN_STORE);
+        String pickupToken = token(pickup), receiverToken = token(receiver), hqToken = token(headquarters);
+        String unrelatedToken = token(unrelated), driverToken = token(driver), otherToken = token(other);
+        assertEquals(200, postJson("/api/v1/admin/orders/" + id + "/decision", pickupToken,
+                "{\"decision\":\"APPROVE\"}", true).getResponse().getStatus());
+        assertEquals(200, postJson("/api/v1/admin/orders/" + id + "/checkout", pickupToken,
+                "{\"mileageKm\":12000,\"condition\":\"正常\",\"photoIds\":[]}", true).getResponse().getStatus());
+
+        String submit = "/api/v1/orders/" + id + "/service-requests";
+        String rescue = "{\"type\":\"RESCUE\",\"locationNote\":\"回归测试路段 K1\",\"description\":\"仪表报警，申请模拟救援\"}";
+        String key = UUID.randomUUID().toString();
+        MvcResult created = http.perform(post(submit).header("Authorization", bearer(driverToken))
+                .header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON).content(rescue)).andReturn();
+        assertEquals(201, created.getResponse().getStatus(), created.getResponse().getContentAsString());
+        long requestId = json.readTree(created.getResponse().getContentAsByteArray()).at("/data/id").asLong();
+        assertEquals("SUBMITTED", json.readTree(created.getResponse().getContentAsByteArray()).at("/data/status").asText());
+        MvcResult replay = http.perform(post(submit).header("Authorization", bearer(driverToken))
+                .header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON).content(rescue)).andReturn();
+        assertEquals(requestId, json.readTree(replay.getResponse().getContentAsByteArray()).at("/data/id").asLong());
+        assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM service_request WHERE order_id=?", Integer.class, id));
+        MvcResult reused = http.perform(post(submit).header("Authorization", bearer(driverToken))
+                .header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON)
+                .content(rescue.replace("模拟救援", "修改内容"))).andReturn();
+        assertEquals(409, reused.getResponse().getStatus());
+        assertEquals("KEY_REUSED", errorCode(reused));
+        assertEquals(400, postJson(submit, driverToken,
+                "{\"type\":\"OTHER\",\"locationNote\":\"x\",\"description\":\"x\"}", true).getResponse().getStatus());
+
+        assertEquals(200, getWith(submit, driverToken).getResponse().getStatus());
+        assertEquals(404, getWith(submit, otherToken).getResponse().getStatus());
+        String adminList = "/api/v1/admin/service-requests?size=100";
+        assertEquals(0, json.readTree(getWith(adminList, pickupToken).getResponse().getContentAsByteArray())
+                .at("/data/total").asInt());
+        assertEquals(1, json.readTree(getWith(adminList, receiverToken).getResponse().getContentAsByteArray())
+                .at("/data/total").asInt());
+        assertEquals(0, json.readTree(getWith(adminList, unrelatedToken).getResponse().getContentAsByteArray())
+                .at("/data/total").asInt());
+        assertEquals(1, json.readTree(getWith(adminList, hqToken).getResponse().getContentAsByteArray())
+                .at("/data/total").asInt());
+
+        String decision = "/api/v1/admin/service-requests/" + requestId + "/decision";
+        String accept = "{\"action\":\"ACCEPT\",\"feedback\":\"已登记，正在模拟派单\"}";
+        assertEquals(404, postJson(decision, unrelatedToken, accept, true).getResponse().getStatus());
+        assertEquals(404, postJson(decision, pickupToken, accept, true).getResponse().getStatus());
+        assertEquals(403, postJson(decision, driverToken, accept, true).getResponse().getStatus());
+        String acceptKey = UUID.randomUUID().toString();
+        MvcResult accepted = http.perform(post(decision).header("Authorization", bearer(receiverToken))
+                .header("Idempotency-Key", acceptKey).contentType(MediaType.APPLICATION_JSON).content(accept)).andReturn();
+        assertEquals(200, accepted.getResponse().getStatus(), accepted.getResponse().getContentAsString());
+        assertEquals("ACCEPTED", json.readTree(accepted.getResponse().getContentAsByteArray()).at("/data/status").asText());
+        MvcResult acceptReplay = http.perform(post(decision).header("Authorization", bearer(receiverToken))
+                .header("Idempotency-Key", acceptKey).contentType(MediaType.APPLICATION_JSON).content(accept)).andReturn();
+        assertEquals("ACCEPTED", json.readTree(acceptReplay.getResponse().getContentAsByteArray()).at("/data/status").asText());
+        assertEquals(2, db.queryForObject("SELECT COUNT(*) FROM service_request_event WHERE request_id=?",
+                Integer.class, requestId));
+
+        MvcResult closed = postJson(decision, receiverToken,
+                "{\"action\":\"CLOSE\",\"feedback\":\"模拟救援已办结，车辆状态正常\"}", true);
+        assertEquals(200, closed.getResponse().getStatus());
+        assertEquals("CLOSED", json.readTree(closed.getResponse().getContentAsByteArray()).at("/data/status").asText());
+        assertEquals(409, postJson(decision, receiverToken, accept, true).getResponse().getStatus());
+        assertEquals(3, db.queryForObject("SELECT COUNT(*) FROM service_request_event WHERE request_id=?",
+                Integer.class, requestId));
+        assertEquals(3, db.queryForObject("SELECT COUNT(*) FROM order_event WHERE order_id=? AND action LIKE 'SERVICE_%'",
+                Integer.class, id));
+        assertEquals(2, db.queryForObject("""
+                SELECT COUNT(*) FROM notification n JOIN order_event e ON e.id=n.event_id
+                WHERE e.order_id=? AND e.action IN ('SERVICE_ACCEPT','SERVICE_CLOSE')
+                """, Integer.class, id));
+        assertEquals("RENTING", db.queryForObject("SELECT status FROM rental_order WHERE id=?", String.class, id));
+        assertEquals(RETURN_STORE, db.queryForObject("SELECT store_id FROM service_request WHERE id=?",
+                Long.class, requestId));
+        assertEquals(1, json.readTree(getWith(submit, driverToken).getResponse().getContentAsByteArray()).at("/data").size());
+        MvcResult trip = getWith("/api/v1/orders/" + id + "/trip", driverToken);
+        assertEquals(200, trip.getResponse().getStatus(), trip.getResponse().getContentAsString());
+        JsonNode tripData = json.readTree(trip.getResponse().getContentAsByteArray()).get("data");
+        assertEquals("RENTING", tripData.at("/order/status").asText());
+        assertTrue(tripData.has("serverTime") && tripData.has("returnAt"));
+        assertTrue(tripData.has("remainingSeconds") && tripData.has("overdueSeconds"));
+        assertEquals("LEGACY_DATE_END", tripData.get("timeModel").asText());
+        assertEquals(RETURN_STORE, tripData.at("/returnStore/id").asLong());
+        assertFalse(tripData.at("/returnStore/phone").asText().isBlank());
+        assertEquals(1, tripData.at("/serviceRequests").size());
+        assertEquals("CLOSED", tripData.at("/serviceRequests/0/status").asText());
+        assertEquals(404, getWith("/api/v1/orders/" + id + "/trip", otherToken).getResponse().getStatus());
+        assertEquals(404, getWith("/api/v1/orders/" + id + "/trip", pickupToken).getResponse().getStatus());
     }
 }
