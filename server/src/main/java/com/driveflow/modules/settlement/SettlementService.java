@@ -44,6 +44,11 @@ public class SettlementService {
 
     @Transactional
     public Order settle(UserView actor, long id, UUID key) {
+        return settle(actor, id, key, false, false);
+    }
+
+    @Transactional
+    public Order settle(UserView actor, long id, UUID key, boolean simulateRefundFailure, boolean simulateReleaseFailure) {
         long actorId = Long.parseLong(actor.id());
         String route = "POST /admin/orders/" + id + "/settle";
         return retries.execute(actorId, route, key, Map.of(), Order.class, () -> {
@@ -57,6 +62,8 @@ public class SettlementService {
                     .query(Long.class).optional().isPresent()) {
                 throw new ResponseStatusException(CONFLICT, "AFTER_RENTAL_PENDING");
             }
+            // 最终应付低于净已付：差额为负，结算时自动登记原路模拟退款；模拟失败留待原流水重试。
+            if (payments.hasEntries(id)) payments.refundOverpaid(row, actorId, simulateRefundFailure);
             BigDecimal overdue = row.overdueAmount() == null ? BigDecimal.ZERO : row.overdueAmount();
             BigDecimal paid = settledPaid(row.rentAmount().add(row.relocationFee()), overdue);
             BigDecimal original = db.sql("""
@@ -74,7 +81,7 @@ public class SettlementService {
                     row.relocationFee(), row.relocationFee().subtract(original), receivable, netPaid, balance).update();
             orders.fulfill(id, actor, OrderStatus.SETTLED, null,
                     Map.of("orderNo", row.orderNo(), "receiptNo", receiptNo));
-            payments.releaseOnSettled(row, actorId);
+            payments.releaseOnSettled(row, actorId, simulateReleaseFailure);
             return orders.detail(id, actor, true);
         });
     }

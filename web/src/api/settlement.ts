@@ -1,11 +1,12 @@
 import { request, sessionToken } from './client'
 import type { Order } from './order'
 
-export function settle(orderId: string) {
+export function settle(orderId: string, options?: { simulateRefundFailure?: boolean, simulateReleaseFailure?: boolean }) {
   const key = crypto.randomUUID()
   return request<Order>('/admin/orders/' + orderId + '/settle', {
     method: 'POST',
     headers: { 'Idempotency-Key': key },
+    body: JSON.stringify(options ?? {}),
   })
 }
 

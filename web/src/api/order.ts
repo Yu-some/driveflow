@@ -131,6 +131,8 @@ export function orderError(error: unknown) {
     INVALID_SELF_HANDOVER: '请填写里程、车况并上传至少一张凭证照片。',
     INVALID_PICKUP_GUIDE: '请填写 1 至 120 字的取车车位，操作指引不超过 500 字。',
     PICKUP_GUIDE_LOCKED: '完成付款后即可查看订单级取车指引。',
+    BALANCE_UNPAID: '差额未结清，请先补款后再确认结算。',
+    AFTER_RENTAL_PENDING: '存在待处理的租后事项，请先完成扣款或豁免。',
     INVALID_REASON: '请填写 1 至 300 字的原因。',
     PRICING_UNAVAILABLE: '门店尚未发布计价规则。',
   }
