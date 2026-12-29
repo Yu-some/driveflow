@@ -5,7 +5,7 @@ ALTER TABLE settlement
     ADD net_paid_amount DECIMAL(12,2) NULL COMMENT '结算时净已付（不含押金）',
     ADD balance_amount DECIMAL(12,2) NULL COMMENT '差额：正数应补、负数应退，结清后为零';
 ALTER TABLE store
-    ADD self_checkout BOOLEAN NOT NULL DEFAULT FALSE COMMENT '支持自助取车',
+    ADD self_pickup BOOLEAN NOT NULL DEFAULT FALSE COMMENT '支持自助取车',
     ADD self_return BOOLEAN NOT NULL DEFAULT FALSE COMMENT '支持自助还车';
 
 -- D3 自助交接申请：仅提交材料，不直接释放车辆；复核通过才生成正式交接凭证。

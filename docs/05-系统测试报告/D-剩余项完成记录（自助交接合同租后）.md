@@ -7,7 +7,7 @@
 - `settlement` 增加 `receivable_amount`（应收）、`net_paid_amount`（净已付）、`balance_amount`（差额，结清为零）；旧单字段为空保持原口径。前端交接对话框增加油电读数输入。
 
 ## D3 自助交接与复核
-- 门店增加 `self_checkout`、`self_return` 能力开关，默认关闭；接口 `GET /stores/{id}/self-service` 查询、`PATCH /admin/stores/{id}/self-service` 由总部配置。
+- 门店增加 `self_pickup`、`self_return` 能力开关，默认关闭；接口 `GET /stores/{id}/self-service` 查询、`PATCH /admin/stores/{id}/self-service` 由总部配置（自助服务接口响应仍沿用 `selfCheckout` 字段名）。
 - 新增 `self_handover` 表与接口：
   - `POST /orders/{id}/self-checkout`（本人、`Idempotency-Key`）：校验门店已开通、时段窗口、照片归属；模拟解锁后复用订单服务完成出车（资格、付款、押金、库存校验不变），生成正式 OUT 交接凭证与 `SELF_CHECKOUT` 事件。
   - `POST /orders/{id}/self-return`：仅登记申请（`PENDING_REVIEW`，记录提交时刻）与照片资料，**不改变订单状态、不迁移车辆、不生成归还凭证**；同一订单存在待复核申请时拒绝重复提交。
