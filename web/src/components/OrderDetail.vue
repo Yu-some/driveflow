@@ -17,6 +17,7 @@ import { useStores } from '../api/stores'
 import ApprovalFlow from './ApprovalFlow.vue'
 import OrderReviewPanel from './OrderReviewPanel.vue'
 import OrderChangePanel from './OrderChangePanel.vue'
+import PaymentDesk from './PaymentDesk.vue'
 
 const session = useSession()
 const branch = session.user?.storeId
@@ -334,6 +335,7 @@ async function submit() {
         </div>
       </section>
 
+      <PaymentDesk :id="props.id" :admin="admin" :status="order.status" @updated="emit('updated')" />
       <OrderReviewPanel v-if="!admin && order.status === 'SETTLED' && session.user?.role === 'USER'" :order-id="order.id" />
 
       <section v-if="order.receipts?.length" class="panel receipts">

@@ -1,0 +1,226 @@
+package com.driveflow.modules.handover;
+
+import com.driveflow.modules.order.OrderChanges;
+import com.driveflow.modules.order.OrderChanges.Kind;
+import com.driveflow.modules.order.OrderChanges.SubmitInput;
+import com.driveflow.modules.order.OrderChanges.Target;
+import com.driveflow.modules.order.OrderData.*;
+import com.driveflow.modules.order.OrderService;
+import com.driveflow.modules.settlement.PaymentData.Pay;
+import com.driveflow.modules.settlement.PaymentService;
+import com.driveflow.modules.settlement.SettlementService;
+import com.driveflow.modules.user.entity.Account.UserView;
+import com.driveflow.modules.user.license.DriverLicenseData;
+import com.driveflow.modules.user.license.DriverLicenseService;
+import org.flowable.engine.HistoryService;
+import org.flowable.engine.RuntimeService;
+import org.flowable.engine.TaskService;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.math.BigDecimal;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.util.List;
+import java.util.UUID;
+
+import static com.driveflow.modules.order.OrderStatus.*;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doReturn;
+
+/** D1+D2 真实收银台表联调：时分单首付/押金、交车条件、超时补收、补款与结算解押、取消退款。 */
+@EnabledIfEnvironmentVariable(named = "RUN_MYSQL_TESTS", matches = "true")
+@SpringBootTest(properties = {"DB_NAME=driveflow_test", "driveflow.demo-enabled=false"})
+class TimedSettlementIntegrationTest {
+    private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
+
+    @Autowired JdbcTemplate db;
+    @Autowired OrderService orders;
+    @Autowired OrderChanges changes;
+    @Autowired PaymentService payments;
+    @Autowired HandoverService handovers;
+    @Autowired SettlementService settlements;
+    @MockitoSpyBean DriverLicenseService licenses;
+    @Autowired TaskService tasks;
+    @Autowired RuntimeService runtime;
+    @Autowired HistoryService history;
+
+    final String tag = UUID.randomUUID().toString().substring(0, 12);
+    UserView admin, driver;
+    long car;
+    String carId;
+    LocalDate day;
+    OffsetDateTime startAt, endAt;
+
+    private UserView account(String role, String suffix) {
+        String name = tag + suffix;
+        db.update("INSERT INTO user_account(username,password_hash,nickname,role,status) VALUES (?,'!',?,?,'ACTIVE')",
+                name, name, role);
+        return new UserView(db.queryForObject("SELECT id FROM user_account WHERE username=?", String.class, name),
+                name, name, role, "ACTIVE");
+    }
+
+    @BeforeEach
+    void setup() {
+        assertEquals("driveflow_test", db.queryForObject("SELECT DATABASE()", String.class));
+        admin = account("ADMIN", "admin");
+        driver = account("USER", "driver");
+        db.update("""
+                INSERT INTO vehicle(plate_no,brand,model,category,seats,daily_price,status)
+                VALUES (?,'demo','S7','SUV',5,300,'LISTED')
+                """, tag);
+        car = db.queryForObject("SELECT id FROM vehicle WHERE plate_no=?", Long.class, tag);
+        carId = String.valueOf(car);
+        db.update("""
+                INSERT INTO pricing_version(version_no,weekend_rate,tiers,publisher_id,
+                  hour_rate,overdue_hour_rate,grace_minutes,prep_minutes,prep_fee)
+                SELECT COALESCE(MAX(version_no),0)+1,1.2,'[{"minDays":3,"rate":0.95}]',?,20,20,30,30,20
+                  FROM pricing_version
+                """, admin.id());
+        day = ZonedDateTime.now(ZONE).toLocalDate().plusDays(2);
+        startAt = day.atTime(10, 0).atZone(ZONE).toOffsetDateTime();
+        endAt = day.atTime(15, 0).atZone(ZONE).toOffsetDateTime();
+        // 驾驶资格：模拟已通过 C1 认证、不享受免押（车辆押金 2000 + 违章押金 500 均冻结）。
+        doReturn(new DriverLicenseData.Eligibility("ELIGIBLE", true, false, "C1", day.plusYears(1)))
+                .when(licenses).eligibility(anyLong(), any(), anyString());
+    }
+
+    @AfterEach
+    void cleanup() {
+        if (admin == null) return;
+        var ids = db.queryForList("SELECT process_id FROM rental_order WHERE vehicle_id=?", String.class, car);
+        for (String id : ids) {
+            if (id != null) {
+                if (runtime.createProcessInstanceQuery().processInstanceId(id).count() > 0)
+                    runtime.deleteProcessInstance(id, "test cleanup");
+                history.deleteHistoricProcessInstance(id);
+            }
+        }
+        db.update("UPDATE payment_entry p JOIN rental_order o ON p.order_id=o.id SET p.source_entry_id=NULL WHERE o.vehicle_id=?", car);
+        db.update("DELETE p FROM payment_entry p JOIN rental_order o ON p.order_id=o.id WHERE o.vehicle_id=?", car);
+        db.update("DELETE h FROM handover h WHERE h.order_id IN (SELECT id FROM rental_order WHERE vehicle_id=?)", car);
+        db.update("DELETE s FROM settlement s WHERE s.order_id IN (SELECT id FROM rental_order WHERE vehicle_id=?)", car);
+        db.update("DELETE n FROM notification n JOIN order_event e ON n.event_id=e.id JOIN rental_order o ON e.order_id=o.id WHERE o.vehicle_id=?", car);
+        db.update("DELETE e FROM order_event e JOIN rental_order o ON e.order_id=o.id WHERE o.vehicle_id=?", car);
+        db.update("DELETE FROM order_change WHERE order_id IN (SELECT id FROM rental_order WHERE vehicle_id=?)", car);
+        db.update("DELETE FROM return_appointment WHERE order_id IN (SELECT id FROM rental_order WHERE vehicle_id=?)", car);
+        db.update("DELETE FROM vehicle_transfer WHERE vehicle_id=?", car);
+        db.update("DELETE FROM rental_order WHERE vehicle_id=?", car);
+        db.update("DELETE FROM vehicle_status_history WHERE vehicle_id=?", car);
+        db.update("DELETE FROM vehicle WHERE id=?", car);
+        db.update("DELETE FROM pricing_version WHERE publisher_id=?", admin.id());
+        db.update("DELETE k FROM idempotency_record k JOIN user_account u ON k.actor_id=u.id WHERE u.username LIKE ?", tag + "%");
+        db.update("DELETE FROM user_account WHERE username LIKE ?", tag + "%");
+    }
+
+    private long approvedTimedOrder(OffsetDateTime from, OffsetDateTime to) {
+        var quote = orders.quote(new Dates(carId, from, to));
+        var order = orders.book(driver, UUID.randomUUID(), new Booking(carId, from, to, quote.quoteFingerprint(), 1L, 1L, null));
+        long id = Long.parseLong(order.id());
+        orders.decide(id, admin, UUID.randomUUID(), new com.driveflow.modules.order.OrderData.Review(Decision.APPROVE, null));
+        return id;
+    }
+
+    private void makePickupWindowNow(long id) {
+        Instant now = Instant.now();
+        db.update("UPDATE rental_order SET start_at=?,end_at=?,start_date=?,end_date=? WHERE id=?",
+                Timestamp.from(now.minusSeconds(1800)), Timestamp.from(now.plusSeconds(9000)),
+                LocalDate.now(ZONE), LocalDate.now(ZONE), id);
+    }
+
+    @Test
+    void timedOrderPaysDepositThenOverdueBalanceThenSettlesAndReleasesDeposits() {
+        long id = approvedTimedOrder(startAt, endAt);
+        // 未付款、未冻结押金：交车被拒（A2 交车前条件），此时真实 payment_entry 表已存在。
+        makePickupWindowNow(id);
+        var unpaid = assertThrows(ResponseStatusException.class,
+                () -> handovers.checkout(admin, id, UUID.randomUUID(), new HandoverInput(100, "正常", List.of())));
+        assertEquals("PAYMENT_REQUIRED", unpaid.getReason());
+
+        // 首次付款：租金 120（尾段 5h×20=100 + 整备 20）；冻结车辆押金 2000 + 违章押金 500。
+        var paid = payments.pay(driver, id, new Pay("INITIAL", false));
+        assertEquals("120.00", paid.netPaid());
+        assertEquals("0.00", paid.due());
+        assertEquals("FROZEN", paid.depositStatus());
+        assertEquals("2500.00", paid.depositAmount());
+        assertEquals(2, paid.deposits().size());
+        assertEquals(3, paid.entries().size());
+
+        // 出车成功。
+        var out = handovers.checkout(admin, id, UUID.randomUUID(), new HandoverInput(100, "正常", List.of()));
+        assertEquals(RENTING, out.status());
+
+        // 模拟实际归还晚于约定时刻 2 小时：扣宽限 30 分钟后 1.5 小时 → 2 个开始小时 × 20 = 40。
+        Instant now = Instant.now();
+        db.update("UPDATE rental_order SET start_at=?,end_at=?,start_date=?,end_date=? WHERE id=?",
+                Timestamp.from(now.minusSeconds(6 * 3600)), Timestamp.from(now.minusSeconds(2 * 3600)),
+                LocalDate.now(ZONE), LocalDate.now(ZONE), id);
+        var returned = handovers.returnCar(admin, id, UUID.randomUUID(), new HandoverInput(300, "正常", List.of()));
+        assertEquals(RETURNED, returned.status());
+        assertEquals("40.00", returned.overdueAmount());
+
+        var ledger = payments.ledger(driver, id);
+        assertEquals("160.00", ledger.payable());
+        assertEquals("120.00", ledger.netPaid());
+        assertEquals("40.00", ledger.due());
+        // 差额未结清不得确认结算单。
+        var blocked = assertThrows(ResponseStatusException.class, () -> settlements.settle(admin, id, UUID.randomUUID()));
+        assertEquals("BALANCE_UNPAID", blocked.getReason());
+        var topped = payments.pay(driver, id, new Pay("BALANCE", false));
+        assertEquals("160.00", topped.netPaid());
+        assertEquals("0.00", topped.due());
+        var settled = settlements.settle(admin, id, UUID.randomUUID());
+        assertEquals(SETTLED, settled.status());
+        assertEquals("160.00", settled.settlement().paidAmount());
+        var released = payments.ledger(driver, id);
+        assertEquals("RELEASED", released.depositStatus());
+        assertEquals("0.00", released.depositAmount());
+    }
+
+    @Test
+    void cancelPaidTimedOrderRefundsAndReleasesBothDeposits() {
+        long id = approvedTimedOrder(startAt, endAt);
+        payments.pay(driver, id, new Pay("INITIAL", false));
+        var cancelled = orders.cancel(id, driver, false, UUID.randomUUID(), new Cancellation("行程有变"));
+        assertEquals(CANCELLED, cancelled.status());
+        var ledger = payments.ledger(driver, id);
+        assertEquals("0.00", ledger.netPaid());
+        assertEquals("RELEASED", ledger.depositStatus());
+        assertEquals("0.00", ledger.depositAmount());
+        assertEquals(1, ledger.entries().stream().filter(e -> e.kind().equals("REFUND") && e.status().equals("SUCCESS")).count());
+        assertEquals(2, ledger.entries().stream().filter(e -> e.kind().equals("RELEASE") && e.status().equals("SUCCESS")).count());
+    }
+
+    @Test
+    void modifiedPaidOrderRecordsSupplementThroughPaymentPort() {
+        long id = approvedTimedOrder(startAt, endAt);
+        payments.pay(driver, id, new Pay("INITIAL", false));
+        // 改到同日 17:30 归还：尾段 7.5h 开始小时 8 × 20 = 160 + 整备 20 = 180，差额 60。
+        var newEnd = day.atTime(17, 30).atZone(ZONE).toOffsetDateTime();
+        var target = new Target(startAt, newEnd, 1L, null, null);
+        var qv = changes.quote(driver, id, new OrderChanges.QuoteInput(Kind.MODIFY, target));
+        assertEquals("60.00", qv.delta());
+        changes.submit(driver, id, UUID.randomUUID(),
+                new SubmitInput(Kind.MODIFY, target, 1, qv.proposedQuote().quoteFingerprint(), false));
+        var pending = changes.list(driver, id).stream().filter(c -> c.status().equals("PENDING")).findFirst().orElseThrow();
+        changes.decide(admin, id, pending.id(), UUID.randomUUID(), new OrderChanges.Review(Decision.APPROVE, null));
+        var ledger = payments.ledger(driver, id);
+        assertEquals("180.00", ledger.netPaid());
+        assertEquals("180.00", ledger.payable());
+        assertEquals("0.00", ledger.due());
+    }
+}

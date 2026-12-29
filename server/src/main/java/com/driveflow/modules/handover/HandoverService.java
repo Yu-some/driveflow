@@ -21,6 +21,8 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -84,9 +86,19 @@ public class HandoverService {
             if (input.mileageKm() < outMileage) {
                 throw new ResponseStatusException(BAD_REQUEST, "MILEAGE_BACKWARD");
             }
-            LocalDate today = availability.today();
-            long overdueDays = overdueDays(row.endDate(), today);
-            BigDecimal overdueFee = overdueFee(dailyPrice(row.quoteSnapshot()), overdueDays);
+            BigDecimal overdueFee;
+            if (row.startAt() != null) {
+                // T16 时分订单：按服务端收到的有效归还时刻计算，先扣一次宽限，再按每开始一小时补收，
+                // 每开始 24 小时最多收一份成交基础日租。整备与门店复核等待不计入租时。
+                OverdueRule rule = db.sql("SELECT overdue_hour_rate, grace_minutes FROM pricing_version WHERE id=?")
+                        .param(row.pricingId()).query(OverdueRule.class).single();
+                overdueFee = timedOverdueFee(row.endAt(), clock.instant(), dailyPrice(row.quoteSnapshot()),
+                        rule.overdueHourRate(), rule.graceMinutes());
+            } else {
+                LocalDate today = availability.today();
+                long overdueDays = overdueDays(row.endDate(), today);
+                overdueFee = overdueFee(dailyPrice(row.quoteSnapshot()), overdueDays);
+            }
             long handoverId = insert(row, "IN", actor, input);
             returns.expire(id);
             orders.fulfill(id, actor, OrderStatus.RETURNED, overdueFee, evidence(row, handoverId, input.mileageKm()));
@@ -122,6 +134,25 @@ public class HandoverService {
     // 逾期费按快照基础日租原价补收，不享折扣，四舍五入到分。
     static BigDecimal overdueFee(BigDecimal dailyPrice, long overdueDays) {
         return dailyPrice.multiply(BigDecimal.valueOf(overdueDays)).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private record OverdueRule(BigDecimal overdueHourRate, int graceMinutes) {}
+
+    /**
+     * T16 超时补收：宽限内为 0；超过宽限后按每开始一小时收超时费率，
+     * 并从约定归还时刻起每开始 24 小时以一份成交基础日租封顶。
+     */
+    static BigDecimal timedOverdueFee(Instant agreedEnd, Instant actualReturn, BigDecimal dailyPrice,
+                                      BigDecimal overdueHourRate, int graceMinutes) {
+        long lateSeconds = Duration.between(agreedEnd, actualReturn).getSeconds();
+        if (lateSeconds <= 0) return BigDecimal.ZERO.setScale(2);
+        if (lateSeconds <= graceMinutes * 60L) return BigDecimal.ZERO.setScale(2);
+        long chargeableSeconds = lateSeconds - graceMinutes * 60L;
+        long startedHours = (chargeableSeconds + 3599) / 3600;
+        BigDecimal fee = overdueHourRate.multiply(BigDecimal.valueOf(startedHours)).setScale(2, RoundingMode.HALF_UP);
+        long startedDays = (lateSeconds + 86399) / 86400;
+        BigDecimal cap = dailyPrice.multiply(BigDecimal.valueOf(startedDays)).setScale(2, RoundingMode.HALF_UP);
+        return fee.compareTo(cap) > 0 ? cap : fee;
     }
 
     private long insert(Row row, String kind, UserView actor, HandoverInput input) {
