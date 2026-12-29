@@ -20,6 +20,16 @@ export function createServiceRequest(id: string, input: { type: string; location
     method: 'POST', headers: { 'Idempotency-Key': crypto.randomUUID() }, body: JSON.stringify(input),
   })
 }
+export function listServiceRequests(status: string, page = 1, size = 20) {
+  return request<{ items: ServiceRequest[]; page: number; size: number; total: number }>(
+    `/admin/service-requests?status=${encodeURIComponent(status)}&page=${page}&size=${size}`)
+}
+export function decideServiceRequest(id: number, action: 'ACCEPT' | 'CLOSE', feedback: string) {
+  return request<ServiceRequest>(`/admin/service-requests/${id}/decision`, {
+    method: 'POST', headers: { 'Idempotency-Key': crypto.randomUUID() },
+    body: JSON.stringify({ action, feedback }),
+  })
+}
 export function tripError(error: unknown) {
   if (!(error instanceof ApiError)) return '操作失败，请稍后重试。'
   const text: Record<string, string> = {

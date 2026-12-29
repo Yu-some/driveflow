@@ -1,0 +1,65 @@
+<script setup lang="ts">
+import { onMounted, ref } from 'vue'
+import { useSession } from '../../stores/session'
+import { decideServiceRequest, listServiceRequests, tripError, type ServiceRequest } from '../../api/trip'
+
+const branch = useSession().user?.storeId
+const status = ref('SUBMITTED')
+const items = ref<ServiceRequest[]>([])
+const busy = ref<number>()
+const loading = ref(false)
+const error = ref('')
+const notice = ref('')
+const tabs = [['SUBMITTED', '待受理'], ['ACCEPTED', '处理中'], ['CLOSED', '已办结']]
+const typeLabel: Record<string,string> = { FAULT: '故障', ACCIDENT: '事故', RESCUE: '模拟救援', SUPPORT: '客服' }
+const statusLabel: Record<string,string> = { SUBMITTED: '待受理', ACCEPTED: '处理中', CLOSED: '已办结' }
+
+async function load() {
+  loading.value = true; error.value = notice.value = ''
+  try { items.value = (await listServiceRequests(status.value)).items }
+  catch (e) { error.value = tripError(e) }
+  finally { loading.value = false }
+}
+async function act(item: ServiceRequest, action: 'ACCEPT' | 'CLOSE') {
+  const feedback = prompt(action === 'ACCEPT' ? '请输入受理反馈' : '请输入办结反馈')?.trim()
+  if (!feedback) return
+  busy.value = item.id; error.value = notice.value = ''
+  try {
+    await decideServiceRequest(item.id, action, feedback)
+    notice.value = `请求 #${item.id} 已${action === 'ACCEPT' ? '受理' : '办结'}`
+    await load()
+  } catch (e) { error.value = tripError(e) }
+  finally { busy.value = undefined }
+}
+onMounted(load)
+</script>
+
+<template>
+  <section class="wrap">
+    <div class="split title"><h2>用车服务工单</h2><button class="soft" @click="load">刷新</button></div>
+    <p class="note">{{ branch ? '仅显示提交时约定还车店为本店的请求。' : '总部可查看全部受理店请求并代为办理。' }}
+      所有救援/事故处理均为模拟，不联系真实救援或保险。</p>
+    <div class="tabs pad"><button v-for="[value,label] in tabs" :key="value" :class="{on:status===value}"
+      @click="status=value; load()">{{ label }}</button></div>
+    <p v-if="error" class="error" role="alert">{{ error }}</p>
+    <p v-if="notice" class="success" role="status">{{ notice }}</p>
+    <p v-if="loading" class="box empty">正在加载…</p>
+    <p v-else-if="!items.length" class="box empty">当前没有{{ statusLabel[status] }}工单。</p>
+    <article v-for="item in items" :key="item.id" class="box ticket">
+      <div class="split">
+        <div><h3>#{{ item.id }}　{{ typeLabel[item.type] ?? item.type }}　<span class="pill">{{ statusLabel[item.status] ?? item.status }}</span></h3>
+          <p>订单 #{{ item.orderId }}　{{ item.locationNote }}</p><p>{{ item.description }}</p></div>
+        <div class="row">
+          <button v-if="item.status==='SUBMITTED'" class="go" :disabled="busy===item.id" @click="act(item,'ACCEPT')">受理</button>
+          <button v-if="item.status==='ACCEPTED'" class="go" :disabled="busy===item.id" @click="act(item,'CLOSE')">办结</button>
+        </div>
+      </div>
+      <ol><li v-for="step in item.progress" :key="step.id">{{ new Date(step.createdAt).toLocaleString('zh-CN') }} · {{ step.action }}<span v-if="step.feedback">：{{ step.feedback }}</span></li></ol>
+    </article>
+  </section>
+</template>
+
+<style scoped>
+.ticket { margin-top:14px; } .ticket h3 { margin:0; } .pill { font-size:13px; padding:3px 9px; border-radius:12px; background:#eef3fa; }
+.row { display:flex; align-items:center; } .error { color:#c0392b; } .success { color:#087443; }
+</style>
