@@ -282,6 +282,21 @@ public class DriverLicenseService {
         return view(find(id, false));
     }
 
+    /** 总部账号列表按 userId 批量读取资格状态；只返回展示摘要，不返回证件号或文件。 */
+    public List<UserLicenseBrief> statuses(List<Long> userIds) {
+        return userIds.stream().distinct().map(userId -> {
+            SubmissionView latest = db.sql("SELECT id FROM driver_license_submission WHERE user_id=? ORDER BY id DESC LIMIT 1")
+                    .param(userId).query(Long.class).optional().map(id -> view(find(id, false))).orElse(null);
+            LicenseView current = current(userId);
+            boolean valid = current != null && !current.validUntil().isBefore(today());
+            String status = valid ? "VERIFIED" : current != null ? "EXPIRED"
+                    : latest == null ? "MISSING" : latest.status();
+            boolean eligible = valid && CLASSES.contains(current.licenseClass());
+            LocalDate until = current != null ? current.validUntil() : latest == null ? null : latest.validUntil();
+            return new UserLicenseBrief(userId, status, eligible, eligible && current.depositFreeEligible(), until);
+        }).toList();
+    }
+
     private static ResponseStatusException invalid(String code) {
         return new ResponseStatusException(BAD_REQUEST, code);
     }

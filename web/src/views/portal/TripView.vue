@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { createServiceRequest, getTrip, tripError, type Trip } from '../../api/trip'
+import { navigationUrl, useStores } from '../../api/stores'
 
 const route = useRoute()
+const router = useRouter()
+const { stores, storeError } = useStores()
 const trip = ref<Trip>()
 const error = ref('')
 const notice = ref('')
@@ -13,6 +16,8 @@ const form = reactive({ type: 'FAULT', locationNote: '', description: '' })
 const orderId = computed(() => String(route.params.id ?? ''))
 const remaining = computed(() => Math.max(0, (trip.value?.remainingSeconds ?? 0) - elapsed.value))
 const overdue = computed(() => Math.max(0, (trip.value?.overdueSeconds ?? 0) + elapsed.value))
+const returnStore = computed(() => stores.value.find(item => item.id === trip.value?.returnStore.id))
+const directionUrl = computed(() => returnStore.value ? navigationUrl(returnStore.value) : '')
 const clockText = (seconds: number) => {
   const hours = Math.floor(seconds / 3600), minutes = Math.floor(seconds % 3600 / 60), sec = seconds % 60
   return `${hours} 小时 ${minutes} 分 ${sec} 秒`
@@ -47,14 +52,25 @@ onBeforeUnmount(() => window.clearInterval(timer))
         <div class="box"><small>订单</small><h3>{{ trip.order.orderNo }}</h3><span class="pill">{{ trip.order.status }}</span></div>
         <div class="box"><small>{{ remaining > 0 ? '距离约定归还' : '已超时' }}</small>
           <h3>{{ remaining > 0 ? clockText(remaining) : clockText(overdue) }}</h3>
-          <p class="sub">当前为自然日订单，截止：{{ new Date(trip.returnAt).toLocaleString('zh-CN') }}</p></div>
+          <p class="sub">{{ trip.timeModel === 'AGREED_TIME' ? '时刻订单按约定归还时刻截止' : '自然日订单按归还日次日北京零点截止' }}：{{ new Date(trip.returnAt).toLocaleString('zh-CN') }}</p></div>
         <div class="box"><small>预计费用</small><h3>¥{{ trip.estimatedAmount }}</h3>
           <p class="sub">实际以还车验收和门店结算为准。</p></div>
       </div>
       <div class="box contact">
         <h3>约定还车门店 · {{ trip.returnStore.name }}</h3>
+        <p v-if="returnStore?.address">门店地址：{{ returnStore.address }}</p>
         <p>联系电话：{{ trip.returnStore.phone }}　<a :href="'tel:' + trip.returnStore.phone">拨打门店电话</a></p>
-        <p class="note">倒计时来自服务端时间；续租、还车预约请以订单页实际可用操作为准，本页不修改订单状态。</p>
+        <p v-if="returnStore?.directions" class="note">取还指引：{{ returnStore.directions }}</p>
+        <p v-if="storeError" class="error" role="alert">{{ storeError }}</p>
+        <p class="note">倒计时来自服务端时间；本页只读行程，不会修改订单状态。</p>
+      </div>
+      <div class="box quick-links">
+        <h3>续租、改约与导航</h3>
+        <p class="sub">续租、改单与还车预约请前往订单详情办理，提交后由门店审核；导航按门店虚构坐标打开第三方地图。</p>
+        <div class="row">
+          <button class="go" @click="router.push({ path: '/portal/orders', query: { id: orderId } })">前往订单详情办理续租 / 改约</button>
+          <a v-if="directionUrl" class="nav-link" :href="directionUrl" target="_blank" rel="noopener">地图导航</a>
+        </div>
       </div>
       <form class="box request-form" @submit.prevent="submit">
         <h3>故障 / 事故报备与模拟救援</h3>
@@ -84,4 +100,6 @@ onBeforeUnmount(() => window.clearInterval(timer))
 .trip .contact { margin-top:16px; } .request-form { display:grid; gap:10px; } .request-form label { display:grid; gap:6px; font-weight:600; }
 .request-form input,.request-form select,.request-form textarea { padding:9px; border:1px solid var(--line); border-radius:8px; }
 .progress-item { border-top:1px solid var(--line); padding-top:12px; margin-top:12px; } .error { color:#c0392b; } .success { color:#087443; }
+.quick-links .row { margin-top:8px; }
+.nav-link { display:inline-flex; align-items:center; border-radius:8px; padding:10px 16px; background:var(--soft); color:#075ed5; font-weight:700; text-decoration:none; }
 </style>

@@ -106,9 +106,8 @@ public class OrderService {
         return quote(input, null);
     }
 
-    public Quote quote(Dates input, UserView actor) {
+    public Quote quote(Dates input, Long userId) {
         var vehicle = pricing.lockVehicle(Long.parseLong(input.vehicleId()));
-        Long userId = actor != null && "USER".equals(actor.role()) ? Long.valueOf(actor.id()) : null;
         Quote base = price(vehicle, input.startDate(), input.endDate(), input.startAt(), input.endAt(),
                 input.pickupStoreId(), input.returnStoreId(), input.protectionPlanId(), userId).quote();
         return withCoupon(base, input.couponCode(), userId);

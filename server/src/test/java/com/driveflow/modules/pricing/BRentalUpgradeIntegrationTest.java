@@ -123,6 +123,7 @@ class BRentalUpgradeIntegrationTest {
     @AfterEach
     void cleanup() {
         if (admin == null) return;
+        db.update("DELETE uc FROM user_coupon uc JOIN user_account u ON u.id=uc.user_id WHERE u.username LIKE ?", tag + "%");
         db.update("DELETE dl FROM driver_license dl JOIN user_account u ON u.id=dl.user_id WHERE u.username LIKE ?", tag + "%");
         db.update("DELETE s FROM driver_license_submission s JOIN user_account u ON u.id=s.user_id WHERE u.username LIKE ?", tag + "%");
         db.update("DELETE f FROM file_asset f JOIN user_account u ON u.id=f.uploader_id WHERE u.username LIKE ?", tag + "%");
@@ -222,6 +223,45 @@ class BRentalUpgradeIntegrationTest {
         JsonNode waivedQuote = json.readTree(waivedResult.getResponse().getContentAsByteArray()).at("/data");
         assertNotEquals(quote.path("quoteFingerprint").asText(), waivedQuote.path("quoteFingerprint").asText());
 
+        // A 的真实订单试算入口已传当前用户 id：同一行程免押用户返回 500，未认证用户返回 2500。
+        Map<String, Object> orderQuote = new LinkedHashMap<>();
+        orderQuote.put("vehicleId", String.valueOf(vehicleId));
+        orderQuote.put("startAt", startAt.toString());
+        orderQuote.put("endAt", endAt.toString());
+        orderQuote.put("pickupStoreId", 1);
+        orderQuote.put("returnStoreId", store2Id);
+        orderQuote.put("protectionPlanId", planId);
+        http.perform(post("/api/v1/quotes").with(as(waived))
+                        .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(orderQuote)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.payable").value("1255.00"))
+                .andExpect(jsonPath("$.data.deposit").value("500.00"));
+        http.perform(post("/api/v1/quotes").with(as(driver))
+                        .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(orderQuote)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.deposit").value("2500.00"));
+
+        // C 的券包：真实领取后 B 的试算引擎按本人可用券白名单计算立减 100。
+        http.perform(post("/api/v1/me/coupons/NEW100/claim").with(as(driver)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.code").value("NEW100"));
+        Map<String, Object> couponPreview = new LinkedHashMap<>(preview);
+        couponPreview.put("couponCode", "NEW100");
+        MvcResult couponResult = http.perform(post("/api/v1/pricing/quotes").with(as(driver))
+                        .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(couponPreview)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.payable").value("1155.00"))
+                .andExpect(jsonPath("$.data.deposit").value("2500.00"))
+                .andReturn();
+        JsonNode couponQuote = json.readTree(couponResult.getResponse().getContentAsByteArray()).at("/data");
+        assertEquals("-100.00", item(couponQuote.path("items"), "COUPON_DISCOUNT"));
+        assertNotEquals(quote.path("quoteFingerprint").asText(), couponQuote.path("quoteFingerprint").asText());
+        // 未领券的免押用户即使客户端传券码也被拒绝。
+        http.perform(post("/api/v1/pricing/quotes").with(as(waived))
+                        .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(couponPreview)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("COUPON_NOT_ELIGIBLE"));
+
         Map<String, Object> extend = new LinkedHashMap<>();
         extend.put("kind", "EXTEND");
         extend.put("vehicleId", String.valueOf(vehicleId));
@@ -271,6 +311,16 @@ class BRentalUpgradeIntegrationTest {
                 .andReturn();
         JsonNode weeklyQuote = json.readTree(weekly.getResponse().getContentAsByteArray()).at("/data");
         assertEquals("-39.96", item(weeklyQuote.path("items"), "PACKAGE_DISCOUNT"));
+        Map<String, Object> weekWithCoupon = new LinkedHashMap<>(week);
+        weekWithCoupon.put("couponCode", "NEW100");
+        MvcResult weeklyCoupon = http.perform(post("/api/v1/pricing/quotes").with(as(driver))
+                        .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(weekWithCoupon)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.payable").value("1878.04"))
+                .andReturn();
+        JsonNode weeklyCouponQuote = json.readTree(weeklyCoupon.getResponse().getContentAsByteArray()).at("/data");
+        assertEquals("-39.96", item(weeklyCouponQuote.path("items"), "PACKAGE_DISCOUNT"));
+        assertEquals("-100.00", item(weeklyCouponQuote.path("items"), "COUPON_DISCOUNT"));
 
         var rate = new BookingPricing.Rate(1, new BigDecimal("1.20"), new BookingPricing.Tier[0], new BigDecimal("20.00"),
                 new BigDecimal("20.00"), 30, 30, new BigDecimal("20.00"));

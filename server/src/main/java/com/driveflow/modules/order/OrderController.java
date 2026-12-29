@@ -41,7 +41,8 @@ public class OrderController {
 
     @PostMapping("/quotes")
     public ApiResponse<?> quote(@AuthenticationPrincipal UserView actor, @Valid @RequestBody Dates dates) {
-        return ApiResponse.ok(orders.quote(dates, actor));
+        Long userId = actor != null && "USER".equals(actor.role()) ? Long.valueOf(actor.id()) : null;
+        return ApiResponse.ok(orders.quote(dates, userId));
     }
 
     @ExceptionHandler(OrderService.PriceChanged.class)

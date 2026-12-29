@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { request, sessionToken } from '../api/client'
 import { orderError, type Order } from '../api/order'
 import { uploadImage, loadAuthorizedPreview } from '../api/file'
+import { useStores } from '../api/stores'
 
 interface Invoice { id: number, title: string, taxNo?: string, amount: string, status: string, reason?: string }
 interface AfterRental { id: number, type: string, status: string, amount: string, reason: string, evidenceFileId?: number, handoverId?: number }
@@ -11,6 +12,9 @@ interface Cap { selfCheckout: boolean, selfReturn: boolean }
 
 const props = defineProps<{ order: Order, admin: boolean, branch?: number }>()
 const emit = defineEmits<{ changed: [] }>()
+const { stores } = useStores()
+const pickupStore = computed(() => stores.value.find(store => store.id === props.order.pickupStoreId))
+const returnStore = computed(() => stores.value.find(store => store.id === props.order.returnStoreId))
 const error = ref('')
 const busy = ref(false)
 const invoices = ref<Invoice[]>([])
@@ -181,6 +185,11 @@ async function decideSelf(submissionId: number, decision: 'APPROVE' | 'REJECT', 
   <section class="panel after-sales">
     <h3>单据与自助服务</h3>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
+    <div v-if="pickupStore?.directions || returnStore?.directions" class="block">
+      <h4>取还车指引</h4>
+      <p v-if="pickupStore?.directions"><b>取车 · {{ pickupStore.name }}：</b>{{ pickupStore.directions }}</p>
+      <p v-if="returnStore?.directions"><b>还车 · {{ returnStore.name }}：</b>{{ returnStore.directions }}</p>
+    </div>
 
     <div class="row-actions">
       <button type="button" class="soft" @click="openContract()">查看 / 打印当前租赁单</button>

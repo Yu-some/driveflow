@@ -262,7 +262,7 @@ class OrderTimeSlotIntegrationTest {
                         .param("startAt", from.toString()).param("endAt", to.toString())
                         .param("pickupStoreId", "1").param("returnStoreId", destination.toString()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.available").value(true));
-        var quote = orders.quote(new Dates(carId, from, to, 1L, destination, null), other);
+        var quote = orders.quote(new Dates(carId, from, to, 1L, destination, null), Long.valueOf(other.id()));
         orders.book(other, UUID.randomUUID(), new Booking(carId, from, to, quote.quoteFingerprint(), 1L, destination, null));
         var later = from.plusDays(1);
         http.perform(get("/api/v1/vehicles/" + carId + "/calendar/timed").with(as(driver))
