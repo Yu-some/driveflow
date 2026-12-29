@@ -104,8 +104,8 @@ public class MemberService {
         long total = db.sql("SELECT COUNT(*) FROM order_review WHERE vehicle_id=?").param(vehicleId).query(Long.class).single();
         List<ReviewView> items = db.sql("""
                 SELECT id,order_id,user_id,vehicle_id,rating,content,created_at FROM order_review
-                 WHERE vehicle_id=? ORDER BY id DESC LIMIT :size OFFSET :offset
-                """).param(vehicleId).param("size", size).param("offset", (page - 1L) * size)
+                 WHERE vehicle_id=:vehicleId ORDER BY id DESC LIMIT :size OFFSET :offset
+                """).param("vehicleId", vehicleId).param("size", size).param("offset", (page - 1L) * size)
                 .query((rs, n) -> new ReviewView(rs.getLong("id"), rs.getLong("order_id"), rs.getLong("user_id"),
                         rs.getLong("vehicle_id"), rs.getInt("rating"), rs.getString("content"),
                         rs.getTimestamp("created_at").toInstant())).list();
