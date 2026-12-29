@@ -28,6 +28,7 @@ import static org.springframework.http.HttpStatus.*;
 public class VehicleAdmin {
     private static final String SELECT = """
             SELECT v.id,plate_no,brand,model,category,seats,daily_price,status,home_store_id,current_store_id,
+                   energy,gearbox,luggage_l,
                    (SELECT GROUP_CONCAT(file_id ORDER BY position) FROM vehicle_image WHERE vehicle_id=v.id) AS images
             FROM vehicle v
             """;
@@ -72,10 +73,12 @@ public class VehicleAdmin {
         long id;
         try {
             db.sql("""
-                    INSERT INTO vehicle(plate_no,brand,model,category,seats,daily_price,status,home_store_id,current_store_id)
-                    VALUES (?,?,?,?,?,?,?,?,?)
+                    INSERT INTO vehicle(plate_no,brand,model,category,seats,daily_price,status,home_store_id,current_store_id,
+                      energy,gearbox,luggage_l)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
                     """).params(plate, text(input.brand()), text(input.model()), text(input.category()),
-                    input.seats(), input.dailyPrice(), input.status().name(), location, location).update();
+                    input.seats(), input.dailyPrice(), input.status().name(), location, location,
+                    input.energyOrDefault().name(), input.gearboxOrDefault().name(), input.luggageOrDefault()).update();
             id = db.sql("SELECT id FROM vehicle WHERE plate_no=?").param(plate).query(Long.class).single();
         } catch (DuplicateKeyException e) {
             throw new ResponseStatusException(CONFLICT, "PLATE_TAKEN");
@@ -108,6 +111,9 @@ public class VehicleAdmin {
         if (input.category() != null) { sets.add("category=?"); args.add(text(input.category())); }
         if (input.seats() != null) { sets.add("seats=?"); args.add(input.seats()); }
         if (input.dailyPrice() != null) { sets.add("daily_price=?"); args.add(input.dailyPrice()); }
+        if (input.energy() != null) { sets.add("energy=?"); args.add(input.energy().name()); }
+        if (input.gearbox() != null) { sets.add("gearbox=?"); args.add(input.gearbox().name()); }
+        if (input.luggageL() != null) { sets.add("luggage_l=?"); args.add(input.luggageL()); }
         Status next = input.status();
         boolean advancing = next != null && VehicleStatusRules.changed(current, next);
         if (advancing) VehicleStatusRules.requireLeavable(current, next, availability.hasActiveOrders(id));
@@ -124,6 +130,7 @@ public class VehicleAdmin {
         return query.query((rs, n) -> new AdminVehicle(rs.getString("id"), rs.getString("plate_no"),
                 rs.getString("brand"), rs.getString("model"), rs.getString("category"), rs.getInt("seats"),
                 rs.getString("daily_price"), rs.getString("status"), rs.getLong("home_store_id"), rs.getLong("current_store_id"),
+                rs.getString("energy"), rs.getString("gearbox"), rs.getInt("luggage_l"),
                 rs.getString("images") == null ? List.of() : List.of(rs.getString("images").split(",")))).list();
     }
 

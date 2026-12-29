@@ -5,7 +5,7 @@ const { stores, name } = useStores()
 const branch = useSession().user?.storeId
 import { computed, onMounted, ref } from 'vue'
 import {
-  adminFleet, createVehicle, patchVehicle, statuses, vehicleError,
+  adminFleet, createVehicle, patchVehicle, statuses, vehicleError, energies, gearboxes, energyLabel, gearboxLabel,
   type AdminVehicle, type VehicleInput,
 } from '../../../api/vehicle'
 import { publicFileUrl, uploadError, uploadImage } from '../../../api/file'
@@ -26,7 +26,7 @@ const dialog = ref<HTMLDialogElement>()
 
 function blank(): VehicleInput {
   return { storeId: branch || 1, plateNo: '', brand: '', model: '', category: '经济型', seats: 5,
-    dailyPrice: '300.00', status: 'DRAFT', imageIds: [] }
+    dailyPrice: '300.00', status: 'DRAFT', energy: 'PETROL', gearbox: 'AUTO', luggageL: 500, imageIds: [] }
 }
 const title = computed(() => editing.value ? '编辑车辆 · ' + editing.value.plateNo : '新增车辆')
 
@@ -52,7 +52,8 @@ function open(car?: AdminVehicle) {
   notice.value = ''
   form.value = car
     ? { plateNo: car.plateNo, brand: car.brand, model: car.model, category: car.category, seats: car.seats,
-        dailyPrice: car.dailyPrice, status: car.status, imageIds: [...car.imageIds] }
+        dailyPrice: car.dailyPrice, status: car.status, energy: car.energy, gearbox: car.gearbox,
+        luggageL: car.luggageL, imageIds: [...car.imageIds] }
     : blank()
   error.value = ''
   dialog.value?.showModal()
@@ -121,7 +122,7 @@ async function save() {
       <p v-else-if="!rows.length" class="empty">没有符合条件的车辆。</p>
       <table v-else>
         <thead>
-          <tr><th>封面</th><th>车牌</th><th>所属 / 当前门店</th><th>品牌</th><th>车型</th><th>车身</th><th>座位</th><th>日租</th>
+          <tr><th>封面</th><th>车牌</th><th>所属 / 当前门店</th><th>品牌</th><th>车型</th><th>车身</th><th>配置</th><th>座位</th><th>日租</th>
             <th>状态</th><th>车图</th><th>操作</th></tr>
         </thead>
         <tbody>
@@ -134,6 +135,7 @@ async function save() {
             <td>{{ car.brand }}</td>
             <td>{{ car.model }}</td>
             <td>{{ car.category }}</td>
+            <td>{{ energyLabel(car.energy) }} · {{ gearboxLabel(car.gearbox) }} · {{ car.luggageL }} L</td>
             <td>{{ car.seats }}</td>
             <td>¥{{ Number(car.dailyPrice).toFixed(2) }}</td>
             <td><span class="tag">{{ statusLabel(car.status) }}</span></td>
@@ -161,6 +163,13 @@ async function save() {
           <label>车型<input v-model="form.model" required maxlength="60"></label>
           <label>车身类型<input v-model="form.category" required maxlength="24" placeholder="如 SUV"></label>
           <label>座位数<input v-model.number="form.seats" type="number" min="1" max="9" required></label>
+          <label>能源类型<select v-model="form.energy">
+            <option v-for="[code, label] in energies" :key="code" :value="code">{{ label }}</option>
+          </select></label>
+          <label>挡位<select v-model="form.gearbox">
+            <option v-for="[code, label] in gearboxes" :key="code" :value="code">{{ label }}</option>
+          </select></label>
+          <label>行李空间（升）<input v-model.number="form.luggageL" type="number" min="0" max="2000" required></label>
           <label>基础日租（元）<input v-model="form.dailyPrice" required
             pattern="[0-9]+\.[0-9]{2}" placeholder="300.00"></label>
           <label>运营状态
