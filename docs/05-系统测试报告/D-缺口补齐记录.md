@@ -1,6 +1,6 @@
 # D 缺口补齐记录（对齐分工原文与 T18–T21）
 
-迁移 `V14__d_completion.sql`（V11 为 D 剩余项、V12 为 B 套餐优惠、V13 为 B 门店地图，版本号顺延；在 PR #48/#49 基础上补齐上一轮记录的缺口）。
+迁移 `V15__d_completion.sql`（V11 为 D 剩余项、V12 为 B 套餐优惠、V13 为 B 门店地图、V14 为 C 券包，版本号顺延；在 PR #48/#49 基础上补齐上一轮记录的缺口）。
 
 ## D2
 - 抽出 `HandoverForm.vue`（交接表单）与 `OrderBillPanel.vue`（账单组件），`OrderDetail.vue` 改为复用二者；`settlement.ts` 增加账单 PDF 下载，`handover.ts`/交接表单支持油电读数。
