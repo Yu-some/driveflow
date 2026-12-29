@@ -196,13 +196,18 @@ public class StoreController {
                                  @Valid @RequestBody Decision decision) {
         requireHeadquarters(actor);
         record Route(long vehicleId, long fromStoreId, long toStoreId) {}
+        // 先取车辆（不加锁），再按「车辆 → 调拨单」的顺序加锁，与还车流程的写库顺序一致，避免交叉等待。
+        long vehicleId = db.sql("SELECT vehicle_id FROM vehicle_transfer WHERE id=? AND status='PENDING'")
+                .param(id).query(Long.class).optional()
+                .orElseThrow(() -> new ResponseStatusException(CONFLICT, "INVALID_STATE"));
+        pricing.lockVehicle(vehicleId);
         var move = db.sql("""
                 SELECT vehicle_id,from_store_id,to_store_id FROM vehicle_transfer
                 WHERE id=? AND status='PENDING' FOR UPDATE
                 """).param(id).query(Route.class).optional()
                 .orElseThrow(() -> new ResponseStatusException(CONFLICT, "INVALID_STATE"));
         if (decision.approve()) {
-            pricing.lockVehicle(move.vehicleId());
+            checkStore(move.toStoreId());
             if (pricing.location(move.vehicleId()) != move.fromStoreId() || availability.hasActiveOrders(move.vehicleId()))
                 throw new ResponseStatusException(CONFLICT, "TRANSFER_CONFLICT");
             db.sql("UPDATE vehicle SET current_store_id=? WHERE id=?").params(move.toStoreId(), move.vehicleId()).update();
