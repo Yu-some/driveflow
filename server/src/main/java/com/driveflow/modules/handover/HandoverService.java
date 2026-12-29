@@ -10,6 +10,7 @@ import com.driveflow.modules.order.ReturnAppointments;
 import com.driveflow.modules.pricing.BookingPricing.Quote;
 import com.driveflow.modules.user.entity.Account.UserView;
 import com.driveflow.modules.user.file.FileStorageService;
+import com.driveflow.modules.vehicle.VehicleLifecycle;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -43,10 +44,11 @@ public class HandoverService {
     private final Clock clock;
     private final FileStorageService files;
     private final ReturnAppointments returns;
+    private final VehicleLifecycle vehicles;
 
     public HandoverService(OrderService orders, IdempotencyService retries, Availability availability,
                            JdbcClient db, ObjectMapper json, Clock clock, FileStorageService files,
-                           ReturnAppointments returns) {
+                           ReturnAppointments returns, VehicleLifecycle vehicles) {
         this.orders = orders;
         this.retries = retries;
         this.availability = availability;
@@ -55,6 +57,7 @@ public class HandoverService {
         this.clock = clock;
         this.files = files;
         this.returns = returns;
+        this.vehicles = vehicles;
     }
 
     @Transactional
@@ -100,15 +103,10 @@ public class HandoverService {
                         VALUES(?,?,?,?,?,'COMPLETED',NOW(3))
                         """).params(row.vehicleId(), row.pickupStoreId(), row.returnStoreId(), id, actorId).update();
             }
-            db.sql("UPDATE vehicle SET current_store_id=? WHERE id=?").params(row.returnStoreId(), row.vehicleId()).update();
+            // 车辆位置与状态统一走 B 提供的 VehicleLifecycle：位置只改字段，状态保留历史。
+            vehicles.relocate(row.vehicleId(), row.returnStoreId());
             if (input.maintenance()) {
-                db.sql("UPDATE vehicle SET status='MAINTENANCE' WHERE id=?").param(row.vehicleId()).update();
-                db.sql("""
-                        UPDATE vehicle_status_history SET valid_to=GREATEST(NOW(3),valid_from + INTERVAL 1000 MICROSECOND)
-                        WHERE vehicle_id=? AND valid_to IS NULL
-                        """).param(row.vehicleId()).update();
-                db.sql("INSERT INTO vehicle_status_history(vehicle_id,status,valid_from) VALUES (?,'MAINTENANCE',NOW(3))")
-                        .param(row.vehicleId()).update();
+                vehicles.enterMaintenance(row.vehicleId());
             }
             return orders.detail(id, actor, true);
         });
