@@ -34,13 +34,27 @@ public class DevelopmentData implements ApplicationRunner {
                 FROM user_account WHERE username='admin' AND role='ADMIN'
                 AND NOT EXISTS (SELECT 1 FROM pricing_version)
                 """);
-        vehicle(101, "远山", "青屿 S7", "SUV", 5, "LISTED", 300);
-        vehicle(102, "远山", "远川 X9", "SUV", 7, "MAINTENANCE", 420);
-        vehicle(103, "逐光", "逐光 E5", "舒适型", 5, "LISTED", 230);
-        vehicle(104, "远山", "远川 X9", "SUV", 7, "LISTED", 420);
-        vehicle(105, "逐光", "白沙 03", "经济型", 5, "LISTED", 180);
-        vehicle(106, "微澜", "微澜 GT", "新能源", 5, "LISTED", 360);
-        vehicle(107, "微澜", "林境 R6", "商务型", 7, "LISTED", 260);
+        protectionPlans();
+        vehicle(101, "远山", "青屿 S7", "SUV", 5, "LISTED", 300, "PETROL", "AUTO", 500);
+        vehicle(102, "远山", "远川 X9", "SUV", 7, "MAINTENANCE", 420, "PETROL", "AUTO", 600);
+        vehicle(103, "逐光", "逐光 E5", "舒适型", 5, "LISTED", 230, "HYBRID", "AUTO", 400);
+        vehicle(104, "远山", "远川 X9", "SUV", 7, "LISTED", 420, "PETROL", "AUTO", 600);
+        vehicle(105, "逐光", "白沙 03", "经济型", 5, "LISTED", 180, "PETROL", "MANUAL", 300);
+        vehicle(106, "微澜", "微澜 GT", "新能源", 5, "LISTED", 360, "EV", "AUTO", 350);
+        vehicle(107, "微澜", "林境 R6", "商务型", 7, "LISTED", 260, "HYBRID", "AUTO", 700);
+    }
+
+    private void protectionPlans() {
+        plan("BASIC", "基础保障", "30.00", "2000.00", "车损免赔 2,000 元；玻璃、轮胎与内饰损伤不在保障范围。");
+        plan("PREMIUM", "优享保障", "60.00", "500.00", "车损免赔 500 元；含玻璃与轮胎，内饰损伤不在保障范围。");
+    }
+
+    private void plan(String code, String name, String fee, String deductible, String terms) {
+        if (db.queryForObject("SELECT COUNT(*) FROM protection_plan_version WHERE code=?", Integer.class, code) > 0) return;
+        db.update("""
+                INSERT INTO protection_plan_version(code,name,version_no,daily_fee,deductible,terms,publisher_id)
+                SELECT ?,?,1,?,?,?,id FROM user_account WHERE username='admin' AND role='ADMIN'
+                """, code, name, new java.math.BigDecimal(fee), new java.math.BigDecimal(deductible), terms);
     }
 
     private void stores() {
@@ -72,12 +86,15 @@ public class DevelopmentData implements ApplicationRunner {
         }
     }
 
-    private void vehicle(int id, String brand, String model, String category, int seats, String status, int price) {
+    private void vehicle(int id, String brand, String model, String category, int seats, String status, int price,
+                         String energy, String gearbox, int luggageL) {
         if (db.queryForObject("SELECT COUNT(*) FROM vehicle WHERE id=?", Integer.class, id) == 0) {
             db.update("""
-                    INSERT INTO vehicle(id,plate_no,brand,model,category,seats,daily_price,status,home_store_id,current_store_id)
-                    VALUES (?,?,?,?,?,?,?,?,?,?)
-                    """, id, "DEMO-" + id, brand, model, category, seats, price, status, 1 + (id-101)%6, 1 + (id-101)%6);
+                    INSERT INTO vehicle(id,plate_no,brand,model,category,seats,daily_price,status,home_store_id,current_store_id,
+                      energy,gearbox,luggage_l)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    """, id, "DEMO-" + id, brand, model, category, seats, price, status, 1 + (id-101)%6, 1 + (id-101)%6,
+                    energy, gearbox, luggageL);
             db.update("INSERT INTO vehicle_status_history(vehicle_id,status,valid_from) VALUES (?,?,CURRENT_TIMESTAMP(3))",
                     id, status);
         }

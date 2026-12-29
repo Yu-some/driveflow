@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useSession } from '../../../stores/session'
 import { ApiError } from '../../../api/client'
@@ -20,6 +20,13 @@ const session = useSession()
 const id = String(route.query.vehicleId || '101')
 const start = ref(String(route.query.startDate || today()))
 const end = ref(String(route.query.endDate || plus(today(),7)))
+// 日租沿用自然日；分时按北京时间半小时一档选择起止时刻（带 +08:00 偏移提交）。
+const mode = ref<'DAY'|'TIME'>('DAY')
+const startTime = ref('10:00')
+const endTime = ref('15:00')
+const slots = Array.from({ length: 48 }, (_, i) => String(Math.floor(i / 2)).padStart(2, '0') + ':' + (i % 2 ? '30' : '00'))
+const startAt = computed(() => `${start.value}T${startTime.value}:00+08:00`)
+const endAt = computed(() => `${end.value}T${endTime.value}:00+08:00`)
 const car = ref<Vehicle>()
 const days = ref<Day[]>([])
 const price = ref<Quote>()
@@ -33,10 +40,15 @@ const reviewError = ref('')
 const formatter = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
 })
+function payload() {
+  return mode.value === 'TIME'
+    ? { ...trip, vehicleId:id, startAt:startAt.value, endAt:endAt.value }
+    : { ...trip, vehicleId:id, startDate:start.value, endDate:end.value }
+}
 function back() {
   router.push({ path:'/portal/vehicles', query:{...trip,startDate:start.value,endDate:end.value,category:route.query.category} })
 }
-watch([start,end], () => { price.value = undefined; error.value = '' })
+watch([start, end, startTime, endTime, mode], () => { price.value = undefined; error.value = '' })
 async function refresh() {
   if (busy.value) return
   busy.value = true
@@ -45,7 +57,7 @@ async function refresh() {
   try {
     car.value = await vehicle(id)
     days.value = await calendar(id, start.value, trip)
-    price.value = await quote({ ...trip, vehicleId:id, startDate:start.value, endDate:end.value })
+    price.value = await quote(payload())
   } catch (e) { error.value = orderError(e) }
   finally { busy.value = false }
 }
@@ -65,8 +77,7 @@ async function submit() {
   busy.value = true
   error.value = ''
   try {
-    const result = await write('/orders', { ...trip, vehicleId:id, startDate:start.value, endDate:end.value,
-      quoteFingerprint:price.value.quoteFingerprint })
+    const result = await write('/orders', { ...payload(), quoteFingerprint:price.value.quoteFingerprint })
     await router.push({ path:'/portal/orders', query:{id:result.id} })
   } catch (e) {
     if (e instanceof ApiError && e.code === 'PRICE_CHANGED') price.value = e.data as Quote
@@ -86,7 +97,7 @@ async function submit() {
         <CarPhoto :model="car.model" />
         <div class="split">{{ car.brand }}　{{ car.category }}　{{ car.seats }} 座<strong>基础日租 ¥{{ Number(car.dailyPrice) }}</strong></div>
         <h3>可用日历</h3>
-        <p class="sub">按当前取还门店显示每日可租情况，划线日期不可用。完整租期以报价和提交校验为准。</p>
+        <p class="sub">按当前取还门店显示每日可租情况，划线日期不可用。时分时段以报价和提交校验为准，整备间隔与相邻订单占用会自动判断。</p>
         <div class="cal">
           <span v-for="day in days" :key="day.date" :class="{taken: !day.available,sel:day.available && day.date >= start && day.date < end}">
             {{ day.date.slice(5) }}
@@ -95,15 +106,35 @@ async function submit() {
       </section>
       <form class="box" @submit.prevent="refresh">
         <h3>确认行程</h3>
-        <div class="cols">
+        <div class="tabs">
+          <button type="button" :class="{on: mode === 'DAY'}" :disabled="busy" @click="mode = 'DAY'">自然日租</button>
+          <button type="button" :class="{on: mode === 'TIME'}" :disabled="busy" @click="mode = 'TIME'">分时预约</button>
+        </div>
+        <div v-if="mode === 'TIME'" class="cols">
+          <label>取车时刻（北京时间）
+            <input v-model="start" type="date" :min="today()" :disabled="busy" required>
+            <select v-model="startTime" :disabled="busy" aria-label="取车时刻">
+              <option v-for="s in slots" :key="s" :value="s">{{ s }}</option>
+            </select>
+          </label>
+          <label>还车时刻（北京时间）
+            <input v-model="end" type="date" :min="start" :disabled="busy" required>
+            <select v-model="endTime" :disabled="busy" aria-label="还车时刻">
+              <option v-for="s in slots" :key="s" :value="s">{{ s }}</option>
+            </select>
+          </label>
+        </div>
+        <div v-else class="cols">
           <label>取车日期<input v-model="start" type="date" :min="today()" :disabled="busy" required></label>
           <label>还车日期<input v-model="end" type="date" :min="start" :disabled="busy" required></label>
         </div>
-        <button class="soft full" :disabled="busy">更新日期与报价</button>
+        <button class="soft full" :disabled="busy">更新{{ mode === 'TIME' ? '时刻' : '日期' }}与报价</button>
         <p v-if="error" role="alert" class="note warning">{{ error }}</p>
         <template v-if="price">
           <QuoteDetails :quote="price" :start="start" />
-          <p class="note">{{ name(price.pickupStoreId) }} 取车 → {{ name(price.returnStoreId) }} 还车。提前归还按原租金结算，超期按原基础日租补收。</p>
+          <p class="note">{{ name(price.pickupStoreId) }} 取车 → {{ name(price.returnStoreId) }} 还车。{{ mode === 'TIME'
+            ? '分时订单按北京时间半小时一档，须在门店营业时间内；整备 30 分钟内车辆不可接下一单，未取车保留至约定取车后 2 小时或约定归还时刻（取较早者）。'
+            : '提前归还按原租金结算，超期按原基础日租补收。' }}</p>
           <p v-if="session.user?.role === 'ADMIN'">管理员可试算费用，预约由租车用户本人提交。</p>
           <button v-else type="button" class="go full" :disabled="busy" @click="submit">预约这辆车</button>
         </template>

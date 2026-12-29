@@ -2,7 +2,7 @@
 import { ref, computed, watch, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useSession } from '../../stores/session'
-import { fleet, today, plus, categories, samples, type Vehicle } from '../../api/vehicle'
+import { fleet, today, plus, categories, energies, gearboxes, energyLabel, gearboxLabel, type Vehicle } from '../../api/vehicle'
 import { orderError } from '../../api/order'
 import { categoryLabels, formatDateTime, publicNews, type News } from '../../api/news'
 import { addFavorite, listFavorites, memberError, removeFavorite } from '../../api/member'
@@ -33,6 +33,10 @@ const category = ref('')
 const brand = ref('')
 const limit = ref(0)
 const sort = ref(0)
+const energy = ref('')
+const gearbox = ref('')
+const minSeats = ref(0)
+const minLuggage = ref(0)
 const saved = ref(false)
 const session = useSession()
 const canFavorite = computed(() => session.user?.role === 'USER')
@@ -73,12 +77,17 @@ const results = computed(() => {
   const list = cars.value.filter(c => (!brand.value || c.brand === brand.value)
     && (!category.value || c.category === category.value) && (!limit.value || Number(c.dailyPrice) <= limit.value)
     && (!saved.value || favorites.value.has(c.id)))
-  if (sort.value) list.sort((a,b) => (Number(a.dailyPrice) - Number(b.dailyPrice)) * (sort.value === 1 ? 1 : -1))
+  if (sort.value) {
+    const total = sort.value >= 3
+    const price = (car: Vehicle) => Number(total ? car.totalPrice ?? car.dailyPrice : car.dailyPrice)
+    const direction = sort.value === 1 || sort.value === 3 ? 1 : -1
+    list.sort((a, b) => (price(a) - price(b)) * direction)
+  }
   return home.value ? list.slice(0,4) : list
 })
 function clear() {
-  category.value = brand.value = ''
-  sort.value = limit.value = 0
+  category.value = brand.value = energy.value = gearbox.value = ''
+  sort.value = limit.value = minSeats.value = minLuggage.value = 0
   saved.value = false
 }
 watch(() => route.fullPath, () => {
@@ -90,12 +99,19 @@ watch(() => route.fullPath, () => {
   category.value = String(route.query.category || '')
   saved.value = route.query.saved === '1'
 }, { immediate:true })
-watch([start,end,pickup,destination], async ([s,e], _, invalidate) => {
+watch([start,end,pickup,destination,energy,gearbox,minSeats,minLuggage], async ([s,e], _, invalidate) => {
   let current = true
   invalidate(() => { current = false })
   error.value = ''
   loading.value = true
-  try { const data = await fleet(s,e,pickup.value,destination.value || pickup.value); if (current) cars.value = data }
+  try {
+    const data = await fleet({
+      startDate: s, endDate: e, pickupStoreId: pickup.value, returnStoreId: destination.value || pickup.value,
+      energy: energy.value || undefined, gearbox: gearbox.value || undefined,
+      minSeats: minSeats.value || undefined, minLuggage: minLuggage.value || undefined,
+    })
+    if (current) cars.value = data
+  }
   catch (ex) { if (current) error.value = orderError(ex) }
   finally { if (current) loading.value = false }
 }, { immediate:true })
@@ -147,6 +163,10 @@ onMounted(() => { void loadNews(); void loadFavorites() })
     </div>
     <div v-else class="more">
       <label>品牌<select v-model="brand"><option value="">全部品牌</option><option v-for="b in new Set(cars.map(v => v.brand))" :key="b">{{ b }}</option></select></label>
+      <label>能源<select v-model="energy"><option value="">不限</option><option v-for="[code,label] in energies" :key="code" :value="code">{{ label }}</option></select></label>
+      <label>挡位<select v-model="gearbox"><option value="">不限</option><option v-for="[code,label] in gearboxes" :key="code" :value="code">{{ label }}</option></select></label>
+      <label>座位<select v-model.number="minSeats"><option :value="0">不限</option><option :value="5">5 座及以上</option><option :value="7">7 座及以上</option></select></label>
+      <label>行李空间<select v-model.number="minLuggage"><option :value="0">不限</option><option :value="300">300 L 以上</option><option :value="500">500 L 以上</option></select></label>
       <label>基础日租上限<select v-model="limit"><option :value="0">不限</option><option v-for="n in [200,300,400]" :key="n" :value="n">¥{{ n }}</option></select></label>
       <button v-if="canFavorite" :class="saved ? 'on' : 'line'" @click="saved = !saved">仅看收藏</button><button class="soft" @click="clear">清除筛选</button>
     </div>
@@ -158,7 +178,7 @@ onMounted(() => { void loadNews(); void loadFavorites() })
       </aside>
       <section>
         <div class="fleet-head"><h2>{{ home ? '热门车型' : '可租车辆 · ' + results.length }}</h2>
-          <div class="sort"><button v-for="(s,i) in ['综合排序','价格从低到高','价格从高到低']" :key="s" :class="{active:sort === i}" @click="sort = i">{{ s }}</button></div>
+          <div class="sort"><button v-for="(s,i) in ['综合排序','日租从低到高','日租从高到低','预计总价从低到高','预计总价从高到低']" :key="s" :class="{active:sort === i}" @click="sort = i">{{ s }}</button></div>
         </div>
         <p v-if="error" role="alert" class="note warning">{{ error }}</p>
         <p v-if="favError" role="alert" class="note warning">{{ favError }}</p>
@@ -171,8 +191,10 @@ onMounted(() => { void loadNews(); void loadFavorites() })
               <button v-if="canFavorite" class="heart" :aria-pressed="favorites.has(car.id)" :aria-label="'收藏' + car.model"
                 :disabled="favBusy === car.id" @click="favorite(car.id)"><DriveIcon name="heart" /></button>
             </div>
-            <p>{{ car.category }} · {{ car.seats }}座{{ samples[car.model] ? ' · ' + samples[car.model][1] : '' }}</p>
+            <p>{{ car.category }} · {{ car.seats }}座 · {{ energyLabel(car.energy) }} · {{ gearboxLabel(car.gearbox) }} · 行李 {{ car.luggageL || '—' }} L</p>
             <div><span class="price">¥{{ Number(car.dailyPrice) }}</span><small> / 天</small></div>
+            <p v-if="car.totalPrice" class="sub">该行程预计总价 ¥{{ car.totalPrice }}（含基础保障）</p>
+            <p v-if="car.sameModelCount" class="sub">同车型可租 {{ car.sameModelCount }} 辆</p>
             <button class="go" @click="open(car.id)">立即租车</button>
           </article>
         </div>

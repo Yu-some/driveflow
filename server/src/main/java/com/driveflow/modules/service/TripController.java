@@ -50,13 +50,15 @@ public class TripController {
         if (order.status() != OrderStatus.RENTING) throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
         Instant now = clock.instant();
         LocalDate dueDate = order.endDate();
-        Instant due = dueDate.plusDays(1).atStartOfDay(ZONE).toInstant();
+        // A1 时分单以约定归还时刻为截止；旧自然日单沿用约定归还日次日北京零点。
+        Instant due = order.endAt() != null ? order.endAt().toInstant()
+                : dueDate.plusDays(1).atStartOfDay(ZONE).toInstant();
         long remaining = due.isAfter(now) ? Duration.between(now, due).toSeconds() : 0;
         long overdue = now.isAfter(due) ? Duration.between(due, now).toSeconds() : 0;
         StoreContact store = db.sql("SELECT id,name,phone FROM store WHERE id=?")
                 .param(order.returnStoreId()).query((rs, n) -> new StoreContact(rs.getLong("id"),
                         rs.getString("name"), rs.getString("phone"))).single();
         return ApiResponse.ok(new Trip(order, now, due, remaining, overdue, order.total(), store,
-                services.forOrder(actor, id), "LEGACY_DATE_END"));
+                services.forOrder(actor, id), order.endAt() != null ? "AGREED_TIME" : "LEGACY_DATE_END"));
     }
 }
