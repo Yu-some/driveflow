@@ -10,16 +10,22 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 import java.math.BigDecimal;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 
 import static org.springframework.http.HttpStatus.*;
 
 @Repository
 public class OrderStore {
     private static final String SELECT = """
-            SELECT id,order_no,user_id,vehicle_id,start_date,end_date,status,process_id,
+            SELECT id,order_no,user_id,vehicle_id,start_date,end_date,start_at,end_at,order_version,status,process_id,
                    vehicle_snapshot->>'$.model' AS model,rent_amount,overdue_amount,quote_snapshot,pickup_store_id,return_store_id,relocation_fee
               FROM rental_order
             """;
+    private static final ZoneOffset BEIJING = ZoneOffset.ofHours(8);
     private final JdbcClient db;
     private final ObjectMapper json;
 
@@ -36,21 +42,36 @@ public class OrderStore {
         }
     }
 
-    Row insert(String number, long user, Vehicle vehicle, Booking input, Priced priced, String process) {
+    Row insert(String number, long user, Vehicle vehicle, LocalDate startDate, LocalDate endDate,
+               Instant startAt, Instant endAt, Priced priced, String process) {
         db.sql("""
-                INSERT INTO rental_order(order_no,user_id,vehicle_id,pricing_id,start_date,end_date,status,
+                INSERT INTO rental_order(order_no,user_id,vehicle_id,pricing_id,start_date,end_date,start_at,end_at,status,
                                          process_id,vehicle_snapshot,quote_snapshot,rent_amount,
                                          pickup_store_id,return_store_id,relocation_fee)
-                VALUES (?,?,?,?,?,?,'PENDING',?,?,?,?,?,?,?)
-                """).params(number, user, vehicle.id(), priced.pricingId(), input.startDate(), input.endDate(),
+                VALUES (?,?,?,?,?,?,?,?,'PENDING',?,?,?,?,?,?,?)
+                """).params(number, user, vehicle.id(), priced.pricingId(), startDate, endDate,
+                startAt == null ? null : Timestamp.from(startAt), endAt == null ? null : Timestamp.from(endAt),
                 process, encode(vehicle), encode(priced.quote()), new BigDecimal(priced.quote().total()).subtract(new BigDecimal(priced.quote().relocationFee())),
                 priced.quote().pickupStoreId(), priced.quote().returnStoreId(), priced.quote().relocationFee()).update();
         return find(db.sql("SELECT LAST_INSERT_ID()").query(Long.class).single(), false);
     }
 
     Row find(long id, boolean lock) {
-        return db.sql(SELECT + " WHERE id=?" + (lock ? " FOR UPDATE" : "")).param(id).query(Row.class)
+        return db.sql(SELECT + " WHERE id=?" + (lock ? " FOR UPDATE" : "")).param(id).query(OrderStore::row)
                 .optional().orElseThrow(() -> new ResponseStatusException(NOT_FOUND, "ORDER_NOT_FOUND"));
+    }
+
+    /** 起止时刻以 UTC 存库、以 Instant 交给调用方；旧单两列为空。 */
+    private static Row row(java.sql.ResultSet rs, int n) throws java.sql.SQLException {
+        Timestamp startAt = rs.getTimestamp("start_at");
+        Timestamp endAt = rs.getTimestamp("end_at");
+        return new Row(rs.getLong("id"), rs.getString("order_no"), rs.getLong("user_id"), rs.getLong("vehicle_id"),
+                rs.getObject("start_date", LocalDate.class), rs.getObject("end_date", LocalDate.class),
+                startAt == null ? null : startAt.toInstant(), endAt == null ? null : endAt.toInstant(),
+                rs.getInt("order_version"), OrderStatus.valueOf(rs.getString("status")), rs.getString("process_id"),
+                rs.getString("model"), rs.getBigDecimal("rent_amount"), rs.getBigDecimal("overdue_amount"),
+                rs.getString("quote_snapshot"), rs.getLong("pickup_store_id"), rs.getLong("return_store_id"),
+                rs.getBigDecimal("relocation_fee"));
     }
 
     long vehicleId(long id) {
@@ -76,7 +97,7 @@ public class OrderStore {
             statement.param("branch", branch).param("owner", owner).param("status", status == null ? null : status.name())
                     .param("number", number == null || number.isBlank() ? null : number.strip());
         }
-        return new Page<>(query.query(Row.class).list().stream().map(row -> view(row, false)).toList(),
+        return new Page<>(query.query(OrderStore::row).list().stream().map(row -> view(row, false)).toList(),
                 page, size, count.query(Long.class).single());
     }
 
@@ -112,7 +133,10 @@ public class OrderStore {
         }
         try {
             return new Order(Long.toString(row.id()), row.orderNo(), Long.toString(row.vehicleId()), row.model(),
-                    row.startDate(), row.endDate(), row.status(), row.rentAmount().add(row.relocationFee()).toPlainString(),
+                    row.startDate(), row.endDate(),
+                    row.startAt() == null ? null : OffsetDateTime.ofInstant(row.startAt(), BEIJING),
+                    row.endAt() == null ? null : OffsetDateTime.ofInstant(row.endAt(), BEIJING),
+                    row.orderVersion(), row.status(), row.rentAmount().add(row.relocationFee()).toPlainString(),
                     json.readValue(row.quoteSnapshot(), Quote.class),
                     row.overdueAmount() == null ? null : row.overdueAmount().toPlainString(),
                     paid == null ? null : paid.paidAmount(), paid, receipts, reason, row.pickupStoreId(),

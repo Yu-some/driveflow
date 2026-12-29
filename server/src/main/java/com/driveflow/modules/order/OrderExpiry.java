@@ -41,10 +41,14 @@ public class OrderExpiry {
 
     void scan(Long owner, Long id) {
         var ids = db.sql("""
-                SELECT id FROM rental_order WHERE status IN ('PENDING','APPROVED') AND start_date < :today
+                SELECT id FROM rental_order WHERE status IN ('PENDING','APPROVED')
+                AND ((start_at IS NULL AND start_date < :today)
+                  OR (start_at IS NOT NULL AND :now >= LEAST(DATE_ADD(start_at, INTERVAL 2 HOUR), end_at)))
                 AND (:owner IS NULL OR user_id=:owner) AND (:id IS NULL OR id=:id)
                 ORDER BY id
-                """).param("today", availability.today()).param("owner", owner).param("id", id)
+                """).param("today", availability.today())
+                .param("now", java.sql.Timestamp.from(availability.now()))
+                .param("owner", owner).param("id", id)
                 .query(Long.class).list();
         expireEach(ids, "rental order", orders::expire);
     }

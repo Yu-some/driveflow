@@ -14,7 +14,12 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.DayOfWeek;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.*;
 
 import static org.springframework.http.HttpStatus.BAD_REQUEST;
@@ -101,6 +106,24 @@ public class BookingPricing {
         var version = latest(true);
         Plan plan = planVersionId == null ? null : plan(planVersionId);
         return new Priced(version.id(), calculate(vehicle, start, end, rate(version), plan, current, target, amount));
+    }
+
+    /**
+     * T16/T19 时分订单试算入口：与自然日订单并存，互不影响。
+     * A 在时分下单时以 startAt/endAt 调用；旧自然日 route 继续走原算法和原指纹。
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Priced routeAt(Vehicle vehicle, OffsetDateTime startAt, OffsetDateTime endAt,
+                          Long pickup, Long destination, Long planVersionId) {
+        if (!"LISTED".equals(vehicle.status())) throw new ResponseStatusException(CONFLICT, "VEHICLE_UNAVAILABLE");
+        long current = location(vehicle.id());
+        if (pickup != null && current != pickup) throw new ResponseStatusException(CONFLICT, "VEHICLE_UNAVAILABLE");
+        long target = destination == null ? current : destination;
+        BigDecimal amount = fee(current, target);
+        var version = latest(true);
+        Plan plan = planVersionId == null ? null : plan(planVersionId);
+        return new Priced(version.id(), calculateTimed(vehicle, startAt.toInstant(), endAt.toInstant(),
+                rate(version), plan, current, target, amount));
     }
 
     /** 车辆列表使用的批量估价，不锁车也不占位。 */
@@ -253,5 +276,105 @@ public class BookingPricing {
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    private static final ZoneId BEIJING = ZoneId.of("Asia/Shanghai");
+
+    /**
+     * T16 时分算法（参数由 B 的计价版本维护）：
+     * 每满 24 小时计一日，按该 24 小时段起点的北京星期取日价；完整日数决定长租档位，折扣仅作用于完整日租金。
+     * 尾段不足 24 小时按每开始一小时收 hourRate，最高为该段日价。保障按每开始 24 小时计一天；
+     * 整备费每个时分订单收一次；异地费只收一次。分项合计恒等于应付金额。
+     */
+    static Quote calculateTimed(Vehicle vehicle, Instant start, Instant end, Rate rate, Plan plan,
+                                long pickup, long destination, BigDecimal relocation) {
+        long totalMinutes = Duration.between(start, end).toMinutes();
+        if (totalMinutes < 30 || totalMinutes > 90L * 24 * 60 || totalMinutes % 30 != 0) {
+            throw new ResponseStatusException(BAD_REQUEST, "INVALID_TIME_RANGE");
+        }
+        BigDecimal weekday = vehicle.dailyPrice().setScale(2, RoundingMode.HALF_UP);
+        BigDecimal weekend = weekday.multiply(rate.weekendRate()).setScale(2, RoundingMode.HALF_UP);
+        long fullDays = totalMinutes / (24 * 60);
+        long tailMinutes = totalMinutes % (24 * 60);
+
+        List<String> amounts = new ArrayList<>();
+        int weekdayDays = 0;
+        int weekendDays = 0;
+        for (long i = 0; i < fullDays; i++) {
+            ZonedDateTime blockStart = start.plus(Duration.ofDays(i)).atZone(BEIJING);
+            if (blockStart.getDayOfWeek() == DayOfWeek.SATURDAY || blockStart.getDayOfWeek() == DayOfWeek.SUNDAY) {
+                weekendDays++;
+                amounts.add(weekend.toPlainString());
+            } else {
+                weekdayDays++;
+                amounts.add(weekday.toPlainString());
+            }
+        }
+        int days = (int) fullDays;
+        Tier tier = Arrays.stream(rate.tiers()).filter(t -> t.minDays() <= days)
+                .max(Comparator.comparingInt(Tier::minDays)).orElse(new Tier(0, BigDecimal.ONE));
+        BigDecimal subtotal = weekday.multiply(BigDecimal.valueOf(weekdayDays))
+                .add(weekend.multiply(BigDecimal.valueOf(weekendDays))).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal rent = subtotal.multiply(tier.rate()).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal discount = subtotal.subtract(rent);
+
+        long tailHours = tailMinutes == 0 ? 0 : (tailMinutes + 59) / 60; // 每开始一小时
+        BigDecimal tailAmount = BigDecimal.ZERO.setScale(2);
+        if (tailHours > 0) {
+            ZonedDateTime tailStart = start.plus(Duration.ofDays(fullDays)).atZone(BEIJING);
+            boolean tailWeekend = tailStart.getDayOfWeek() == DayOfWeek.SATURDAY
+                    || tailStart.getDayOfWeek() == DayOfWeek.SUNDAY;
+            BigDecimal cap = tailWeekend ? weekend : weekday;
+            tailAmount = rate.hourRate().multiply(BigDecimal.valueOf(tailHours)).setScale(2, RoundingMode.HALF_UP);
+            if (tailAmount.compareTo(cap) > 0) tailAmount = cap;
+        }
+
+        // 保障按每开始 24 小时计一天：不足一日按一日，尾段存在时再加一天。
+        long protectionUnits = fullDays + (tailMinutes > 0 ? 1 : 0);
+        BigDecimal protection = plan == null ? BigDecimal.ZERO.setScale(2)
+                : plan.dailyFee().multiply(BigDecimal.valueOf(protectionUnits)).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal prepFee = (rate.prepFee() == null ? BigDecimal.ZERO : rate.prepFee())
+                .setScale(2, RoundingMode.HALF_UP);
+        BigDecimal payable = rent.add(tailAmount).add(protection).add(prepFee).add(relocation)
+                .setScale(2, RoundingMode.HALF_UP);
+
+        List<Item> items = new ArrayList<>();
+        if (weekdayDays > 0) {
+            items.add(new Item("DAY_RENT", "工作日日租", String.valueOf(weekdayDays), weekday.toPlainString(),
+                    weekday.multiply(BigDecimal.valueOf(weekdayDays)).toPlainString()));
+        }
+        if (weekendDays > 0) {
+            items.add(new Item("WEEKEND_RENT", "周末日租（系数 " + rate.weekendRate().toPlainString() + "）",
+                    String.valueOf(weekendDays), weekend.toPlainString(),
+                    weekend.multiply(BigDecimal.valueOf(weekendDays)).toPlainString()));
+        }
+        if (discount.signum() > 0) {
+            String fold = tier.rate().multiply(BigDecimal.TEN).stripTrailingZeros().toPlainString();
+            items.add(new Item("TIER_DISCOUNT", "长租优惠（满 " + tier.minDays() + " 天 " + fold + " 折）", "1",
+                    "-" + discount.toPlainString(), "-" + discount.toPlainString()));
+        }
+        if (tailHours > 0) {
+            items.add(new Item("TAIL_HOURS", "尾段小时费", String.valueOf(tailHours),
+                    rate.hourRate().toPlainString(), tailAmount.toPlainString()));
+        }
+        if (plan != null) {
+            items.add(new Item("PROTECTION", "保障 · " + plan.name(), String.valueOf(protectionUnits),
+                    plan.dailyFee().toPlainString(), protection.toPlainString()));
+        }
+        if (prepFee.signum() > 0) {
+            items.add(new Item("PREP_FEE", "整备费", "1", prepFee.toPlainString(), prepFee.toPlainString()));
+        }
+        if (relocation.signum() > 0) {
+            items.add(new Item("RELOCATION", "异地还车费", "1", relocation.toPlainString(), relocation.toPlainString()));
+        }
+
+        String material = List.of(vehicle.id(), start, end, vehicle.dailyPrice(), rate.versionNo(), amounts,
+                tier.minDays(), tier.rate(), pickup, destination, relocation, plan == null ? 0L : plan.id(), items,
+                payable, rate.hourRate(), rate.prepFee(), rate.prepMinutes(), rate.graceMinutes()).toString();
+        return new Quote(String.valueOf(rate.versionNo()), fingerprint(material), amounts, subtotal.toPlainString(),
+                discount.toPlainString(), payable.toPlainString(), vehicle.dailyPrice().toPlainString(),
+                tier.minDays(), tier.rate().toPlainString(), pickup, destination, relocation.toPlainString(),
+                items, payable.toPlainString(), null,
+                plan == null ? null : plan.id(), plan == null ? null : plan.name(), plan == null ? null : plan.terms());
     }
 }
