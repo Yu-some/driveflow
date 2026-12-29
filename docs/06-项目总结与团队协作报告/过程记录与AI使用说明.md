@@ -139,3 +139,5 @@ Codex 辅助复现到期单笔故障、调整调度锁顺序、补充并发和�
 用户要求继续 C 的租车升级工作。AI 在 `feat/1-c-service-workbench` 上补 C5 前端，并新增本人评价只读接口 `GET /me/reviews`（仅 USER 本人，按 id 倒序；补充本人可见、他人列表为空、门店账号 403 的断言）。会员中心页 `/portal/member` 含积分明细、我的收藏、订单评价、我的券包；`PortalHome` 收藏由 `sessionStorage` 改为后端 `/me/favorites` 同步；订单详情对已结算本人订单接入 `OrderReviewPanel`；预订页展示公开车辆评价分页；个人资料页与布局菜单加入口。券包只展示「待 B 的优惠规则与券资格接口对接」说明，没有伪造优惠券，也没有实现领券、核销。
 
 自动验证：`vue-tsc --noEmit`、`eslint src --max-warnings 0`、Vite production build 退出 0；`MultistoreAccessIntegrationTest` 6 项通过；隔离 `driveflow_test` 上全量 MySQL 共 18 个测试类 89 项通过，0 失败/错误/跳过。Vite 构建在收紧的沙箱中曾因 esbuild 子进程 `spawn EPERM` 失败，放宽本次构建权限后完成；未做浏览器人工验收，未取得 B 的优惠券接口。
+
+PR 提示与最新 main 有三处冲突（C 实施记录、`OrderDetail.vue`、`BookingView.vue`）。AI 合并 `origin/main`（a4e44a7）时，保留本轮最新实施记录；`OrderDetail.vue` 同时保留 C5 的 `OrderReviewPanel` 与 A 的 `OrderChangePanel`；`BookingView.vue` 同时保留 A 的分时 payload 与 C5 的评价区。合并后前端类型检查、Lint 和生产构建再次通过，隔离 MySQL 全量 20 个测试类 112 项通过（0 失败/错误/跳过）。
