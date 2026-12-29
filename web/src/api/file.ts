@@ -1,6 +1,6 @@
 import { ApiError, request, sessionToken } from './client'
 
-export type FileScope = 'VEHICLE' | 'HANDOVER'
+export type FileScope = 'VEHICLE' | 'HANDOVER' | 'SERVICE_REQUEST'
 export interface UploadedFile { id: string }
 
 export async function uploadImage(file: File, scope: FileScope) {
@@ -8,6 +8,14 @@ export async function uploadImage(file: File, scope: FileScope) {
   form.append('scope', scope)
   form.append('file', file)
   return request<UploadedFile>('/files', { method: 'POST', body: form })
+}
+
+/** 普通用户上传自己的自助交接凭证或服务工单照片（私有，按订单授权回读）。 */
+export async function uploadUserImage(file: File, scope: 'HANDOVER' | 'SERVICE_REQUEST') {
+  const form = new FormData()
+  form.append('scope', scope)
+  form.append('file', file)
+  return request<UploadedFile>('/me/files', { method: 'POST', body: form })
 }
 
 export function publicFileUrl(id: string) {
@@ -32,7 +40,7 @@ export function uploadError(error: unknown) {
     FILE_TOO_LARGE: '图片不能超过 5 MiB。',
     INVALID_SCOPE: '文件用途不正确，请重新选择。',
     UNAUTHORIZED: '登录已过期，请重新登录后再上传。',
-    FORBIDDEN: '只有门店管理员可以上传图片。',
+    FORBIDDEN: '当前账号不能上传这类图片。',
   }
   return messages[error.code] || error.message
 }

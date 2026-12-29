@@ -304,6 +304,29 @@ public class OrderDocuments {
                                   Long evidenceFileId, Long handoverId, Long serviceRequestId, Long operatorId,
                                   Long reviewerId, String createdAt, String decidedAt) {}
 
+    public record HandoverOption(long id, String kind, Instant occurredAt, int mileageKm, String condition) {}
+    public record ServiceRequestOption(long id, String type, String status, String description, Instant createdAt) {}
+    public record AfterRentalTargets(List<HandoverOption> handovers, List<ServiceRequestOption> serviceRequests) {}
+
+    @GetMapping("/admin/orders/{id}/after-rental-targets")
+    public ApiResponse<AfterRentalTargets> afterRentalTargets(@AuthenticationPrincipal UserView actor,
+                                                              @PathVariable long id) {
+        requireAdmin(actor);
+        Row row = orders.requireVisible(id, actor, true);
+        actor.requireStore(row.returnStoreId());
+        List<HandoverOption> handovers = db.sql("""
+                SELECT id,kind,occurred_at,mileage_km,condition_note FROM handover WHERE order_id=? ORDER BY id
+                """).param(id).query((rs, n) -> new HandoverOption(rs.getLong("id"), rs.getString("kind"),
+                rs.getTimestamp("occurred_at").toInstant(), rs.getInt("mileage_km"),
+                rs.getString("condition_note"))).list();
+        List<ServiceRequestOption> serviceRequests = db.sql("""
+                SELECT id,type,status,description,created_at FROM service_request WHERE order_id=? ORDER BY id
+                """).param(id).query((rs, n) -> new ServiceRequestOption(rs.getLong("id"), rs.getString("type"),
+                rs.getString("status"), rs.getString("description"),
+                rs.getTimestamp("created_at").toInstant())).list();
+        return ApiResponse.ok(new AfterRentalTargets(handovers, serviceRequests));
+    }
+
     @PostMapping("/admin/orders/{id}/after-rental-cases")
     @ResponseStatus(CREATED)
     public ApiResponse<AfterRentalView> openCase(@AuthenticationPrincipal UserView actor, @PathVariable long id,

@@ -167,3 +167,9 @@ PR #47 随后被合入 main，B 的 PR #50 也合入（main 到 `2c6e389`）。�
 Codex 以 `main e5d19c2` 为基线接入分时日历、免押报价、支付与取消并发保护、订单变更失败回滚、续租资格校验和换车候选。订单用券在本地初版使用 V16，合并时因主分支 V16 已用于提醒而改用 A 预留的 V18，保留成交抵扣，取消前的已占用券按状态返还，结算时核销。
 
 合并前的本地初版在隔离 MySQL 8.4 空库应用 V1–V16。`mvn verify` 的 150 项测试通过，零失败、错误和跳过。前端 `npm run lint` 和 `npm run build` 通过，构建包含 TypeScript 检查。以上为本地自动验证，学生浏览器走查和非作者评审待登记。
+
+## 2026-12-29 夜 自助取还与工单照片缺口
+
+用户给出评审截图，指出：订单级取车指引缺失（门店不能为某单填写具体车位并在付款后向本人开放）、自助还车表单缺停车位输入、工单缺照片上传和还车后未结工单回查入口、租后事项页面未接入工单/交接凭证选择。AI 从最新 main（`ba2ae69`）建 `feat/c-self-service-guide-workorder`，完成 V26 `order_pickup_guide`、`service_request_photo` 与 `SERVICE_REQUEST` 文件用途，`OrderPickupGuides` 读写接口，`/me/files` 用户私有上传与按订单/工单授权回读，服务工单 `photoIds` 校验和前端预览，`TripController`/`TripView` 的还车后只读回查，自助还车停车位输入，`after-rental-targets` 选项接口和租后事项表单下拉；同时修正原 USER 调 `/files` 上传自助交接照片的权限问题。验证：空库 Flyway 18 个迁移到 v26，全量 **154 项通过，0 失败/错误/跳过**；`MultistoreAccessIntegrationTest` 9 项通过；前端 typecheck、ESLint、Vite build 通过。未做浏览器人工验收。
+
+PR 冲突处理：main 在 PR #59/#60 后推进到 `392a502`，与 `web/src/api/order.ts` 的错误文案冲突。合并解决保留双方文案（C 的取车指引错误 + D 的结算差额错误）；同时发现 D 的合并把 C 的 `V25__order_reminders.sql` 回退重命名为 `V16__order_reminders.sql`，与迁移号段表不符，已在合并解决时恢复 V25。合并后空库 18 个迁移到 v26，全量 **155 项通过**，前端 typecheck、ESLint、Vite build 通过。
