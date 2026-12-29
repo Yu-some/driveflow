@@ -9,6 +9,7 @@ import com.driveflow.modules.user.entity.Account.UserView;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -19,18 +20,23 @@ import java.time.format.DateTimeFormatter;
 import java.util.Map;
 import java.util.UUID;
 
+import static org.springframework.http.HttpStatus.CONFLICT;
+
 /** 一次性确认入账：按冻结租金与补收生成唯一结算单，重复确认只返回原凭证。 */
 @Service
 public class SettlementService {
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("yyyyMMdd");
 
     private final OrderService orders;
+    private final PaymentService payments;
     private final IdempotencyService retries;
     private final JdbcClient db;
     private final Clock clock;
 
-    public SettlementService(OrderService orders, IdempotencyService retries, JdbcClient db, Clock clock) {
+    public SettlementService(OrderService orders, PaymentService payments, IdempotencyService retries,
+                             JdbcClient db, Clock clock) {
         this.orders = orders;
+        this.payments = payments;
         this.retries = retries;
         this.db = db;
         this.clock = clock;
@@ -43,6 +49,10 @@ public class SettlementService {
         return retries.execute(actorId, route, key, Map.of(), Order.class, () -> {
             Row row = orders.lockForHandover(id, actor);
             row.status().requireNext(OrderStatus.SETTLED);
+            // 走过收银台的订单必须差额结清才能确认唯一结算单；没有任何流水的旧单保持原口径。
+            if (payments.hasEntries(id) && payments.netPaid(id).compareTo(PaymentService.payable(row)) < 0) {
+                throw new ResponseStatusException(CONFLICT, "BALANCE_UNPAID");
+            }
             BigDecimal overdue = row.overdueAmount() == null ? BigDecimal.ZERO : row.overdueAmount();
             BigDecimal paid = settledPaid(row.rentAmount().add(row.relocationFee()), overdue);
             BigDecimal original = db.sql("""
@@ -56,6 +66,7 @@ public class SettlementService {
                     row.relocationFee(), row.relocationFee().subtract(original)).update();
             orders.fulfill(id, actor, OrderStatus.SETTLED, null,
                     Map.of("orderNo", row.orderNo(), "receiptNo", receiptNo));
+            payments.releaseOnSettled(row, actorId);
             return orders.detail(id, actor, true);
         });
     }

@@ -15,6 +15,7 @@ import ReturnBooking from './ReturnBooking.vue'
 import { useSession } from '../stores/session'
 import { useStores } from '../api/stores'
 import ApprovalFlow from './ApprovalFlow.vue'
+import PaymentDesk from './PaymentDesk.vue'
 
 const branch = useSession().user?.storeId
 const { name } = useStores()
@@ -311,6 +312,8 @@ async function submit() {
           <b>{{ money(order.settlement.paidAmount) }}</b>
         </div>
       </section>
+
+      <PaymentDesk :id="props.id" :admin="admin" :status="order.status" @updated="emit('updated')" />
 
       <section v-if="order.receipts?.length" class="panel receipts">
         <h3><DriveIcon name="order" />交接凭证</h3>

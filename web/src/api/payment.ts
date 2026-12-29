@@ -1,0 +1,44 @@
+import { request } from './client'
+
+export interface Entry {
+  id: number
+  businessKey: string
+  kind: string
+  amount: string
+  status: string
+  sourceEntryId?: number | null
+  billNo?: string | null
+  failureReason?: string | null
+  createdAt: string
+  succeededAt?: string | null
+}
+
+export interface Ledger {
+  orderId: string
+  orderNo: string
+  status: string
+  billNo?: string | null
+  payable: string
+  netPaid: string
+  due: string
+  refundable: string
+  depositStatus: string
+  depositAmount: string
+  entries: Entry[]
+  asOf: string
+}
+
+export function ledger(orderId: string, admin: boolean) {
+  return request<Ledger>((admin ? '/admin' : '') + '/orders/' + orderId + '/ledger')
+}
+
+export function pay(orderId: string, kind: 'INITIAL' | 'BALANCE', simulateFailure = false) {
+  return request<Ledger>('/orders/' + orderId + '/payments', {
+    method: 'POST',
+    body: JSON.stringify({ kind, simulateFailure }),
+  })
+}
+
+export function retry(orderId: string, entryId: number) {
+  return request<Ledger>('/admin/orders/' + orderId + '/ledger/' + entryId + '/retry', { method: 'POST' })
+}

@@ -11,6 +11,8 @@ import com.driveflow.modules.order.OrderData.Booking;
 import com.driveflow.modules.order.OrderData.Decision;
 import com.driveflow.modules.order.OrderData.Review;
 import com.driveflow.modules.order.OrderService;
+import com.driveflow.modules.settlement.PaymentService;
+import com.driveflow.modules.settlement.PaymentData.Pay;
 import com.driveflow.modules.settlement.SettlementService;
 import com.driveflow.modules.statistics.StatisticsService;
 import com.driveflow.modules.statistics.StatisticsService.StoreStat;
@@ -75,6 +77,7 @@ class DModuleIntegrationTest {
     @Autowired ReturnAppointments returns;
     @Autowired HandoverService handovers;
     @Autowired SettlementService settlements;
+    @Autowired PaymentService payments;
     @Autowired StatisticsService statistics;
     @Autowired FileStorageService files;
     @Autowired SessionService sessions;
@@ -150,6 +153,8 @@ class DModuleIntegrationTest {
         db.update("DELETE h FROM handover h WHERE h.order_id IN (SELECT id FROM rental_order WHERE vehicle_id=?)", car);
         db.update("DELETE s FROM settlement s WHERE s.order_id IN (SELECT id FROM rental_order WHERE vehicle_id=?)", car);
         db.update("DELETE e FROM order_event e JOIN rental_order o ON e.order_id=o.id WHERE o.vehicle_id=?", car);
+        db.update("UPDATE payment_entry p JOIN rental_order o ON p.order_id=o.id SET p.source_entry_id=NULL WHERE o.vehicle_id=?", car);
+        db.update("DELETE p FROM payment_entry p JOIN rental_order o ON p.order_id=o.id WHERE o.vehicle_id=?", car);
         db.update("DELETE FROM return_appointment WHERE order_id IN (SELECT id FROM rental_order WHERE vehicle_id=?)", car);
         db.update("DELETE FROM vehicle_transfer WHERE vehicle_id=?", car);
         db.update("DELETE FROM vehicle_status_history WHERE vehicle_id=?", car);
@@ -176,6 +181,110 @@ class DModuleIntegrationTest {
 
     private long rent(long target) {
         return rent(1L, target);
+    }
+
+    // 只下单并审批通过，保留收银台阶段，便于覆盖 T18 的首付、退款与押金分支。
+    private long bookOnly() {
+        long id = Long.parseLong(orders.book(driver, UUID.randomUUID(), booking).id());
+        orders.decide(id, admin, UUID.randomUUID(), new Review(Decision.APPROVE, null));
+        return id;
+    }
+
+    @Test
+    void cashierChargesOnceAndFreezesDepositWithoutCountingRevenue() {
+        long id = bookOnly();
+        var first = payments.pay(driver, id, new Pay("INITIAL", false));
+        assertEquals("FROZEN", first.depositStatus());
+        assertEquals(first.payable(), first.netPaid());
+        assertEquals("0.00", first.due());
+        assertEquals(2, first.entries().size());
+
+        // 同一业务动作重复提交复用流水，不产生第二笔收款。
+        assertEquals(2, payments.pay(driver, id, new Pay("INITIAL", false)).entries().size());
+        assertEquals(2, count("payment_entry WHERE order_id=? AND status='SUCCESS'", id));
+        // 预收款与押金冻结都不结算，营收仍为零。
+        assertEquals(0, count("settlement WHERE order_id=?", id));
+        // 已归还之外的终态（如取消、过期）不得再付款。
+        db.update("UPDATE rental_order SET status='CANCELLED' WHERE id=?", id);
+        assertThrows(ResponseStatusException.class, () -> payments.pay(driver, id, new Pay("INITIAL", false)));
+        // 未定义的付款类型不落账。
+        assertThrows(ResponseStatusException.class, () -> payments.pay(driver, id, new Pay("UNKNOWN", false)));
+    }
+
+    @Test
+    void failedPaymentLeavesNoReceiptAndClosedOrderRefundsWithRelease() {
+        long id = bookOnly();
+        var failed = payments.pay(driver, id, new Pay("INITIAL", true));
+        assertEquals("0.00", failed.netPaid());
+        assertEquals("NONE", failed.depositStatus());
+        assertEquals(1, failed.entries().size());
+        assertEquals("FAILED", failed.entries().get(0).status());
+
+        // 取车截止前重试，复用原流水并改为成功，同时补齐押金冻结。
+        var ok = payments.pay(driver, id, new Pay("INITIAL", false));
+        assertEquals(failed.entries().get(0).id(), ok.entries().get(0).id());
+        assertEquals("SUCCESS", ok.entries().get(0).status());
+        assertEquals("FROZEN", ok.depositStatus());
+
+        // 交车前取消：按净已付退款并解冻，营收为零。
+        payments.refundOnClosed(id, Long.parseLong(admin.id()));
+        var closed = payments.ledger(driver, id);
+        assertEquals("0.00", closed.netPaid());
+        assertEquals("RELEASED", closed.depositStatus());
+        assertEquals(0, count("settlement WHERE order_id=?", id));
+
+        // 退款失败留待处理流水，按原流水重试后净已付仍为零。
+        db.update("UPDATE payment_entry SET status='FAILED',succeeded_at=NULL WHERE order_id=? AND kind='REFUND'", id);
+        long refundId = db.queryForObject("SELECT id FROM payment_entry WHERE order_id=? AND kind='REFUND'", Long.class, id);
+        var retried = payments.retry(admin, id, refundId);
+        assertTrue(retried.entries().stream().anyMatch(e -> e.id() == refundId && "SUCCESS".equals(e.status())));
+        assertEquals("0.00", retried.netPaid());
+    }
+
+    @Test
+    void cashierEndpointsExposeTheLedgerOverHttp() throws Exception {
+        long id = bookOnly();
+        var renter = authentication(new UsernamePasswordAuthenticationToken(
+                driver, null, List.of(new SimpleGrantedAuthority("ROLE_USER"))));
+        http.perform(post("/api/v1/orders/" + id + "/payments").with(renter)
+                        .contentType("application/json").content("{\"kind\":\"INITIAL\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.depositStatus").value("FROZEN"))
+                .andExpect(jsonPath("$.data.due").value("0.00"));
+        http.perform(get("/api/v1/orders/" + id + "/ledger").with(renter))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.entries.length()").value(2));
+        var headquarters = authentication(new UsernamePasswordAuthenticationToken(
+                admin, null, List.of(new SimpleGrantedAuthority("ROLE_ADMIN"))));
+        http.perform(get("/api/v1/admin/orders/" + id + "/ledger").with(headquarters))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.netPaid").value(payments.ledger(admin, id).netPaid()));
+        // 非退款、解冻流水不可重试。
+        long payEntry = db.queryForObject("SELECT id FROM payment_entry WHERE order_id=? AND kind='PAY'", Long.class, id);
+        http.perform(post("/api/v1/admin/orders/" + id + "/ledger/" + payEntry + "/retry").with(headquarters))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void settlementWaitsForBalanceThenReleasesTheDeposit() {
+        long id = bookOnly();
+        payments.pay(driver, id, new Pay("INITIAL", false));
+        handovers.checkout(admin, id, UUID.randomUUID(), new HandoverInput(100, "正常", List.of()));
+        doReturn(booking.endDate().plusDays(1)).when(calendar).today();
+        handovers.returnCar(admin, id, UUID.randomUUID(), new HandoverInput(300, "正常", List.of()));
+
+        // 晚还一天按基础日租补收 300，未补款前不得确认结算单。
+        assertEquals("300.00", payments.ledger(driver, id).due());
+        var blocked = assertThrows(ResponseStatusException.class,
+                () -> settlements.settle(admin, id, UUID.randomUUID()));
+        assertEquals("BALANCE_UNPAID", blocked.getReason());
+
+        var topped = payments.pay(driver, id, new Pay("BALANCE", false));
+        assertEquals("0.00", topped.due());
+        var settled = settlements.settle(admin, id, UUID.randomUUID());
+        assertEquals(SETTLED, settled.status());
+        assertEquals(topped.payable(), settled.paidAmount());
+        assertEquals("RELEASED", payments.ledger(driver, id).depositStatus());
     }
 
     // 车辆可租性按「当前所在门店」判定，连续下单时取车门店需跟随上一单的还车门店。
