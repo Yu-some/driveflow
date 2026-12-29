@@ -272,6 +272,10 @@ class DModuleIntegrationTest {
                 "ELIGIBLE", true, true, "C1", booking.endDate().plusYears(1)))
                 .when(licenses).eligibility(org.mockito.ArgumentMatchers.anyLong(),
                         org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString());
+        // 免押资格生效后真实下单会按当前用户返回 deposit=500，必须用同一用户重新试算后的指纹提交。
+        var freeQuote = orders.quote(new com.driveflow.modules.order.OrderData.Dates(
+                booking.vehicleId(), booking.startDate(), booking.endDate()), Long.valueOf(driver.id()));
+        booking = new Booking(booking.vehicleId(), booking.startDate(), booking.endDate(), freeQuote.quoteFingerprint());
         long id = bookOnly();
         var ledger = payments.pay(driver, id, new Pay("INITIAL", false));
         assertEquals("FROZEN", ledger.depositStatus());

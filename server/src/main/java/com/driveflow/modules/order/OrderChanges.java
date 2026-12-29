@@ -263,7 +263,7 @@ public class OrderChanges {
         Quote old = readQuote(row);
         Long planId = t.planVersionId() != null ? t.planVersionId() : old.protectionPlanId();
         var vehicle = pricing.lockVehicle(row.vehicleId());
-        Priced priced = pricing.routeAt(vehicle, t.startAt(), t.endAt(), row.pickupStoreId(), dest, planId);
+        Priced priced = pricing.routeAt(vehicle, t.startAt(), t.endAt(), row.pickupStoreId(), dest, planId, row.userId());
         Quote nq = priced.quote();
         BigDecimal oldPayable = row.rentAmount().add(row.relocationFee());
         BigDecimal total = new BigDecimal(nq.total()).setScale(2, RoundingMode.HALF_UP);
@@ -337,7 +337,7 @@ public class OrderChanges {
         OffsetDateTime startAt = OffsetDateTime.ofInstant(row.startAt(), ZONE);
         OffsetDateTime endAt = OffsetDateTime.ofInstant(row.endAt(), ZONE);
         Priced priced = pricing.routeAt(nv, startAt, endAt, row.pickupStoreId(), row.returnStoreId(),
-                old.protectionPlanId());
+                old.protectionPlanId(), row.userId());
         Quote nq = priced.quote();
         BigDecimal oldPayable = row.rentAmount().add(row.relocationFee());
         BigDecimal total = new BigDecimal(nq.total()).setScale(2, RoundingMode.HALF_UP);

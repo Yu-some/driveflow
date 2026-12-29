@@ -57,8 +57,18 @@ public class PromotionPricing {
 
     /** 只应用用户选中的套餐；未选或编码无效时不改价。 */
     public Quote applyPackage(Quote base, String packageCode) {
-        if (packageCode == null || packageCode.isBlank()) return base;
-        return apply(base, activePackages(), List.of(), packageCode, List.of(), null, now());
+        return apply(base, packageCode, List.of(), null);
+    }
+
+    /**
+     * 供试算入口一次应用套餐与一张优惠券：无套餐且无券时原样返回，不改变原报价指纹；
+     * eligibleCouponCodes 必须来自 C 的 CouponWalletService（本人 AVAILABLE 且有效的券码）。
+     */
+    public Quote apply(Quote base, String packageCode, Collection<String> eligibleCouponCodes, String couponCode) {
+        boolean noPackage = packageCode == null || packageCode.isBlank();
+        boolean noCoupon = couponCode == null || couponCode.isBlank();
+        if (noPackage && noCoupon) return base;
+        return apply(base, activePackages(), activeCoupons(), packageCode, eligibleCouponCodes, couponCode, now());
     }
 
     /**
