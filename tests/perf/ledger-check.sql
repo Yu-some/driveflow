@@ -21,12 +21,20 @@ SELECT (SELECT COUNT(*) FROM rental_order WHERE order_no LIKE 'LDG%') AS 订单�
          WHERE o.order_no LIKE 'LDG%') AS 不同凭证号,
        (SELECT COUNT(*) FROM settlement s JOIN rental_order o ON o.id = s.order_id
          WHERE o.order_no LIKE 'LDG%') AS 凭证数,
+       (SELECT COUNT(DISTINCT s.order_id) FROM settlement s JOIN rental_order o ON o.id = s.order_id
+         WHERE o.order_no LIKE 'LDG%') AS 有凭证的订单数,
        (SELECT COUNT(*) FROM return_appointment a JOIN rental_order o ON o.id = a.order_id
-         WHERE o.order_no LIKE 'LDG%' AND a.status = 'COMPLETED') AS 已完成还车预约;
+         WHERE o.order_no LIKE 'LDG%' AND a.status = 'COMPLETED') AS 已完成还车预约,
+       (SELECT COUNT(DISTINCT a.order_id) FROM return_appointment a JOIN rental_order o ON o.id = a.order_id
+         WHERE o.order_no LIKE 'LDG%' AND a.status = 'COMPLETED') AS 有完成预约的订单数;
+-- 判读：订单数 = 凭证数 = 有凭证的订单数，且不同凭证号 = 订单数，才能推出每单恰一张凭证；
+--       订单数 = 已完成还车预约数 = 有完成预约的订单数，才能推出每单恰一条完成预约。
 
 -- 三、与经营统计接口对账用的区间收入（接口 GET /api/v1/admin/statistics/stores 应返回同一合计）。
+-- API 的 LocalDate 是北京营业日；paid_at 按 UTC 字面值存。2024-01-01~2024-06-30 北京日
+-- 对应 UTC [2023-12-31 16:00, 2024-06-30 16:00)。末日整天都应计入。
 SELECT COALESCE(SUM(s.paid_amount),0) AS 区间已收款合计,
        COUNT(*) AS 区间结算单数
   FROM settlement s JOIN rental_order o ON o.id = s.order_id
  WHERE o.order_no LIKE 'LDG%'
-   AND s.paid_at >= '2024-01-01 00:00:00' AND s.paid_at < '2024-06-30 00:00:00';
+   AND s.paid_at >= '2023-12-31 16:00:00' AND s.paid_at < '2024-06-30 16:00:00';

@@ -572,5 +572,29 @@ class DModuleIntegrationTest {
         var todayOnly = statistics.storeBoard(LocalDate.now(), LocalDate.now(), null);
         assertTrue(todayOnly.settledTotal() >= 2);
         assertTrue(new BigDecimal(todayOnly.revenueTotal()).compareTo(BigDecimal.ZERO) > 0);
+
+        // 应用以 UTC 时刻写入 DATETIME，统计的 LocalDate 是北京营业日。
+        // 2024-06-30 15:30 UTC = 北京 23:30，仍属于 6 月 30 日；16:30 UTC = 北京 7 月 1 日 00:30。
+        db.update("UPDATE settlement SET paid_at='2024-06-30 15:30:00' WHERE order_id=?", local);
+        db.update("UPDATE handover SET occurred_at='2024-06-30 15:30:00' WHERE order_id=? AND kind='OUT'", local);
+        var june30 = LocalDate.of(2024, 6, 30);
+        var beforeMidnight = statistics.stats(june30, june30);
+        assertEquals("2024-06-30", beforeMidnight.revenueByDay().get(0).date().toString());
+        assertEquals(settledLocal.paidAmount(), beforeMidnight.revenueByDay().get(0).amount());
+        assertTrue(beforeMidnight.popularModels().stream().anyMatch(rank -> rank.model().equals("S7") && rank.count() >= 1));
+        assertEquals(settledLocal.paidAmount(), statistics.storeBoard(june30, june30, 2L).revenueTotal());
+
+        db.update("UPDATE settlement SET paid_at='2024-06-30 16:30:00' WHERE order_id=?", local);
+        db.update("UPDATE handover SET occurred_at='2024-06-30 16:30:00' WHERE order_id=? AND kind='OUT'", local);
+        var afterMidnight = statistics.stats(june30, june30);
+        assertTrue(afterMidnight.revenueByDay().isEmpty(), "北京 7 月 1 日入账不得计入 6 月 30 日");
+        assertTrue(afterMidnight.popularModels().isEmpty(), "北京 7 月 1 日出车不得计入 6 月 30 日排行");
+        assertEquals("0.00", statistics.storeBoard(june30, june30, 2L).revenueTotal());
+        var july1 = LocalDate.of(2024, 7, 1);
+        var nextDay = statistics.stats(july1, july1);
+        assertEquals("2024-07-01", nextDay.revenueByDay().get(0).date().toString());
+        assertEquals(settledLocal.paidAmount(), nextDay.revenueByDay().get(0).amount());
+        assertTrue(nextDay.popularModels().stream().anyMatch(rank -> rank.model().equals("S7") && rank.count() >= 1));
+        assertEquals(settledLocal.paidAmount(), statistics.storeBoard(july1, july1, 2L).revenueTotal());
     }
 }

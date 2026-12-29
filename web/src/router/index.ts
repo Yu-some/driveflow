@@ -43,7 +43,7 @@ router.beforeEach(to => {
   if (to.name === 'login' || to.name === 'register' || to.path === '/') {
     return user.role === 'ADMIN' ? '/admin' : '/portal'
   }
-  if (to.meta.admin && user.storeId && !['/admin','/admin/orders','/admin/vehicles','/admin/stores','/admin/files'].includes(to.path)) return '/admin/stores'
+  if (to.meta.admin && user.storeId && !['/admin','/admin/orders','/admin/vehicles','/admin/stores','/admin/files','/admin/dashboard'].includes(to.path)) return '/admin/stores'
   if (to.meta.admin && user.role !== 'ADMIN') return '/portal'
 })
 

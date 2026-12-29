@@ -8,7 +8,9 @@ import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -23,6 +25,7 @@ import java.util.TreeMap;
 @Service
 public class StatisticsService {
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
+    private static final ZoneOffset UTC = ZoneOffset.UTC;
 
     private final JdbcClient db;
     private final Clock clock;
@@ -66,7 +69,7 @@ public class StatisticsService {
                   FROM settlement s JOIN rental_order o ON o.id = s.order_id
                  WHERE s.paid_at >= :from AND s.paid_at < :to AND (:store IS NULL OR o.return_store_id = :store)
                  GROUP BY o.return_store_id
-                """).param("from", start.atStartOfDay()).param("to", endExclusive.atStartOfDay())
+                """).param("from", utcBoundary(start)).param("to", utcBoundary(endExclusive))
                 .param("store", storeId)
                 .query((rs, n) -> new Settled(rs.getLong("sid"), rs.getBigDecimal("total"),
                         rs.getInt("c"), rs.getInt("moved")))
@@ -108,11 +111,11 @@ public class StatisticsService {
 
     private List<Day> revenueByDay(LocalDate start, LocalDate endExclusive) {
         return db.sql("""
-                SELECT DATE(paid_at) AS day, SUM(paid_amount) AS total
+                SELECT DATE(DATE_ADD(paid_at, INTERVAL 8 HOUR)) AS day, SUM(paid_amount) AS total
                   FROM settlement
                  WHERE paid_at >= ? AND paid_at < ?
-                 GROUP BY DATE(paid_at)
-                """).params(start.atStartOfDay(), endExclusive.atStartOfDay())
+                 GROUP BY DATE(DATE_ADD(paid_at, INTERVAL 8 HOUR))
+                """).params(utcBoundary(start), utcBoundary(endExclusive))
                 .query((rs, n) -> new Day(rs.getDate("day").toLocalDate(),
                         rs.getBigDecimal("total").setScale(2, RoundingMode.HALF_UP).toPlainString()))
                 .list();
@@ -125,8 +128,14 @@ public class StatisticsService {
                  WHERE h.kind = 'OUT' AND h.occurred_at >= ? AND h.occurred_at < ?
                  GROUP BY h.model_snapshot
                  ORDER BY c DESC, h.model_snapshot ASC
-                """).params(start.atStartOfDay(), endExclusive.atStartOfDay())
+                """).params(utcBoundary(start), utcBoundary(endExclusive))
                 .query((rs, n) -> new Rank(rs.getString("model"), rs.getInt("c"))).list();
+    }
+
+    // MySQL DATETIME 按 UTC 时刻存储（连接设置为 UTC）；API 的 LocalDate 是北京营业日。
+    // 转成明确的 UTC 无时区字面值绑定，避免依赖 Connector/J 对带时区参数或 JVM 默认时区的隐式转换。
+    private static LocalDateTime utcBoundary(LocalDate day) {
+        return day.atStartOfDay(ZONE).withZoneSameInstant(UTC).toLocalDateTime();
     }
 
     private int rentingCount() {

@@ -409,4 +409,38 @@ class MultistoreAccessIntegrationTest {
         assertEquals(200, getWith("/api/v1/files/" + wrongStoreUpload, driverToken).getResponse().getStatus());
         assertEquals(200, getWith("/api/v1/files/" + wrongStoreUpload, hqToken).getResponse().getStatus());
     }
+
+    @Test
+    void storeLedgerEndpointUsesAuthenticatedStoreScope() throws Exception {
+        String day = availability.today().toString();
+        String ledger = "/api/v1/admin/statistics/stores?startDate=" + day + "&endDate=" + day;
+        String hqToken = token(headquarters), pickupToken = token(pickup), receiverToken = token(receiver);
+        String unrelatedToken = token(unrelated);
+
+        MvcResult all = getWith(ledger, hqToken);
+        assertEquals(200, all.getResponse().getStatus());
+        JsonNode allData = json.readTree(all.getResponse().getContentAsByteArray()).get("data");
+        List<Long> visible = new ArrayList<>();
+        allData.at("/branches").forEach(branch -> visible.add(branch.get("storeId").asLong()));
+        assertTrue(visible.containsAll(List.of(PICKUP_STORE, RETURN_STORE, UNRELATED_STORE)), visible.toString());
+
+        for (UserView actor : List.of(pickup, receiver, unrelated)) {
+            MvcResult own = getWith(ledger, token(actor));
+            assertEquals(200, own.getResponse().getStatus(), actor.username());
+            JsonNode data = json.readTree(own.getResponse().getContentAsByteArray()).get("data");
+            assertEquals(1, data.at("/branches").size(), actor.username());
+            JsonNode row = data.at("/branches/0");
+            assertEquals(actor.storeId().longValue(), row.get("storeId").asLong());
+            assertEquals(row.get("revenue").asText(), data.get("revenueTotal").asText());
+            assertEquals(row.get("settledCount").asInt(), data.get("settledTotal").asInt());
+            assertEquals(row.get("rentingCount").asInt(), data.get("rentingTotal").asInt());
+            assertEquals(row.get("relocationCount").asInt(), data.get("relocationTotal").asInt());
+        }
+
+        // 原有全公司区间经营统计仍仅总部可调用。
+        String company = "/api/v1/admin/statistics?startDate=" + day + "&endDate=" + day;
+        assertEquals(403, getWith(company, pickupToken).getResponse().getStatus());
+        assertEquals(200, getWith(company, hqToken).getResponse().getStatus());
+        assertEquals(401, http.perform(get(ledger)).andReturn().getResponse().getStatus());
+    }
 }

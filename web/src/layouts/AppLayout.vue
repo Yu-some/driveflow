@@ -24,7 +24,7 @@ const adminLinks = computed(() => [
   ['车辆管理', '/admin/vehicles'], ['计价规则', '/admin/pricing'],
   ['账号管理', '/admin/users'], ['资讯管理', '/admin/news'], ['图片上传', '/admin/files'],
   ['经营大屏', '/admin/dashboard'],
-].filter(([,path]) => !session.user?.storeId || ['/admin','/admin/orders','/admin/vehicles','/admin/stores','/admin/files'].includes(path)))
+].filter(([,path]) => !session.user?.storeId || ['/admin','/admin/orders','/admin/vehicles','/admin/stores','/admin/files','/admin/dashboard'].includes(path)))
 function isActive(path: string) {
   return route.path === path || (path !== '/admin' && route.path.startsWith(path + '/'))
     || (route.path === '/portal/book' && path === '/portal/vehicles')
