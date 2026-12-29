@@ -4,9 +4,11 @@ import com.driveflow.common.ApiResponse;
 import com.driveflow.modules.order.Availability;
 import com.driveflow.modules.order.OrderData.Page;
 import com.driveflow.modules.pricing.BookingPricing;
+import com.driveflow.modules.user.entity.Account.UserView;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -25,6 +27,7 @@ public class VehicleCatalog {
                       String status, long currentStoreId, String energy, String gearbox, int luggageL,
                       String totalPrice, Integer sameModelCount, List<String> imageIds) {}
     public record TimedAvailability(boolean available) {}
+    public enum Sort { DEFAULT, DAILY_ASC, DAILY_DESC, TOTAL_ASC, TOTAL_DESC }
     private static final String SELECT = """
             SELECT v.id,brand,model,category,seats,daily_price,status,current_store_id,energy,gearbox,luggage_l,
                    (SELECT GROUP_CONCAT(file_id ORDER BY position) FROM vehicle_image WHERE vehicle_id=v.id) AS images
@@ -38,6 +41,8 @@ public class VehicleCatalog {
             AND (:energy IS NULL OR energy=:energy) AND (:gearbox IS NULL OR gearbox=:gearbox)
             AND (:seats IS NULL OR seats>=:seats) AND (:luggage IS NULL OR luggage_l>=:luggage)
             AND (:min IS NULL OR daily_price>=:min) AND (:max IS NULL OR daily_price<=:max)
+            AND (:favoriteOwner IS NULL OR EXISTS (
+                SELECT 1 FROM vehicle_favorite f WHERE f.user_id=:favoriteOwner AND f.vehicle_id=v.id))
             """;
     private static final Set<String> ENERGIES = Set.of("PETROL", "HYBRID", "EV");
     private static final Set<String> GEARBOXES = Set.of("AUTO", "MANUAL");
@@ -61,7 +66,7 @@ public class VehicleCatalog {
     }
 
     @GetMapping
-    public ApiResponse<Page<Car>> list(@RequestParam Map<String, String> params,
+    public ApiResponse<Page<Car>> list(@AuthenticationPrincipal UserView actor, @RequestParam Map<String, String> params,
             @RequestParam(required = false) Long pickupStoreId, @RequestParam(required = false) Long returnStoreId,
             @RequestParam(required = false) LocalDate startDate,
             @RequestParam(required = false) LocalDate endDate, @RequestParam(required = false) String category,
@@ -72,9 +77,11 @@ public class VehicleCatalog {
             @RequestParam(required = false) String energy, @RequestParam(required = false) String gearbox,
             @RequestParam(required = false) @Min(1) @Max(9) Integer minSeats,
             @RequestParam(required = false) @Min(0) @Max(2000) Integer minLuggage,
+            @RequestParam(defaultValue = "false") boolean favoritesOnly,
+            @RequestParam(defaultValue = "DEFAULT") Sort sort,
             @RequestParam(defaultValue = "1") @Min(1) int page, @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
         if (!Set.of("pickupStoreId", "returnStoreId", "startDate", "endDate", "startAt", "endAt", "category", "model", "brand",
-                "minPrice", "maxPrice", "energy", "gearbox", "minSeats", "minLuggage", "page", "size")
+                "minPrice", "maxPrice", "energy", "gearbox", "minSeats", "minLuggage", "page", "size", "sort", "favoritesOnly")
                 .containsAll(params.keySet()) || (minPrice != null && minPrice.signum() < 0)
                 || (maxPrice != null && maxPrice.signum() < 0)
                 || (minPrice != null && maxPrice != null && minPrice.compareTo(maxPrice) > 0)
@@ -82,6 +89,8 @@ public class VehicleCatalog {
                 || (gearbox != null && !GEARBOXES.contains(gearbox))) {
             throw new ResponseStatusException(BAD_REQUEST, "INVALID_FILTER");
         }
+        if (favoritesOnly && !"USER".equals(actor.role())) throw new ResponseStatusException(FORBIDDEN, "FORBIDDEN");
+        Long favoriteOwner = favoritesOnly ? Long.valueOf(actor.id()) : null;
         boolean timed = startAt != null || endAt != null;
         boolean dated = startDate != null || endDate != null;
         if ((timed && dated) || (timed && (startAt == null || endAt == null))) {
@@ -92,23 +101,39 @@ public class VehicleCatalog {
             if (pickupStoreId != null) availability.validateBusinessHours(pickupStoreId, startAt);
             if (returnStoreId != null) availability.validateBusinessHours(returnStoreId, endAt);
         }
-        var ids = bind(db.sql(IDS + FILTERS + " ORDER BY id"), pickupStoreId, category, brand, model, energy,
-                gearbox, minSeats, minLuggage, minPrice, maxPrice).query(Long.class).list();
+        String ordering = switch (sort) {
+            case DAILY_ASC -> " ORDER BY daily_price ASC,v.id";
+            case DAILY_DESC -> " ORDER BY daily_price DESC,v.id";
+            default -> " ORDER BY v.id";
+        };
+        var ids = bind(db.sql(IDS + FILTERS + ordering), pickupStoreId, category, brand, model, energy,
+                gearbox, minSeats, minLuggage, minPrice, maxPrice, favoriteOwner).query(Long.class).list();
         Map<String, Integer> models = modelCounts(pickupStoreId, category, brand, model, energy, gearbox,
-                minSeats, minLuggage, minPrice, maxPrice);
+                minSeats, minLuggage, minPrice, maxPrice, favoriteOwner);
         if (timed || startDate != null || endDate != null) {
             var busy = timed ? availability.blockedAt(ids, startAt.toInstant(), endAt.toInstant(), returnStoreId)
                     : availability.blocked(ids, startDate, endDate, returnStoreId);
             subtractBusyModels(models, busy);
             ids = ids.stream().filter(id -> !busy.contains(id)).toList();
         }
-        var pageIds = ids.stream().skip((page - 1L) * size).limit(size).toList();
-        var items = pageIds.isEmpty() ? List.<Car>of()
-                : cars(db.sql(SELECT + " AND v.id IN (:ids) ORDER BY v.id").param("ids", pageIds));
+        boolean totalSort = sort == Sort.TOTAL_ASC || sort == Sort.TOTAL_DESC;
+        long offset = (page - 1L) * size;
+        var selected = totalSort ? ids : ids.stream().skip(offset).limit(size).toList();
+        var items = selected.isEmpty() ? List.<Car>of() : cars(db.sql(SELECT + " AND v.id IN (:ids)").param("ids", selected));
         if (timed && !items.isEmpty()) {
             items = withTotalsAt(items, startAt, endAt, pickupStoreId, returnStoreId);
         } else if (startDate != null && endDate != null && !items.isEmpty()) {
             items = withTotals(items, startDate, endDate, pickupStoreId, returnStoreId);
+        }
+        if (totalSort) {
+            Comparator<Car> byTotal = Comparator.comparing(car -> new BigDecimal(
+                    car.totalPrice() == null ? car.dailyPrice() : car.totalPrice()));
+            if (sort == Sort.TOTAL_DESC) byTotal = byTotal.reversed();
+            items = items.stream().sorted(byTotal.thenComparingLong(car -> Long.parseLong(car.id())))
+                    .skip(offset).limit(size).toList();
+        } else {
+            Map<String, Car> byId = items.stream().collect(Collectors.toMap(Car::id, car -> car));
+            items = selected.stream().map(id -> byId.get(id.toString())).filter(Objects::nonNull).toList();
         }
         var counted = items.stream().map(car -> new Car(car.id(), car.brand(), car.model(), car.category(),
                 car.seats(), car.dailyPrice(), car.status(), car.currentStoreId(), car.energy(), car.gearbox(),
@@ -150,18 +175,18 @@ public class VehicleCatalog {
 
     private static JdbcClient.StatementSpec bind(JdbcClient.StatementSpec query, Long pickup, String category,
             String brand, String model, String energy, String gearbox, Integer minSeats, Integer minLuggage,
-            BigDecimal minPrice, BigDecimal maxPrice) {
+            BigDecimal minPrice, BigDecimal maxPrice, Long favoriteOwner) {
         return query.param("pickup", pickup).param("category", category).param("brand", brand).param("model", model)
                 .param("energy", energy).param("gearbox", gearbox).param("seats", minSeats)
-                .param("luggage", minLuggage).param("min", minPrice).param("max", maxPrice);
+                .param("luggage", minLuggage).param("min", minPrice).param("max", maxPrice).param("favoriteOwner", favoriteOwner);
     }
 
     /** 同车型可租数量：先在筛选结果内按车型计数，再扣掉被占用或跨店衔接阻断的车辆。 */
     private Map<String, Integer> modelCounts(Long pickup, String category, String brand, String model, String energy,
-            String gearbox, Integer minSeats, Integer minLuggage, BigDecimal minPrice, BigDecimal maxPrice) {
-        return bind(db.sql("SELECT model,COUNT(*) AS total FROM vehicle WHERE status='LISTED'\n" + FILTERS
+            String gearbox, Integer minSeats, Integer minLuggage, BigDecimal minPrice, BigDecimal maxPrice, Long favoriteOwner) {
+        return bind(db.sql("SELECT model,COUNT(*) AS total FROM vehicle v WHERE status='LISTED'\n" + FILTERS
                 + " GROUP BY model"), pickup, category, brand, model, energy, gearbox, minSeats, minLuggage,
-                minPrice, maxPrice).query((rs, n) -> Map.entry(rs.getString("model"), rs.getInt("total")))
+                minPrice, maxPrice, favoriteOwner).query((rs, n) -> Map.entry(rs.getString("model"), rs.getInt("total")))
                 .list().stream().collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue, Integer::sum,
                         HashMap::new));
     }
@@ -193,10 +218,11 @@ public class VehicleCatalog {
     private List<Car> withTotalsAt(List<Car> cars, OffsetDateTime startAt, OffsetDateTime endAt,
                                     Long pickup, Long destination) {
         var card = pricing.rateCard();
+        Map<Long, BigDecimal> fees = new HashMap<>();
         return cars.stream().map(car -> {
             long from = pickup == null ? car.currentStoreId() : pickup;
             long to = destination == null ? from : destination;
-            BigDecimal relocation = pricing.fee(from, to);
+            BigDecimal relocation = fees.computeIfAbsent(from, store -> pricing.fee(store, to));
             var vehicle = new BookingPricing.Vehicle(Long.parseLong(car.id()), "", car.brand(), car.model(),
                     new BigDecimal(car.dailyPrice()), "LISTED");
             String total = pricing.estimateAt(vehicle, startAt, endAt, from, to, relocation, card);

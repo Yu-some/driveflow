@@ -39,6 +39,8 @@ const startAt = computed(() => `${start.value}T${startTime.value}:00+08:00`)
 const endAt = computed(() => `${end.value}T${endTime.value}:00+08:00`)
 const category = ref('')
 const brand = ref('')
+const model = ref('')
+const minimum = ref(0)
 const limit = ref(0)
 const sort = ref(0)
 const energy = ref('')
@@ -74,41 +76,39 @@ async function favorite(id: string) {
     if (had) next.delete(id)
     else next.add(id)
     favorites.value = next
+    if (saved.value) void loadFleet()
   } catch (e) { favError.value = memberError(e) }
   finally { favBusy.value = '' }
 }
 const cars = ref<Vehicle[]>([])
+const page = ref(1)
+const total = ref(0)
+const pageSize = 12
+let fleetRevision = 0
 const loading = ref(false)
 const error = ref('')
 const latestNews = ref<News[]>([])
 const promoCatalog = ref<PromotionCatalog>({ packages: [], coupons: [] })
-const compareIds = ref<string[]>([])
-const compared = computed(() => compareIds.value
-  .map(id => cars.value.find(c => c.id === id))
-  .filter((c): c is Vehicle => !!c))
-function toggleCompare(id: string) {
-  if (compareIds.value.includes(id)) { compareIds.value = compareIds.value.filter(x => x !== id); return }
-  if (compareIds.value.length >= 3) { error.value = '最多同时对比 3 辆车，请先移除一辆。'; return }
-  compareIds.value = [...compareIds.value, id]
+const compared = ref<Vehicle[]>([])
+const compareNotice = ref('')
+const isCompared = (id: string) => compared.value.some(car => car.id === id)
+function toggleCompare(car: Vehicle) {
+  compareNotice.value = ''
+  if (isCompared(car.id)) { compared.value = compared.value.filter(item => item.id !== car.id); return }
+  if (compared.value.length >= 3) { compareNotice.value = '最多同时对比 3 辆车，请先移除一辆。'; return }
+  compared.value = [...compared.value, car]
 }
 const foldText = (rate: number) => (rate * 10).toFixed(1).replace(/\.0$/, '')
-const results = computed(() => {
-  const list = cars.value.filter(c => (!brand.value || c.brand === brand.value)
-    && (!category.value || c.category === category.value) && (!limit.value || Number(c.dailyPrice) <= limit.value)
-    && (!saved.value || favorites.value.has(c.id)))
-  if (sort.value) {
-    const total = sort.value >= 3
-    const price = (car: Vehicle) => Number(total ? car.totalPrice ?? car.dailyPrice : car.dailyPrice)
-    const direction = sort.value === 1 || sort.value === 3 ? 1 : -1
-    list.sort((a, b) => (price(a) - price(b)) * direction)
-  }
-  return home.value ? list.slice(0,4) : list
-})
+const sorting = ['DEFAULT', 'DAILY_ASC', 'DAILY_DESC', 'TOTAL_ASC', 'TOTAL_DESC']
 function clear() {
-  category.value = brand.value = energy.value = gearbox.value = ''
-  sort.value = limit.value = minSeats.value = minLuggage.value = 0
+  category.value = brand.value = model.value = energy.value = gearbox.value = ''
+  sort.value = minimum.value = limit.value = minSeats.value = minLuggage.value = 0
   saved.value = false
 }
+const filters = [start, end, mode, startTime, endTime, pickup, destination, brand, model, category,
+  minimum, limit, sort, energy, gearbox, minSeats, minLuggage, saved]
+watch(filters, () => { page.value = 1 }, { flush: 'sync' })
+watch([start, end, mode, startTime, endTime, pickup, destination], () => { compared.value = []; compareNotice.value = '' })
 watch(() => route.fullPath, () => {
   clear()
   pickup.value = String(route.query.pickupStoreId || '1')
@@ -127,11 +127,20 @@ watch(() => route.fullPath, () => {
     end.value = String(route.query.endDate || plus(today(), 7))
   }
   category.value = String(route.query.category || '')
+  brand.value = String(route.query.brand || '')
+  model.value = String(route.query.model || '')
+  energy.value = String(route.query.energy || '')
+  gearbox.value = String(route.query.gearbox || '')
+  minimum.value = Number(route.query.minPrice) || 0
+  limit.value = Number(route.query.maxPrice) || 0
+  minSeats.value = Number(route.query.minSeats) || 0
+  minLuggage.value = Number(route.query.minLuggage) || 0
+  sort.value = Math.max(0, sorting.indexOf(String(route.query.sort)))
   saved.value = route.query.saved === '1'
+  page.value = Math.max(1, Math.floor(Number(route.query.page) || 1))
 }, { immediate:true })
-watch([start,end,mode,startTime,endTime,pickup,destination,energy,gearbox,minSeats,minLuggage], async ([s,e], _, invalidate) => {
-  let current = true
-  invalidate(() => { current = false })
+async function loadFleet() {
+  const revision = ++fleetRevision
   error.value = ''
   loading.value = true
   try {
@@ -139,22 +148,38 @@ watch([start,end,mode,startTime,endTime,pickup,destination,energy,gearbox,minSea
       pickupStoreId: pickup.value, returnStoreId: destination.value || pickup.value,
       energy: energy.value || undefined, gearbox: gearbox.value || undefined,
       minSeats: minSeats.value || undefined, minLuggage: minLuggage.value || undefined,
+      brand: brand.value || undefined, model: model.value || undefined, category: category.value || undefined,
+      minPrice: minimum.value || undefined, maxPrice: limit.value || undefined,
+      favoritesOnly: saved.value || undefined, sort: sorting[sort.value], page: home.value ? 1 : page.value,
+      size: home.value ? 4 : pageSize,
     }
     const data = mode.value === 'TIME'
       ? await fleet({ ...base, startAt: startAt.value, endAt: endAt.value })
-      : await fleet({ ...base, startDate: s, endDate: e })
-    if (current) cars.value = data
+      : await fleet({ ...base, startDate: start.value, endDate: end.value })
+    if (revision !== fleetRevision) return
+    if (page.value > 1 && !data.items.length && !home.value) {
+      page.value = Math.max(1, Math.ceil(data.total / pageSize))
+      return
+    }
+    cars.value = data.items
+    total.value = data.total
   }
-  catch (ex) { if (current) error.value = orderError(ex) }
-  finally { if (current) loading.value = false }
-}, { immediate:true })
+  catch (ex) { if (revision === fleetRevision) error.value = orderError(ex) }
+  finally { if (revision === fleetRevision) loading.value = false }
+}
+watch([...filters, page, home], loadFleet, { immediate: true })
 function open(id?: string) {
   if (!start.value || !end.value || error.value || loading.value) return
   if (mode.value === 'TIME' && endAt.value <= startAt.value) { error.value = '还车时刻必须晚于取车时刻。'; return }
   const query = mode.value === 'TIME'
     ? { vehicleId:id, pickupStoreId:pickup.value, returnStoreId:destination.value || undefined, startAt:startAt.value, endAt:endAt.value, category:category.value || undefined }
     : { vehicleId:id, pickupStoreId:pickup.value, returnStoreId:destination.value || undefined, startDate:start.value, endDate:end.value, category:category.value || undefined }
-  router.push({ path: id ? '/portal/book' : '/portal/vehicles', query })
+  router.push({ path: id ? '/portal/book' : '/portal/vehicles', query: {
+    ...query, brand: brand.value || undefined, model: model.value || undefined, sort: sorting[sort.value],
+    energy: energy.value || undefined, gearbox: gearbox.value || undefined, minPrice: minimum.value || undefined,
+    maxPrice: limit.value || undefined, minSeats: minSeats.value || undefined, minLuggage: minLuggage.value || undefined,
+    saved: saved.value ? '1' : undefined, page: page.value > 1 ? page.value : undefined,
+  } })
 }
 async function loadNews() {
   try { latestNews.value = (await publicNews(1, 3)).items }
@@ -222,12 +247,14 @@ onMounted(() => {
       </div>
     </div>
     <div v-else class="more">
-      <label>品牌<select v-model="brand"><option value="">全部品牌</option><option v-for="b in new Set(cars.map(v => v.brand))" :key="b">{{ b }}</option></select></label>
+      <label>品牌<input v-model.lazy.trim="brand" maxlength="60" placeholder="全部品牌"></label>
+      <label>车型名称<input v-model.lazy.trim="model" maxlength="60" placeholder="输入车型关键词"></label>
       <label>能源<select v-model="energy"><option value="">不限</option><option v-for="[code,label] in energies" :key="code" :value="code">{{ label }}</option></select></label>
       <label>挡位<select v-model="gearbox"><option value="">不限</option><option v-for="[code,label] in gearboxes" :key="code" :value="code">{{ label }}</option></select></label>
       <label>座位<select v-model.number="minSeats"><option :value="0">不限</option><option :value="5">5 座及以上</option><option :value="7">7 座及以上</option></select></label>
       <label>行李空间<select v-model.number="minLuggage"><option :value="0">不限</option><option :value="300">300 L 以上</option><option :value="500">500 L 以上</option></select></label>
-      <label>基础日租上限<select v-model="limit"><option :value="0">不限</option><option v-for="n in [200,300,400]" :key="n" :value="n">¥{{ n }}</option></select></label>
+      <label>基础日租上限<select v-model.number="limit"><option :value="0">不限</option><option v-for="n in [200,300,400]" :key="n" :value="n">¥{{ n }}</option></select></label>
+      <label>基础日租下限<input v-model.lazy.number="minimum" type="number" min="0" step="1"></label>
       <button v-if="canFavorite" :class="saved ? 'on' : 'line'" @click="saved = !saved">仅看收藏</button><button class="soft" @click="clear">清除筛选</button>
     </div>
     <div class="layout">
@@ -237,16 +264,16 @@ onMounted(() => {
         </button>
       </aside>
       <section>
-        <div class="fleet-head"><h2>{{ home ? '热门车型' : '可租车辆 · ' + results.length }}</h2>
+        <div class="fleet-head"><h2>{{ home ? '热门车型' : '可租车辆 · ' + total }}</h2>
           <div class="sort"><button v-for="(s,i) in ['综合排序','日租从低到高','日租从高到低','预计总价从低到高','预计总价从高到低']" :key="s" :class="{active:sort === i}" @click="sort = i">{{ s }}</button></div>
         </div>
         <p v-if="error" role="alert" class="note warning">{{ error }}</p>
         <p v-if="favError" role="alert" class="note warning">{{ favError }}</p>
         <p v-if="loading || favLoading" class="box empty">正在查询车辆…</p>
-        <div v-else-if="!error && !results.length" class="box empty">暂无可租车辆，请调整日期或筛选条件。<button class="soft" @click="clear">清除筛选</button></div>
+        <div v-else-if="!error && !cars.length" class="box empty">暂无可租车辆，请调整日期或筛选条件。<button class="soft" @click="clear">清除筛选</button></div>
         <div v-else-if="!error" class="fleet">
-          <article v-for="car in results" :key="car.id" class="vehicle">
-            <CarPhoto :model="car.model" card @click="open(car.id)" />
+          <article v-for="car in cars" :key="car.id" class="vehicle">
+            <CarPhoto :model="car.model" :image-id="car.imageIds[0]" card @click="open(car.id)" />
             <div class="split"><h3>{{ car.model }}</h3>
               <button v-if="canFavorite" class="heart" :aria-pressed="favorites.has(car.id)" :aria-label="'收藏' + car.model"
                 :disabled="favBusy === car.id" @click="favorite(car.id)"><DriveIcon name="heart" /></button>
@@ -257,14 +284,20 @@ onMounted(() => {
             <p v-if="car.sameModelCount" class="sub">同车型可租 {{ car.sameModelCount }} 辆</p>
             <div class="row">
               <button class="go" @click="open(car.id)">立即租车</button>
-              <button :class="compareIds.includes(car.id) ? 'on' : 'line'" @click="toggleCompare(car.id)">{{ compareIds.includes(car.id) ? '已加入对比' : '加入对比' }}</button>
+              <button :class="isCompared(car.id) ? 'on' : 'line'" @click="toggleCompare(car)">{{ isCompared(car.id) ? '已加入对比' : '加入对比' }}</button>
             </div>
           </article>
+        </div>
+        <div v-if="!home && !loading && !error && total > pageSize" class="split pad">
+          <button class="soft" :disabled="page === 1" @click="page--">上一页</button>
+          <span>第 {{ page }} / {{ Math.ceil(total / pageSize) }} 页</span>
+          <button class="soft" :disabled="page * pageSize >= total" @click="page++">下一页</button>
         </div>
       </section>
     </div>
     <section v-if="compared.length" class="box compare">
-      <div class="split"><h3>车辆对比（{{ compared.length }}/3）</h3><button class="soft" @click="compareIds = []">清空对比</button></div>
+      <div class="split"><h3>车辆对比（{{ compared.length }}/3）</h3><button class="soft" @click="compared = []; compareNotice = ''">清空对比</button></div>
+      <p v-if="compareNotice" class="note warning" role="status">{{ compareNotice }}</p>
       <table>
         <thead><tr><th>项目</th><th v-for="car in compared" :key="car.id">{{ car.model }}</th></tr></thead>
         <tbody>
@@ -274,7 +307,7 @@ onMounted(() => {
           <tr><td>座位</td><td v-for="car in compared" :key="car.id">{{ car.seats }} 座</td></tr>
           <tr><td>行李空间</td><td v-for="car in compared" :key="car.id">{{ car.luggageL || '—' }} L</td></tr>
           <tr><td>同车型可租</td><td v-for="car in compared" :key="car.id">{{ car.sameModelCount ?? '—' }} 辆</td></tr>
-          <tr><td>操作</td><td v-for="car in compared" :key="car.id"><button class="soft" @click="toggleCompare(car.id)">移除</button> <button class="go" @click="open(car.id)">选它</button></td></tr>
+          <tr><td>操作</td><td v-for="car in compared" :key="car.id"><button class="soft" @click="toggleCompare(car)">移除</button> <button class="go" @click="open(car.id)">选它</button></td></tr>
         </tbody>
       </table>
       <p class="note">预计总价按当前筛选的取还时间、取还门店与基础保障计算；最终以确认页所选保障方案为准。</p>

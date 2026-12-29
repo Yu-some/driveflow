@@ -24,7 +24,7 @@ export interface Quote {
   protectionPlan?: string | null
   protectionTerms?: string | null
 }
-export interface Receipt { kind: string, occurredAt: string, mileageKm: number, condition: string, energyLevel?: string | null, photoIds: string[] }
+export interface Receipt { kind: string, occurredAt: string, mileageKm: number, condition: string, energyLevel?: string | null, photoIds: string[], swapChangeId?: number | null }
 export interface PickupGuide {
   orderId: number
   pickupSpot: string
@@ -139,6 +139,8 @@ export function orderError(error: unknown) {
     BALANCE_UNPAID: '差额未结清，请先补款后再确认结算。',
     AFTER_RENTAL_PENDING: '存在待处理的租后事项，请先完成扣款或豁免。',
     BILL_CHANGED: '账单号已变化，请刷新后重新确认。',
+    ORDER_VERSION_REQUIRED: '请刷新账单后确认付款。',
+    SWAP_EVIDENCE_REQUIRED: '换车须分别登记两辆车的里程、车况和照片。旧提议可撤回后重新提交。',
     INVALID_REASON: '请填写 1 至 300 字的原因。',
     PRICING_UNAVAILABLE: '门店尚未发布计价规则。',
   }

@@ -162,6 +162,12 @@ public class FileStorageService {
         return stored.id();
     }
 
+    public long requireOwnHandoverPhoto(String rawId, long uploaderId) {
+        long id = requireHandoverPhoto(rawId);
+        if (findStored(id).uploaderId() != uploaderId) throw invalidPhoto();
+        return id;
+    }
+
     /** 工单照片必须由提交人上传、用途为 SERVICE_REQUEST、文件真实存在。 */
     public long requireServiceRequestPhoto(String rawId, long uploaderId) {
         if (rawId == null || rawId.isBlank()) throw invalidPhoto();
@@ -244,9 +250,23 @@ public class FileStorageService {
                             """).params(id, Long.parseLong(actor.id()), actor.storeId(), actor.storeId())
                             .query(Long.class).single();
                 }
+                boolean linkedSwap = false;
+                if (owned == 0 && "HANDOVER".equals(stored.scope())) {
+                    var swapOwners = db.sql("""
+                            SELECT o.user_id,o.pickup_store_id,o.return_store_id
+                              FROM order_change c JOIN rental_order o ON o.id=c.order_id
+                             WHERE c.kind='SWAP' AND (JSON_CONTAINS(c.swap_evidence, :photo, '$.original.photoIds')
+                                OR JSON_CONTAINS(c.swap_evidence, :photo, '$.replacement.photoIds'))
+                            """).param("photo", "\"" + id + "\"")
+                            .query((rs, n) -> new long[]{rs.getLong(1), rs.getLong(2), rs.getLong(3)}).list();
+                    linkedSwap = !swapOwners.isEmpty();
+                    long actorId = Long.parseLong(actor.id());
+                    owned = swapOwners.stream().filter(order -> order[0] == actorId || actor.storeId() != null
+                            && (order[1] == actor.storeId() || order[2] == actor.storeId())).count();
+                }
                 // 门店上传者可在凭证尚未关联订单时预览自己的文件；一旦关联到其他门店订单，
                 // 只能按订单的取车店/约定还车店规则读取，不能再凭上传者身份跨店查看。
-                boolean ownUnlinked = actor.storeId() != null && stored.uploaderId() == Long.parseLong(actor.id())
+                boolean ownUnlinked = !linkedSwap && actor.storeId() != null && stored.uploaderId() == Long.parseLong(actor.id())
                         && db.sql("SELECT COUNT(*) FROM handover_photo WHERE file_id=?").param(id)
                         .query(Long.class).single() == 0;
                 if (owned == 0 && !ownUnlinked) {

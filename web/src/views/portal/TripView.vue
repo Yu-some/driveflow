@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { createServiceRequest, getTrip, tripError, type Trip } from '../../api/trip'
 import { navigationUrl, useStores } from '../../api/stores'
 import { loadAuthorizedPreview, uploadError, uploadUserImage } from '../../api/file'
+import { inboxChanged } from '../../api/message'
 
 const route = useRoute()
 const router = useRouter()
@@ -12,11 +13,18 @@ const trip = ref<Trip>()
 const error = ref('')
 const notice = ref('')
 const busy = ref(false)
-const elapsed = ref(0)
+const currentTime = ref(performance.now())
+let loadedAt = currentTime.value
+let revision = 0
 const form = reactive({ type: 'FAULT', locationNote: '', description: '' })
 const orderId = computed(() => String(route.params.id ?? ''))
-const remaining = computed(() => Math.max(0, (trip.value?.remainingSeconds ?? 0) - elapsed.value))
-const overdue = computed(() => Math.max(0, (trip.value?.overdueSeconds ?? 0) + elapsed.value))
+const secondsUntilReturn = computed(() => {
+  if (!trip.value) return 0
+  const elapsed = Math.max(0, currentTime.value - loadedAt)
+  return (Date.parse(trip.value.returnAt) - Date.parse(trip.value.serverTime) - elapsed) / 1000
+})
+const remaining = computed(() => Math.max(0, Math.ceil(secondsUntilReturn.value)))
+const overdue = computed(() => Math.max(0, Math.floor(-secondsUntilReturn.value)))
 const renting = computed(() => trip.value?.order.status === 'RENTING')
 const openRequests = computed(() => trip.value?.serviceRequests.filter(item => item.status !== 'CLOSED').length ?? 0)
 const returnStore = computed(() => stores.value.find(item => item.id === trip.value?.returnStore.id))
@@ -31,18 +39,20 @@ const clockText = (seconds: number) => {
 }
 const labels: Record<string, string> = { FAULT: '故障', ACCIDENT: '事故', RESCUE: '模拟救援（不会真实派单）', SUPPORT: '客服', SUBMITTED: '已提交', ACCEPTED: '已受理', CLOSED: '已办结' }
 async function load() {
+  const request = ++revision
   error.value = ''
   try {
     const data = await getTrip(orderId.value)
+    if (revision !== request) return
+    loadedAt = currentTime.value = performance.now()
     trip.value = data
-    elapsed.value = 0
     for (const item of data.serviceRequests) {
       for (const id of item.photoIds ?? []) {
         if (!photoPreviews.value[id]) photoPreviews.value[id] = await loadAuthorizedPreview(String(id)).catch(() => '')
       }
     }
   }
-  catch (e) { error.value = tripError(e) }
+  catch (e) { if (revision === request) error.value = tripError(e) }
 }
 async function pickPhotos(event: Event) {
   const files = Array.from((event.target as HTMLInputElement).files ?? [])
@@ -68,9 +78,22 @@ async function submit() {
   } catch (e) { error.value = tripError(e) }
   finally { busy.value = false }
 }
+watch(orderId, () => { trip.value = undefined; void load() }, { immediate: true })
 let timer: number | undefined
-onMounted(() => { void load(); timer = window.setInterval(() => { if (trip.value) elapsed.value++ }, 1000) })
-onBeforeUnmount(() => window.clearInterval(timer))
+let refreshTimer: number | undefined
+onMounted(() => {
+  timer = window.setInterval(() => { currentTime.value = performance.now() }, 1000)
+  refreshTimer = window.setInterval(load, 30000)
+  window.addEventListener(inboxChanged, load)
+  window.addEventListener('focus', load)
+})
+onBeforeUnmount(() => {
+  revision++
+  window.clearInterval(timer)
+  window.clearInterval(refreshTimer)
+  window.removeEventListener(inboxChanged, load)
+  window.removeEventListener('focus', load)
+})
 </script>
 
 <template>

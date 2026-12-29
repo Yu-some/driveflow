@@ -251,6 +251,9 @@ class DModuleIntegrationTest {
                 driver, null, List.of(new SimpleGrantedAuthority("ROLE_USER"))));
         http.perform(post("/api/v1/orders/" + id + "/payments").with(renter)
                         .contentType("application/json").content("{\"kind\":\"INITIAL\"}"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("ORDER_VERSION_REQUIRED"));
+        http.perform(post("/api/v1/orders/" + id + "/payments").with(renter)
+                        .contentType("application/json").content("{\"kind\":\"INITIAL\",\"orderVersion\":1}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.depositStatus").value("FROZEN"))
                 .andExpect(jsonPath("$.data.due").value("0.00"));

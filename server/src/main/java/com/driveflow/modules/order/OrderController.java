@@ -93,11 +93,12 @@ public class OrderController {
     }
 
     @GetMapping("/admin/tasks")
-    public ApiResponse<?> tasks(@RequestParam(defaultValue = "PENDING") Scope scope,
+    public ApiResponse<?> tasks(@AuthenticationPrincipal UserView actor,
+            @RequestParam(defaultValue = "PENDING") Scope scope,
             @RequestParam(defaultValue = "1") @Min(1) @Max(1000000) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
         expiry.scan();
-        return ApiResponse.ok(workflow.page(scope, page, size));
+        return ApiResponse.ok(workflow.page(scope, page, size, actor.storeId()));
     }
 
     @GetMapping("/admin/orders/{id}/process")

@@ -379,6 +379,13 @@ public class BookingPricing {
                 version.overdueHourRate(), version.graceMinutes(), version.prepMinutes(), version.prepFee());
     }
 
+    public List<Rate> rateHistory() {
+        return db.sql("""
+                SELECT id,version_no,weekend_rate,tiers,hour_rate,overdue_hour_rate,grace_minutes,prep_minutes,prep_fee
+                  FROM pricing_version ORDER BY version_no DESC
+                """).query(Version.class).list().stream().map(this::rate).toList();
+    }
+
     private Version latest(boolean lock) {
         return db.sql("""
                 SELECT id,version_no,weekend_rate,tiers,hour_rate,overdue_hour_rate,grace_minutes,prep_minutes,prep_fee
@@ -636,11 +643,16 @@ public class BookingPricing {
 
     private ChangeQuote result(String kind, String ruleVersion, Quote original, Quote next, BigDecimal newTotal,
                                BigDecimal delta, List<Item> afterItems) {
-        List<Item> beforeItems = original.items() == null ? List.of() : original.items();
         List<Item> after = afterItems == null ? List.of() : afterItems;
         return new ChangeQuote(kind, ruleVersion, validUntil(), original, next,
                 delta.setScale(2, RoundingMode.HALF_UP).toPlainString(),
-                newTotal.setScale(2, RoundingMode.HALF_UP).toPlainString(), diffItems(beforeItems, after));
+                newTotal.setScale(2, RoundingMode.HALF_UP).toPlainString(), diffItems(
+                        original.items() == null ? List.of() : original.items(), after));
+    }
+
+    public static List<ChangeLine> quoteDifference(Quote before, Quote after) {
+        return diffItems(before.items() == null ? List.of() : before.items(),
+                after.items() == null ? List.of() : after.items());
     }
 
     private static List<ChangeLine> diffItems(List<Item> before, List<Item> after) {

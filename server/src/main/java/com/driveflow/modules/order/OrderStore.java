@@ -126,7 +126,8 @@ public class OrderStore {
                     """).param(row.id()).query((rs, n) -> new Receipt(rs.getString("kind"),
                     rs.getTimestamp("occurred_at").toInstant(), rs.getInt("mileage_km"), rs.getString("condition_note"),
                     rs.getString("energy_level"),
-                    rs.getString("photos") == null ? List.of() : List.of(rs.getString("photos").split(",")))).list();
+                    rs.getString("photos") == null ? List.of() : List.of(rs.getString("photos").split(",")),
+                    (Long) rs.getObject("swap_change_id"))).list();
             reason = db.sql("""
                     SELECT reason FROM order_event WHERE order_id=? AND after_status IN ('REJECTED','CANCELLED')
                     AND reason IS NOT NULL ORDER BY seq DESC LIMIT 1

@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { ref, watch } from 'vue'
 import DriveIcon from './DriveIcon.vue'
 import { ledger, pay, retry, type Ledger } from '../api/payment'
+import { ApiError } from '../api/client'
+import { orderError } from '../api/order'
 
-const props = defineProps<{ id: string, admin: boolean, status: string }>()
+const props = defineProps<{ id: string, admin: boolean, status: string, orderVersion?: number }>()
 const emit = defineEmits<{ updated: [] }>()
 
 const data = ref<Ledger>()
@@ -30,14 +32,15 @@ async function load() {
 }
 
 async function submit(kind: 'INITIAL' | 'BALANCE') {
-  if (busy.value) return
+  if (busy.value || !data.value) return
   busy.value = true
   error.value = ''
   try {
-    data.value = await pay(props.id, kind, false, data.value?.billNo ?? null)
+    data.value = await pay(props.id, kind, data.value.orderVersion, data.value.billNo)
     emit('updated')
   } catch (e) {
-    error.value = message(e, '付款未完成，请稍后重试')
+    error.value = orderError(e)
+    if (e instanceof ApiError && ['ORDER_VERSION_CHANGED', 'BILL_CHANGED'].includes(e.code)) await load()
   } finally { busy.value = false }
 }
 
@@ -53,7 +56,7 @@ async function again(entryId: number) {
   } finally { busy.value = false }
 }
 
-onMounted(load)
+watch(() => [props.id, props.status, props.orderVersion], load, { immediate: true })
 </script>
 
 <template>
@@ -72,7 +75,7 @@ onMounted(load)
       <b>{{ money(deposit.amount) }} · {{ depositLabel[deposit.status] ?? deposit.status }}</b>
     </div>
 
-    <div class="desk-actions">
+    <div v-if="!admin" class="desk-actions">
       <button v-if="status === 'APPROVED' && data.depositStatus === 'NONE' && Number(data.netPaid) === 0"
         :disabled="busy" @click="submit('INITIAL')">确认付款并冻结押金</button>
       <button v-if="payableNow() && Number(data.due) > 0 && status !== 'APPROVED'"

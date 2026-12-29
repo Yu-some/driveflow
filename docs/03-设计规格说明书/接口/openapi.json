@@ -636,6 +636,24 @@
         "description": "访问范围为登录",
         "parameters": [
           {
+            "name": "sort",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["DEFAULT", "DAILY_ASC", "DAILY_DESC", "TOTAL_ASC", "TOTAL_DESC"],
+              "default": "DEFAULT"
+            }
+          },
+          {
+            "name": "favoritesOnly",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "description": "仅租车用户可查询本人收藏"
+            }
+          },
+          {
             "name": "brand",
             "in": "query",
             "required": false,
@@ -2825,7 +2843,7 @@
     "/admin/tasks": {
       "get": {
         "summary": "审批任务",
-        "description": "访问范围为总部",
+        "description": "总部可查全网。取车门店仅可查本店的 Flowable 初次预约审批任务。",
         "parameters": [
           {
             "name": "scope",
@@ -4967,6 +4985,486 @@
         }
       }
     },
+    "/admin/pricing-rules/versions": {
+      "get": {
+        "summary": "总部查询历史计价规则",
+        "responses": {
+          "200": {
+            "description": "按版本倒序",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "versionNo": {
+                            "type": "integer"
+                          },
+                          "weekendRate": {
+                            "type": "number"
+                          },
+                          "hourRate": {
+                            "type": "number"
+                          },
+                          "overdueHourRate": {
+                            "type": "number"
+                          },
+                          "graceMinutes": {
+                            "type": "integer"
+                          },
+                          "prepMinutes": {
+                            "type": "integer"
+                          },
+                          "prepFee": {
+                            "type": "number"
+                          },
+                          "tiers": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "minDays": {
+                                  "type": "integer"
+                                },
+                                "rate": {
+                                  "type": "number"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/orders/{id}/payments": {
+      "post": {
+        "summary": "承租人模拟首付或补款",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "INITIAL"
+                        ]
+                      },
+                      "orderVersion": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "simulateFailure": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "orderVersion"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "BALANCE"
+                        ]
+                      },
+                      "billNo": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "orderVersion": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "simulateFailure": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "更新后的收银台",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "orderId": {
+                          "type": "string"
+                        },
+                        "orderVersion": {
+                          "type": "integer"
+                        },
+                        "billNo": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "payable": {
+                          "type": "string"
+                        },
+                        "netPaid": {
+                          "type": "string"
+                        },
+                        "due": {
+                          "type": "string"
+                        },
+                        "refundable": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "订单版本、冻结账单或状态已经改变"
+          }
+        }
+      }
+    },
+    "/admin/orders/{id}/changes": {
+      "post": {
+        "summary": "取车店或总部提出故障换车",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "vehicleId": {
+                    "type": "integer",
+                    "format": "int64"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 300
+                  },
+                  "evidence": {
+                    "$ref": "#/components/schemas/SwapEvidence"
+                  }
+                },
+                "required": [
+                  "vehicleId",
+                  "reason",
+                  "evidence"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "已进入待确认",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "integer",
+                          "format": "int64"
+                        },
+                        "status": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "缺少两车凭证或照片无效"
+          }
+        }
+      }
+    },
+    "/orders/{id}/changes/{changeId}/reject-swap": {
+      "post": {
+        "summary": "承租人拒绝换车提议",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "changeId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 300
+                  }
+                },
+                "required": [
+                  "reason"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "原单保留，换车提议已拒绝",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "integer",
+                          "format": "int64"
+                        },
+                        "status": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "申请已经处理"
+          }
+        }
+      }
+    },
+    "/admin/orders/{id}/changes/{changeId}/withdraw-swap": {
+      "post": {
+        "summary": "取车店或总部撤回换车提议",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "changeId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 300
+                  }
+                },
+                "required": [
+                  "reason"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "原单保留，换车提议已关闭",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "integer",
+                          "format": "int64"
+                        },
+                        "status": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "申请已经处理"
+          }
+        }
+      }
+    },
     "/admin/orders/{id}/changes/{changeId}/decision": {
       "post": {
         "summary": "取车店或总部审核改单或续租",
@@ -5422,6 +5920,68 @@
           "endAt"
         ]
       },
+      "SwapInspection": {
+        "type": "object",
+        "properties": {
+          "mileageKm": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "condition": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "photoIds": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 8,
+            "uniqueItems": true,
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "mileageKm",
+          "condition",
+          "photoIds"
+        ]
+      },
+      "SwapEvidence": {
+        "type": "object",
+        "properties": {
+          "original": {
+            "$ref": "#/components/schemas/SwapInspection"
+          },
+          "replacement": {
+            "$ref": "#/components/schemas/SwapInspection"
+          }
+        },
+        "required": [
+          "original",
+          "replacement"
+        ]
+      },
+      "ChangeLine": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "before": {
+            "type": "string"
+          },
+          "after": {
+            "type": "string"
+          },
+          "delta": {
+            "type": "string"
+          }
+        }
+      },
       "ChangeQuote": {
         "type": "object",
         "properties": {
@@ -5478,6 +6038,12 @@
           },
           "releaseRequired": {
             "type": "boolean"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChangeLine"
+            }
           },
           "validUntil": {
             "type": "string",

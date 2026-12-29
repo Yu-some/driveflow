@@ -1,6 +1,7 @@
 package com.driveflow.modules.handover;
 
 import com.driveflow.modules.order.OrderChanges;
+import com.driveflow.modules.order.ReturnAppointments;
 import com.driveflow.modules.order.OrderChanges.Kind;
 import com.driveflow.modules.order.OrderChanges.SubmitInput;
 import com.driveflow.modules.order.OrderChanges.Target;
@@ -64,6 +65,7 @@ class TimedSettlementIntegrationTest {
     @Autowired OrderService orders;
     @Autowired OrderChanges changes;
     @Autowired PaymentService payments;
+    @Autowired ReturnAppointments returns;
     @Autowired CouponWalletService coupons;
     @Autowired HandoverService handovers;
     @Autowired SettlementService settlements;
@@ -79,6 +81,7 @@ class TimedSettlementIntegrationTest {
     String carId;
     LocalDate day;
     OffsetDateTime startAt, endAt;
+    Long alternateStore;
 
     private UserView account(String role, String suffix) {
         String name = tag + suffix;
@@ -140,6 +143,10 @@ class TimedSettlementIntegrationTest {
         db.update("DELETE FROM protection_plan_version WHERE publisher_id=?", admin.id());
         db.update("DELETE FROM vehicle_status_history WHERE vehicle_id=?", car);
         db.update("DELETE FROM vehicle WHERE id=?", car);
+        if (alternateStore != null) {
+            db.update("DELETE FROM store_time_slot WHERE store_id=?", alternateStore);
+            db.update("DELETE FROM store WHERE id=?", alternateStore);
+        }
         db.update("DELETE FROM pricing_version WHERE publisher_id=?", admin.id());
         db.update("DELETE k FROM idempotency_record k JOIN user_account u ON k.actor_id=u.id WHERE u.username LIKE ?", tag + "%");
         db.update("DELETE FROM user_account WHERE username LIKE ?", tag + "%");
@@ -207,6 +214,48 @@ class TimedSettlementIntegrationTest {
         var released = payments.ledger(driver, id);
         assertEquals("RELEASED", released.depositStatus());
         assertEquals("0.00", released.depositAmount());
+    }
+
+    @Test
+    void changeOfReturnStoreAndFrozenOverdueBillCanEachBePaidOnce() {
+        long id = approvedTimedOrder(startAt, endAt);
+        var initial = payments.ledger(driver, id);
+        var target = new Target(startAt.plusDays(1), endAt.plusDays(1), 1L, null, null);
+        var preview = changes.quote(driver, id, new OrderChanges.QuoteInput(Kind.MODIFY, target));
+        var submitted = changes.submit(driver, id, UUID.randomUUID(),
+                new SubmitInput(Kind.MODIFY, target, initial.orderVersion(), preview.proposedQuote().quoteFingerprint(), false));
+        changes.decide(admin, id, submitted.id(), UUID.randomUUID(), new OrderChanges.Review(Decision.APPROVE, null));
+        assertEquals("ORDER_VERSION_CHANGED", assertThrows(ResponseStatusException.class,
+                () -> payments.pay(driver, id, new Pay("INITIAL", false, null, initial.orderVersion()))).getReason());
+        assertTrue(payments.ledger(driver, id).entries().isEmpty());
+        payments.pay(driver, id, new Pay("INITIAL", false, null, initial.orderVersion() + 1));
+        makePickupWindowNow(id);
+        handovers.checkout(admin, id, UUID.randomUUID(), new HandoverInput(100, "正常", List.of()));
+
+        db.update("INSERT INTO store(city,name,address,phone) VALUES ('北京',?,'测试路','010-00000001')", tag);
+        alternateStore = db.queryForObject("SELECT id FROM store WHERE name=?", Long.class, tag);
+        db.update("INSERT INTO store_time_slot(store_id,start_hour) VALUES (?,10)", alternateStore);
+        var fee = new BigDecimal(returns.slots(driver, id, alternateStore, day).data().fee());
+        returns.submit(driver, id, UUID.randomUUID(), new ReturnAppointments.Request(alternateStore, day, 10, false, "", fee, null));
+        long appointment = db.queryForObject("SELECT id FROM return_appointment WHERE order_id=?", Long.class, id);
+        returns.decide(admin, id, appointment, UUID.randomUUID(), new Review(Decision.APPROVE, null));
+        assertEquals(fee.toPlainString(), payments.ledger(driver, id).due());
+        var rentalPayment = payments.pay(driver, id, new Pay("BALANCE", false));
+        assertEquals("0.00", rentalPayment.due());
+        assertEquals(rentalPayment.entries(), payments.pay(driver, id, new Pay("BALANCE", false)).entries());
+
+        Instant now = Instant.now();
+        db.update("UPDATE rental_order SET start_at=?,end_at=?,start_date=?,end_date=? WHERE id=?",
+                Timestamp.from(now.minusSeconds(6 * 3600)), Timestamp.from(now.minusSeconds(2 * 3600)),
+                LocalDate.now(ZONE), LocalDate.now(ZONE), id);
+        handovers.returnCar(admin, id, UUID.randomUUID(), new HandoverInput(300, "正常", List.of()));
+        var finalBill = payments.ledger(driver, id);
+        assertEquals("40.00", finalBill.due());
+        var finalPayment = payments.pay(driver, id, new Pay("BALANCE", false, finalBill.billNo()));
+        assertEquals("0.00", finalPayment.due());
+        assertEquals(2, finalPayment.entries().stream().filter(entry -> entry.kind().equals("SUPPLEMENT")).count());
+        assertEquals(finalPayment.entries(), payments.pay(driver, id, new Pay("BALANCE", false, finalBill.billNo())).entries());
+        assertEquals(SETTLED, settlements.settle(admin, id, UUID.randomUUID()).status());
     }
 
     @Test

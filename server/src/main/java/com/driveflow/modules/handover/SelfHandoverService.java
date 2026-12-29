@@ -141,6 +141,7 @@ public class SelfHandoverService {
                 throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
             requireFlag(row.returnStoreId(), "self_return", "SELF_RETURN_UNSUPPORTED");
             validate(input);
+            orders.requireReturnMileage(orderId, input.mileageKm());
             if (Boolean.TRUE.equals(input.simulateFailure()))
                 throw new ResponseStatusException(CONFLICT, "LOCK_FAILED");
             if (pendingReturn(orderId))

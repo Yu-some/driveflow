@@ -14,7 +14,7 @@ const maintenance = defineModel<boolean>('maintenance', { default: false })
   <label>里程表读数（km）
     <input v-model.number="mileageKm" type="number" min="0" :disabled="busy" required />
   </label>
-  <label>油量 / 电量读数
+  <label v-if="mode !== 'SWAP'">油量 / 电量读数
     <input v-model="energyLevel" type="text" maxlength="4" placeholder="如 65%" :disabled="busy" />
   </label>
   <label v-if="mode === 'RETURN'">验车结果
@@ -23,7 +23,7 @@ const maintenance = defineModel<boolean>('maintenance', { default: false })
   <label>车况说明
     <textarea v-model="reason" rows="3" maxlength="500" :disabled="busy" required />
   </label>
-  <label>车况照片（可选，PNG / JPEG，不超过 5 MiB）
+  <label>车况照片（{{ mode === 'SWAP' ? '必填' : '可选' }}，PNG / JPEG，不超过 5 MiB）
     <input type="file" accept="image/jpeg,image/png" multiple :disabled="busy || photoBusy" @change="emit('pick', $event)" />
   </label>
   <div v-if="previews.length" class="thumbs">

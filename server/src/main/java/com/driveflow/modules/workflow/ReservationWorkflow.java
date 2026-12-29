@@ -49,21 +49,23 @@ public class ReservationWorkflow {
     public record ProcessView(String instanceId, String currentNode, List<String> completedNodes, List<Step> history) {}
 
     public Page<Task> page(Scope scope, int page, int size) {
-        var query = history.createHistoricTaskInstanceQuery().processDefinitionKey(KEY);
-        if (scope == Scope.PENDING) query.unfinished();
-        else query.finished();
-        long total = query.count();
-        var result = query.orderByHistoricTaskInstanceStartTime().desc().orderByTaskId().desc()
-                .listPage((page - 1) * size, size);
-        if (result.isEmpty()) return new Page<>(List.of(), page, size, total);
-        record Ref(String processId, String id, String orderNo) {}
-        var orders = db.sql("SELECT process_id,id,order_no FROM rental_order WHERE process_id IN (:ids)")
-                .param("ids", result.stream().map(t -> t.getProcessInstanceId()).toList()).query(Ref.class).list();
-        var items = result.stream().map(task -> {
-            var order = orders.stream().filter(o -> o.processId().equals(task.getProcessInstanceId()))
-                    .findFirst().orElseThrow();
-            return new Task(task.getId(), order.id(), order.orderNo(), task.getCreateTime().toInstant());
-        }).toList();
+        return page(scope, page, size, null);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<Task> page(Scope scope, int page, int size, Long storeId) {
+        // 先按取车门店限制 Flowable 历史任务，再计数和分页，兼容已有流程实例。
+        String from = """
+                 FROM ACT_HI_TASKINST t JOIN rental_order o ON o.process_id=t.PROC_INST_ID_
+                 WHERE t.TASK_DEF_KEY_='review' AND (:store IS NULL OR o.pickup_store_id=:store)
+                 AND t.END_TIME_
+                """ + (scope == Scope.PENDING ? " IS NULL" : " IS NOT NULL");
+        long total = db.sql("SELECT COUNT(*)" + from).param("store", storeId).query(Long.class).single();
+        var items = db.sql("SELECT t.ID_,o.id,o.order_no,t.START_TIME_" + from
+                        + " ORDER BY t.START_TIME_ DESC,t.ID_ DESC LIMIT :size OFFSET :offset")
+                .param("store", storeId).param("size", size).param("offset", (page - 1L) * size)
+                .query((rs, n) -> new Task(rs.getString(1), rs.getString(2), rs.getString(3),
+                        rs.getTimestamp(4).toInstant())).list();
         return new Page<>(items, page, size, total);
     }
 

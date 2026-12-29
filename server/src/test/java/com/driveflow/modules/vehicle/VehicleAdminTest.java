@@ -266,6 +266,10 @@ class VehicleAdminTest {
         int version = json.readTree(published.getContentAsByteArray()).at("/data/versionNo").asInt();
         http.perform(get("/api/v1/admin/pricing-rules").with(as(admin)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.versionNo").value(version));
+        http.perform(get("/api/v1/admin/pricing-rules/versions").with(as(admin)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].versionNo").value(version))
+                .andExpect(jsonPath("$.data[0].tiers[0].minDays").value(7));
+        http.perform(get("/api/v1/admin/pricing-rules/versions").with(as(driver))).andExpect(status().isForbidden());
         http.perform(put("/api/v1/admin/pricing-rules").with(as(driver))
                         .contentType("application/json").content(json.writeValueAsBytes(rule)))
                 .andExpect(status().isForbidden());
@@ -345,7 +349,7 @@ class VehicleAdminTest {
         publishRule();
         String model = "问界 M5 " + tag;
         long first = listedWith("EV", "AUTO", 520, model);
-        listedWith("EV", "AUTO", 520, model);
+        long second = listedWith("EV", "AUTO", 520, model);
         long petrol = listedWith("PETROL", "MANUAL", 300, model);
 
         LocalDate start = availability.today().plusDays(1);
@@ -359,6 +363,16 @@ class VehicleAdminTest {
                         org.hamcrest.Matchers.hasItem(2)))
                 .andExpect(jsonPath("$.data.items[?(@.id=='" + petrol + "')]").isEmpty());
 
+        db.update("UPDATE vehicle SET daily_price=200 WHERE id=?", second);
+        for (int page = 1; page <= 2; page++) {
+            http.perform(get("/api/v1/vehicles").with(as(driver))
+                            .param("model", model).param("energy", "EV").param("pickupStoreId", "1")
+                            .param("startDate", start.toString()).param("endDate", start.plusDays(2).toString())
+                            .param("sort", "TOTAL_ASC").param("size", "1").param("page", Integer.toString(page)))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(2))
+                    .andExpect(jsonPath("$.data.items.length()").value(1))
+                    .andExpect(jsonPath("$.data.items[0].id").value(String.valueOf(page == 1 ? second : first)));
+        }
         http.perform(get("/api/v1/vehicles?energy=STEAM").with(as(driver))).andExpect(status().isBadRequest());
         http.perform(get("/api/v1/vehicles?minSeats=10").with(as(driver))).andExpect(status().isBadRequest());
         http.perform(get("/api/v1/vehicles?minLuggage=2001").with(as(driver))).andExpect(status().isBadRequest());
