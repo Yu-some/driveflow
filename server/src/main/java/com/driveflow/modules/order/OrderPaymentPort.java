@@ -67,7 +67,13 @@ public class OrderPaymentPort {
 
     /** 交车前取消或过期：按净已付退款并解冻全部已冻结押金，失败记录留待原业务键重试（此处仅模拟成功）。 */
     public void refundOnClosed(long orderId, long operatorId) {
+        refundOnClosed(orderId, operatorId, false);
+    }
+
+    /** 兼容旧签名；simulateFailure=true 时按原业务键登记 FAILED 退款/解押流水，供原流水重试。 */
+    public void refundOnClosed(long orderId, long operatorId, boolean simulateFailure) {
         if (!available()) return;
+        String billNo = db.sql("SELECT bill_no FROM rental_order WHERE id=?").param(orderId).query(String.class).optional().orElse(null);
         BigDecimal net = netPaid(orderId);
         boolean refunded = false;
         if (net.signum() > 0) {
@@ -76,8 +82,8 @@ public class OrderPaymentPort {
                        AND kind IN ('PAY','SUPPLEMENT') ORDER BY id DESC LIMIT 1
                     """).param(orderId).query(Long.class).optional().orElse(null);
             if (!keyExists(orderId + ":REFUND")) {
-                insert(orderId, orderId + ":REFUND", "REFUND", net, source, null, null, operatorId);
-                refunded = true;
+                insert(orderId, orderId + ":REFUND", "REFUND", net, source, null, billNo, simulateFailure, operatorId, "模拟退款失败");
+                refunded = !simulateFailure;
             }
         }
         var frozen = db.sql("""
@@ -90,8 +96,8 @@ public class OrderPaymentPort {
             String type = (String) entry[1];
             String key = orderId + ":RELEASE:" + type;
             if (keyExists(key)) continue;
-            insert(orderId, key, "RELEASE", (BigDecimal) entry[2], (Long) entry[0], type, null, operatorId);
-            releasedAmount = releasedAmount.add((BigDecimal) entry[2]);
+            insert(orderId, key, "RELEASE", (BigDecimal) entry[2], (Long) entry[0], type, billNo, simulateFailure, operatorId, "模拟解押失败");
+            if (!simulateFailure) releasedAmount = releasedAmount.add((BigDecimal) entry[2]);
         }
         boolean released = releasedAmount.signum() > 0;
         if (refunded || released) {
@@ -145,11 +151,17 @@ public class OrderPaymentPort {
 
     private void insert(long orderId, String businessKey, String kind, BigDecimal amount, Long source,
                         String depositType, String billNo, long operatorId) {
+        insert(orderId, businessKey, kind, amount, source, depositType, billNo, false, operatorId, null);
+    }
+
+    private void insert(long orderId, String businessKey, String kind, BigDecimal amount, Long source,
+                        String depositType, String billNo, boolean failed, long operatorId, String reason) {
         db.sql("""
                 INSERT INTO payment_entry(order_id,business_key,kind,amount,status,deposit_type,source_entry_id,
-                                          bill_no,operator_id,succeeded_at)
-                VALUES (?,?,?,?,'SUCCESS',?,?,?,?,?)
-                """).params(orderId, businessKey, kind, amount.setScale(2, RoundingMode.HALF_UP), depositType, source,
-                billNo, operatorId, Timestamp.from(clock.instant())).update();
+                                          bill_no,operator_id,failure_reason,succeeded_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?)
+                """).params(orderId, businessKey, kind, amount.setScale(2, RoundingMode.HALF_UP),
+                failed ? "FAILED" : "SUCCESS", depositType, source, billNo, operatorId,
+                failed ? reason : null, failed ? null : Timestamp.from(clock.instant())).update();
     }
 }

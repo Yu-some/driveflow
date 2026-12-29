@@ -133,6 +133,7 @@ export function orderError(error: unknown) {
     PICKUP_GUIDE_LOCKED: '完成付款后即可查看订单级取车指引。',
     BALANCE_UNPAID: '差额未结清，请先补款后再确认结算。',
     AFTER_RENTAL_PENDING: '存在待处理的租后事项，请先完成扣款或豁免。',
+    BILL_CHANGED: '账单号已变化，请刷新后重新确认。',
     INVALID_REASON: '请填写 1 至 300 字的原因。',
     PRICING_UNAVAILABLE: '门店尚未发布计价规则。',
   }

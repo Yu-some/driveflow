@@ -34,7 +34,7 @@ async function submit(kind: 'INITIAL' | 'BALANCE') {
   busy.value = true
   error.value = ''
   try {
-    data.value = await pay(props.id, kind)
+    data.value = await pay(props.id, kind, false, data.value?.billNo ?? null)
     emit('updated')
   } catch (e) {
     error.value = message(e, '付款未完成，请稍后重试')

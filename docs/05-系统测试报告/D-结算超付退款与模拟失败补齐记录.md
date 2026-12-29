@@ -11,3 +11,9 @@
 - 新增 `TimedSettlementIntegrationTest.overpaidSettlementRefundsAutomaticallyAndSimulatedFailuresCanBeRetried`：应付 100、净已付 120 → 结算自动登记 20 元退款；模拟退款/解押失败留下 1 条 FAILED REFUND + 2 条 FAILED RELEASE；重试后净已付 100、待退 0、押金 RELEASED；重复结算不重复退款。
 - 隔离 MySQL 8.4 全量后端：**153 项通过，0 失败、0 跳过**。
 - 前端 `npm run typecheck`、`npm run lint` 通过。
+## 第二轮补齐（V19 账单冻结）
+- 迁移 V19__bill_freeze.sql：ental_order.bill_no（唯一，BILL-订单号）、inal_bill_snapshot（应收/净已付/待补/待退/分项/冻结时刻）、ill_frozen_at；验收归还时由 OrderService.fulfill(RETURNED) 冻结一次。
+- payment_entry.bill_no 与收银台 Ledger.billNo 关联冻结账单；超付退款业务键改为 orderId:BILL:{billNo}:REFUND；BALANCE 补款传入的 illNo 不匹配返回 BILL_CHANGED；前端收银台自动回传账单号。
+- 取消接口支持 simulateRefundFailure（order 侧 + 收银台端口均支持模拟失败写 FAILED 退款/解押流水），订单详情取消对话框提供演练勾选。
+- 新增 HTTP 层测试（MockMvc：结算选项请求体、账单号落库、普通用户调用结算/重试 403、管理员重试成功、ledger 返回 billNo 与待退 0）与并发测试（4 线程同时结算仅 1 次成功、结算单 1 份、超付退款 1 笔）；新增取消退款模拟失败后可重试测试。
+- 业务规则 T18、接口规范、接口清单、数据字典同步补充；全量后端 **155 项通过，0 失败、0 跳过**；前端 typecheck/lint 通过。
