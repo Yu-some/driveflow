@@ -7,11 +7,13 @@ import { GridComponent, TooltipComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import { statistics, storeBoard, type Stats, type StoreBoard } from '../../api/statistics'
 import { orderError } from '../../api/order'
+import { useSession } from '../../stores/session'
 
 echarts.use([BarChart, GridComponent, TooltipComponent, CanvasRenderer])
 
 const startDate = ref('')
 const endDate = ref('')
+const branch = useSession().user?.storeId
 const stats = ref<Stats>()
 const board = ref<StoreBoard>()
 const error = ref('')
@@ -42,8 +44,14 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    stats.value = await statistics(startDate.value, endDate.value)
-    board.value = await storeBoard(startDate.value, endDate.value)
+    if (branch) {
+      // 门店管理员只调本店台账接口，不调用总部专用的区间经营统计。
+      stats.value = undefined
+      board.value = await storeBoard(startDate.value, endDate.value)
+    } else {
+      stats.value = await statistics(startDate.value, endDate.value)
+      board.value = await storeBoard(startDate.value, endDate.value)
+    }
     await nextTick()
     renderCharts()
   } catch (e) {
@@ -99,7 +107,7 @@ onBeforeUnmount(() => {
 <template>
   <section class="wrap">
     <div class="split title">
-      <h2>经营大屏</h2>
+      <h2>{{ branch ? '门店经营台账' : '经营大屏' }}</h2>
       <button class="soft" :disabled="loading" @click="load">刷新</button>
     </div>
     <form class="searchbar" @submit.prevent="load">
@@ -108,27 +116,29 @@ onBeforeUnmount(() => {
       <button class="go searchbtn" :disabled="loading">查询</button>
     </form>
     <p v-if="error" role="alert" class="note" style="margin-top:16px;color:#c0392b">{{ error }}</p>
-    <template v-else-if="stats">
-      <div class="grid" style="margin-top:18px">
-        <div class="box"><small>区间已收款收入</small><h3>¥{{ revenueTotal() }}</h3></div>
-        <div class="box"><small>当前出租中订单</small><h3>{{ stats.rentingCount }}</h3></div>
-        <div class="box"><small>区间出租率</small><h3>{{ utilizationText() }}</h3></div>
-      </div>
-      <div class="two" style="margin-top:18px">
-        <div class="box">
-          <h3>每日收入</h3>
-          <p v-if="!stats.revenueByDay.length" class="note">所选区间暂无已收款订单。</p>
-          <div v-show="stats.revenueByDay.length" ref="revenueEl" style="height:280px"></div>
+    <template v-else>
+      <template v-if="!branch && stats">
+        <div class="grid" style="margin-top:18px">
+          <div class="box"><small>区间已收款收入</small><h3>¥{{ revenueTotal() }}</h3></div>
+          <div class="box"><small>当前出租中订单</small><h3>{{ stats.rentingCount }}</h3></div>
+          <div class="box"><small>区间出租率</small><h3>{{ utilizationText() }}</h3></div>
         </div>
-        <div class="box">
-          <h3>热门车型排行</h3>
-          <p v-if="!stats.popularModels.length" class="note">所选区间暂无出车记录。</p>
-          <div v-show="stats.popularModels.length" ref="rankEl" style="height:280px"></div>
+        <div class="two" style="margin-top:18px">
+          <div class="box">
+            <h3>每日收入</h3>
+            <p v-if="!stats.revenueByDay.length" class="note">所选区间暂无已收款订单。</p>
+            <div v-show="stats.revenueByDay.length" ref="revenueEl" style="height:280px"></div>
+          </div>
+          <div class="box">
+            <h3>热门车型排行</h3>
+            <p v-if="!stats.popularModels.length" class="note">所选区间暂无出车记录。</p>
+            <div v-show="stats.popularModels.length" ref="rankEl" style="height:280px"></div>
+          </div>
         </div>
-      </div>
-      <div class="box" style="margin-top:18px">
+      </template>
+      <div v-if="board" class="box" style="margin-top:18px">
         <h3>分店台账</h3>
-        <p v-if="!board || !board.branches.length" class="note">所选区间暂无门店台账。</p>
+        <p v-if="!board.branches.length" class="note">所选区间暂无门店台账。</p>
         <div v-else class="scroll">
           <table>
             <thead>
@@ -154,9 +164,9 @@ onBeforeUnmount(() => {
         </div>
         <p class="sub" style="margin-top:12px;color:#435573">口径：收入与结算单按还车门店归属，在租单按约定还车门店归属；合计行等于各分店相加，可与线下台账逐笔核对。</p>
       </div>
-      <p class="sub" style="margin-top:14px;color:#435573">数据截止：{{ new Date(stats.asOf).toLocaleString('zh-CN') }}；收入仅统计已收款订单。</p>
+      <p v-if="board" class="sub" style="margin-top:14px;color:#435573">数据截止：{{ new Date(board.asOf).toLocaleString('zh-CN') }}；收入仅统计已收款订单。</p>
+      <p v-else-if="!loading" class="box empty">暂无统计数据。</p>
     </template>
-    <p v-else-if="!loading" class="box empty">暂无统计数据。</p>
     <NetworkPanel />
   </section>
 </template>

@@ -60,10 +60,11 @@ SELECT o.id, o.return_store_id, o.end_date, 9+MOD(o.id,9), MOD(o.id,10)=0,
  WHERE o.order_no LIKE 'LDG%'
  ORDER BY o.id;
 
--- 3) 每单一张收款凭证，入账时间取预约日期当天对应小时，凭证号由订单号派生保证唯一。
+-- 3) 每单一张收款凭证，北京营业时间 9~17 点折成 UTC 1~9 点存入 DATETIME，
+--    与应用的 Clock.systemUTC()/connectionTimeZone=UTC 实际写入语义一致；凭证号由订单号派生保证唯一。
 INSERT INTO settlement(order_id,receipt_no,paid_amount,paid_at,operator_id,relocation_fee,fee_adjustment)
 SELECT o.id, CONCAT('LDG-RCPT-',o.order_no), 300.00,
-       TIMESTAMP(o.end_date, SEC_TO_TIME((9+MOD(o.id,9))*3600)), @ledger_admin, 0.00, 0.00
+       TIMESTAMP(o.end_date, SEC_TO_TIME((1+MOD(o.id,9))*3600)), @ledger_admin, 0.00, 0.00
   FROM rental_order o
  WHERE o.order_no LIKE 'LDG%'
  ORDER BY o.id;
