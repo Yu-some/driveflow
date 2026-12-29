@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useSession } from '../../../stores/session'
 import { ApiError } from '../../../api/client'
 import { orderError, orderWriter, quote, type Page, type Quote } from '../../../api/order'
+import { bookingOffers, promotions, type Plan, type RentalPackage } from '../../../api/pricing'
 import { today, plus, vehicle, calendar, timedCalendar, type Vehicle, type Day } from '../../../api/vehicle'
 import { listMyCoupons, memberError, vehicleReviews, type MemberReview, type UserCoupon } from '../../../api/member'
 import QuoteDetails from '../../../components/QuoteDetails.vue'
@@ -33,6 +34,12 @@ const endAt = computed(() => `${end.value}T${endTime.value}:00+08:00`)
 const car = ref<Vehicle>()
 const days = ref<Day[]>([])
 const timeAvailable = ref<boolean>()
+const plans = ref<Plan[]>([])
+const packages = ref<RentalPackage[]>([])
+const protectionPlanId = ref<number>()
+const packageCode = ref('')
+const optionsLoading = ref(true)
+const optionError = ref('')
 const couponCode = ref('')
 const coupons = ref<UserCoupon[]>([])
 const couponError = ref('')
@@ -47,8 +54,15 @@ const reviewError = ref('')
 const formatter = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
 })
+const selectedPlan = computed(() => plans.value.find(plan => plan.id === protectionPlanId.value))
+const fullDays = computed(() => Math.max(0, Math.floor((mode.value === 'TIME'
+  ? Date.parse(endAt.value) - Date.parse(startAt.value)
+  : Date.parse(end.value) - Date.parse(start.value)) / 86400000)))
+const selectedPackage = computed(() => packages.value.find(item => item.code === packageCode.value))
+const packageIneligible = computed(() => !!selectedPackage.value && fullDays.value < selectedPackage.value.minDays)
 function payload() {
-  const selection = { ...trip, vehicleId: id, couponCode: couponCode.value || undefined }
+  const selection = { ...trip, vehicleId: id, couponCode: couponCode.value || undefined,
+    protectionPlanId: protectionPlanId.value, packageCode: packageCode.value || undefined }
   return mode.value === 'TIME'
     ? { ...selection, startAt:startAt.value, endAt:endAt.value }
     : { ...selection, startDate:start.value, endDate:end.value }
@@ -64,7 +78,7 @@ watch([start, end, startTime, endTime, mode], () => {
   days.value = []
   error.value = ''
 })
-watch(couponCode, () => { price.value = undefined; error.value = '' })
+watch([couponCode, protectionPlanId, packageCode], () => { price.value = undefined; error.value = '' })
 watch(() => session.user?.id, async (userId, _, cleanup) => {
   coupons.value = []
   couponCode.value = ''
@@ -80,7 +94,7 @@ watch(() => session.user?.id, async (userId, _, cleanup) => {
   }
 }, { immediate: true })
 async function refresh() {
-  if (busy.value) return
+  if (busy.value || optionsLoading.value || packageIneligible.value) return
   busy.value = true
   error.value = ''
   price.value = undefined
@@ -99,7 +113,20 @@ async function refresh() {
   } catch (e) { error.value = orderError(e) }
   finally { busy.value = false }
 }
-void refresh()
+async function loadOptions() {
+  optionsLoading.value = true
+  optionError.value = ''
+  const [coverage, tariff] = await Promise.allSettled([bookingOffers(), promotions()])
+  if (coverage.status === 'fulfilled') {
+    plans.value = coverage.value.protectionPlans
+    protectionPlanId.value = plans.value.find(plan => plan.code === 'BASIC')?.id
+  }
+  if (tariff.status === 'fulfilled') packages.value = tariff.value.packages
+  if (coverage.status === 'rejected' || tariff.status === 'rejected') optionError.value = '部分保障或套餐选项暂时无法加载。'
+  optionsLoading.value = false
+  await refresh()
+}
+void loadOptions()
 async function loadReviews(page = 1) {
   reviewLoading.value = true
   reviewError.value = ''
@@ -174,6 +201,27 @@ async function submit() {
           <label>取车日期<input v-model="start" type="date" :min="today()" :disabled="busy" required></label>
           <label>还车日期<input v-model="end" type="date" :min="start" :disabled="busy" required></label>
         </div>
+        <div v-if="plans.length || packages.length" class="cols">
+          <label v-if="plans.length">保障方案
+            <select v-model="protectionPlanId" :disabled="busy">
+              <option :value="undefined">不购买保障</option>
+              <option v-for="plan in plans" :key="plan.id" :value="plan.id">
+                {{ plan.name }} · ¥{{ plan.dailyFee }}/天
+              </option>
+            </select>
+          </label>
+          <label v-if="packages.length">租赁套餐
+            <select v-model="packageCode" :disabled="busy">
+              <option value="">不使用套餐</option>
+              <option v-for="item in packages" :key="item.id" :value="item.code" :disabled="fullDays < item.minDays">
+                {{ item.name }} · 满 {{ item.minDays }} 个完整日 · {{ Number((item.discountRate * 10).toFixed(2)) }} 折
+              </option>
+            </select>
+          </label>
+        </div>
+        <p v-if="selectedPlan" class="sub">免赔额 ¥{{ selectedPlan.deductible }}。{{ selectedPlan.terms }}</p>
+        <p v-if="packageIneligible" class="note warning" role="status">当前租期不满足所选套餐，请调整租期或选择其他套餐。</p>
+        <p v-if="optionError" class="sub" role="status">{{ optionError }} <button type="button" :disabled="busy" @click="loadOptions">重试</button></p>
         <label v-if="coupons.length">优惠券
           <select v-model="couponCode" :disabled="busy">
             <option value="">不使用优惠券</option>
@@ -183,7 +231,7 @@ async function submit() {
           </select>
         </label>
         <p v-if="couponError" class="sub" role="status">暂时无法加载券包，仍可继续预订。</p>
-        <button class="soft full" :disabled="busy">更新{{ mode === 'TIME' ? '时刻' : '日期' }}与报价</button>
+        <button class="soft full" :disabled="busy || optionsLoading || packageIneligible">更新{{ mode === 'TIME' ? '时刻' : '日期' }}与报价</button>
         <p v-if="error" role="alert" class="note warning">{{ error }}</p>
         <template v-if="price">
           <QuoteDetails :quote="price" :start="start" />

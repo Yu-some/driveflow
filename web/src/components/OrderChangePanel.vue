@@ -1,20 +1,21 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { request } from '../api/client'
+import { ApiError, request } from '../api/client'
 import { orderError, type Order, type Quote } from '../api/order'
 import { useStores } from '../api/stores'
+import { bookingOffers, type Plan } from '../api/pricing'
 
 interface Change {
   id: number, orderId: number, kind: 'MODIFY'|'EXTEND'|'SWAP', status: string, orderVersion: number,
   newStartAt?: string | null, newEndAt?: string | null, newReturnStoreId?: number | null,
   newVehicleId?: number | null, delta: string, releaseAppointments: number[], releaseConfirmed: boolean,
-  reason?: string | null, createdAt?: string, decidedAt?: string | null, newQuote?: Quote,
+  reason?: string | null, createdAt?: string, decidedAt?: string | null, newQuote?: Quote, validUntil?: string,
 }
 interface Appt { id: number, storeId: number, appointmentDate: string, startHour: number, status: string }
 interface SwapCandidate { id: string, model: string, category: string, dailyPrice: string }
 interface QuoteView {
   kind: string, orderVersion: number, originalPayable: string, proposedPayable: string, delta: string,
-  originalQuote: Quote, proposedQuote: Quote, affectedAppointments: Appt[], releaseRequired: boolean,
+  originalQuote: Quote, proposedQuote: Quote, affectedAppointments: Appt[], releaseRequired: boolean, validUntil: string,
 }
 const props = defineProps<{ order: Order, admin: boolean, branch?: number }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -40,7 +41,10 @@ const kind = ref<'MODIFY'|'EXTEND'>('MODIFY')
 const newStart = ref('')
 const newEnd = ref('')
 const returnStoreId = ref<number>()
+const plans = ref<Plan[]>([])
+const planVersionId = ref<number>()
 const preview = ref<QuoteView>()
+const quoteExpired = ref(false)
 const releaseConfirm = ref(false)
 const simulatePaymentFailure = ref(false)
 const reason = ref('')
@@ -53,6 +57,24 @@ const actionError = ref('')
 const money = (v: string) => '¥' + Number(v).toFixed(2)
 const local = (v?: string | null) => v ? v.slice(0, 16) : ''
 const offset = (v: string) => v.length === 16 ? v + ':00+08:00' : v
+const expiryText = (value: string) => new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
+watch([newStart, newEnd, returnStoreId, planVersionId], () => { preview.value = undefined; releaseConfirm.value = false })
+watch(() => preview.value?.validUntil, (expiry, _, cleanup) => {
+  const remaining = expiry ? Date.parse(expiry) - Date.now() : 0
+  quoteExpired.value = !!expiry && remaining <= 0
+  if (expiry && remaining > 0) {
+    const timer = window.setTimeout(() => { quoteExpired.value = true }, remaining)
+    cleanup(() => window.clearTimeout(timer))
+  }
+})
+watch(() => pending.value?.validUntil, (expiry, _, cleanup) => {
+  if (!expiry) return
+  const timer = window.setTimeout(() => { void load() }, Math.max(0, Date.parse(expiry) - Date.now()) + 100)
+  cleanup(() => window.clearTimeout(timer))
+})
+watch(canModify, async allowed => {
+  if (allowed) plans.value = (await bookingOffers().catch(() => ({ protectionPlans: [] }))).protectionPlans
+}, { immediate: true })
 const deltaText = computed(() => {
   if (!preview.value) return ''
   const d = Number(preview.value.delta)
@@ -69,6 +91,7 @@ function resetForm() {
   newStart.value = local(props.order.startAt)
   newEnd.value = local(props.order.endAt)
   returnStoreId.value = props.order.returnStoreId
+  planVersionId.value = undefined
   preview.value = undefined
   releaseConfirm.value = false
   simulatePaymentFailure.value = false
@@ -105,7 +128,8 @@ watch([canPropose, () => props.order.id, () => props.order.orderVersion],
 function target(k: 'MODIFY'|'EXTEND') {
   return k === 'EXTEND'
     ? { endAt: offset(newEnd.value) }
-    : { startAt: offset(newStart.value), endAt: offset(newEnd.value), returnStoreId: returnStoreId.value }
+    : { startAt: offset(newStart.value), endAt: offset(newEnd.value), returnStoreId: returnStoreId.value,
+        planVersionId: planVersionId.value }
 }
 async function trial() {
   if (busy.value) return
@@ -121,7 +145,7 @@ async function trial() {
   finally { busy.value = false }
 }
 async function submit() {
-  if (!preview.value || busy.value) return
+  if (!preview.value || quoteExpired.value || busy.value) return
   busy.value = true
   actionError.value = ''
   try {
@@ -135,7 +159,10 @@ async function submit() {
     })
     emit('changed')
     await load()
-  } catch (e) { actionError.value = orderError(e) }
+  } catch (e) {
+    actionError.value = orderError(e)
+    if (e instanceof ApiError && e.code === 'CHANGE_QUOTE_EXPIRED') quoteExpired.value = true
+  }
   finally { busy.value = false }
 }
 async function decide(decision: 'APPROVE'|'REJECT') {
@@ -151,7 +178,10 @@ async function decide(decision: 'APPROVE'|'REJECT') {
     })
     emit('changed')
     await load()
-  } catch (e) { actionError.value = orderError(e) }
+  } catch (e) {
+    actionError.value = orderError(e)
+    if (e instanceof ApiError && e.code === 'CHANGE_QUOTE_EXPIRED') await load()
+  }
   finally { busy.value = false }
 }
 async function confirmSwap() {
@@ -197,6 +227,7 @@ async function proposeSwap() {
         <span v-else>替代车辆编号 {{ pending.newVehicleId }}</span>
         <span>　差价 {{ money(pending.delta) }}（{{ Number(pending.delta) >= 0 ? '补款' : '退款' }}）</span>
       </p>
+      <p v-if="pending.validUntil" class="sub">报价有效至 {{ expiryText(pending.validUntil) }}（北京时间）</p>
       <p v-if="pending.reason" class="sub">说明：{{ pending.reason }}</p>
 
       <template v-if="canConfirm">
@@ -232,6 +263,12 @@ async function proposeSwap() {
           <option v-for="s in stores" :key="s.id" :value="s.id">{{ s.name }}（{{ s.openHour }}:00–{{ s.closeHour }}:00）</option>
         </select>
       </label>
+      <label v-if="plans.length">保障方案
+        <select v-model="planVersionId" :disabled="busy">
+          <option :value="undefined">{{ props.order.quote.protectionPlan ? '沿用 ' + props.order.quote.protectionPlan : '沿用原保障选择' }}</option>
+          <option v-for="plan in plans" :key="plan.id" :value="plan.id">{{ plan.name }} · ¥{{ plan.dailyFee }}/天</option>
+        </select>
+      </label>
       <button class="soft" :disabled="busy">试算新行程</button>
     </form>
 
@@ -246,6 +283,8 @@ async function proposeSwap() {
       <p class="split"><span>原价</span><strong>{{ money(preview.originalPayable) }}</strong></p>
       <p class="split"><span>新价</span><strong>{{ money(preview.proposedPayable) }}</strong></p>
       <p class="split"><span>差额</span><strong>{{ deltaText }}</strong></p>
+      <p v-if="quoteExpired" class="error" role="status">报价已过期，请重新试算。</p>
+      <p v-else class="sub">报价有效至 {{ expiryText(preview.validUntil) }}（北京时间）</p>
       <ul v-if="preview.affectedAppointments.length" class="appts">
         <li v-for="a in preview.affectedAppointments" :key="a.id">
           将释放还车预约：{{ a.appointmentDate }} {{ String(a.startHour).padStart(2, '0') }}:00 到 {{ name(a.storeId) }}
@@ -255,7 +294,7 @@ async function proposeSwap() {
         <input v-model="releaseConfirm" type="checkbox" :disabled="busy">
         我同意释放以上还车预约，并在续租生效后重新预约还车
       </label>
-      <button type="button" class="go" :disabled="busy || (preview.releaseRequired && !releaseConfirm)" @click="submit">
+      <button type="button" class="go" :disabled="busy || quoteExpired || (preview.releaseRequired && !releaseConfirm)" @click="submit">
         提交{{ kind === 'MODIFY' ? '改单' : '续租' }}申请
       </button>
     </div>

@@ -29,6 +29,8 @@ public class OrderExpiry {
     @Scheduled(fixedDelay = 60000)
     public void scan() {
         scan(null, null);
+        db.sql("DELETE FROM order_change_quote WHERE valid_until<=? ORDER BY valid_until LIMIT 1000")
+                .param(java.sql.Timestamp.from(availability.now())).update();
         var time = availability.localTime();
         var ids = db.sql("""
                 SELECT order_id FROM return_appointment WHERE status IN ('PENDING','APPROVED')

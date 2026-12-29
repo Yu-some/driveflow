@@ -3,6 +3,7 @@ package com.driveflow.modules.order;
 import com.driveflow.common.IdempotencyService;
 import com.driveflow.modules.message.OrderNotifications;
 import com.driveflow.modules.order.OrderData.Decision;
+import com.driveflow.modules.order.OrderData.Page;
 import com.driveflow.modules.order.OrderData.Row;
 import com.driveflow.modules.pricing.BookingPricing;
 import com.driveflow.modules.pricing.BookingPricing.Item;
@@ -13,6 +14,7 @@ import com.driveflow.modules.trace.OrderEvents;
 import com.driveflow.modules.user.entity.Account.UserView;
 import com.driveflow.modules.user.license.DriverLicenseService;
 import com.driveflow.modules.vehicle.VehicleLifecycle;
+import com.driveflow.modules.workflow.ReservationWorkflow.Scope;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -34,6 +36,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
@@ -42,6 +45,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 import static org.springframework.http.HttpStatus.*;
+import static com.driveflow.modules.pricing.BookingPricing.CHANGE_QUOTE_TTL;
 
 /**
  * T17 取车前改单、在租续租与故障换车。每单同时最多一笔待处理申请，提交不预占新增时段，
@@ -70,14 +74,16 @@ public class OrderChanges {
     public record AppointmentView(long id, long storeId, LocalDate appointmentDate, int startHour, String status) {}
     public record QuoteView(String kind, int orderVersion, String originalPayable, String proposedPayable,
                             String delta, Quote originalQuote, Quote proposedQuote,
-                            List<AppointmentView> affectedAppointments, boolean releaseRequired) {}
+                            List<AppointmentView> affectedAppointments, boolean releaseRequired, Instant validUntil) {}
     public record ChangeView(long id, long orderId, String kind, String status, int orderVersion,
                              OffsetDateTime newStartAt, OffsetDateTime newEndAt, Long newReturnStoreId,
                              Long newVehicleId, String delta, List<Long> releaseAppointments,
                              boolean releaseConfirmed, String reason, String createdAt, String decidedAt,
-                             Quote newQuote) implements IdempotencyService.Resource {
+                             Quote newQuote, @JsonInclude(JsonInclude.Include.NON_NULL) Instant validUntil)
+            implements IdempotencyService.Resource {
         public String resourceId() { return String.valueOf(id); }
     }
+    public record Task(String taskId, String orderId, String orderNo, Instant createdAt, String status, Instant validUntil) {}
 
     private final OrderStore store;
     private final OrderService orders;
@@ -118,32 +124,67 @@ public class OrderChanges {
                             BigDecimal rentAmount, BigDecimal relocationFee, String vehicleSnapshot,
                             List<Long> affectedIds) {}
     private record AppointmentRow(long id, long storeId, LocalDate appointmentDate, int startHour, String status) {}
+    private record QuoteTicket(String priceFingerprint, String releaseAppointments, Timestamp validUntil) {}
     private record ChangeRow(long id, long orderId, Kind kind, String status, int orderVersion, Timestamp newStartAt,
                              Timestamp newEndAt, Long newReturnStoreId, Long newVehicleId, Long planVersionId,
                              boolean releaseConfirm, String releaseAppointments, String oldQuoteSnapshot,
                              String newQuoteSnapshot, String quoteFingerprint, BigDecimal delta, String reason,
-                             Long reviewerId, Timestamp decidedAt, Timestamp createdAt) {}
+                             Long reviewerId, Timestamp decidedAt, Timestamp createdAt, Timestamp quoteValidUntil) {}
 
     // ---------- 查询 ----------
+
+    @Transactional(readOnly = true)
+    public Page<Task> tasks(UserView actor, Kind kind, Scope scope, int page, int size) {
+        requireAdmin(actor);
+        if (kind == Kind.SWAP) throw new ResponseStatusException(BAD_REQUEST, "INVALID_KIND");
+        String taskStatus = """
+                CASE WHEN c.status='PENDING' AND c.quote_valid_until<=:now THEN 'EXPIRED' ELSE c.status END
+                """;
+        String from = """
+                 FROM order_change c JOIN rental_order o ON o.id=c.order_id
+                 WHERE c.kind=:kind AND (:storeId IS NULL OR o.pickup_store_id=:storeId) AND
+                """ + " (" + taskStatus + ") " + (scope == Scope.PENDING ? "= 'PENDING'" : "<> 'PENDING'");
+        var count = db.sql("SELECT COUNT(*)" + from);
+        var query = db.sql("SELECT c.id,c.order_id,o.order_no,c.created_at,c.quote_valid_until, "
+                + taskStatus + " AS task_status" + from
+                + " ORDER BY c.created_at DESC,c.id DESC LIMIT :size OFFSET :offset");
+        var now = Timestamp.from(availability.now());
+        for (var statement : List.of(count, query)) {
+            statement.param("kind", kind.name()).param("storeId", actor.storeId()).param("now", now);
+        }
+        return new Page<>(query.param("size", size).param("offset", (page - 1L) * size)
+                .query((rs, n) -> new Task(rs.getString("id"), rs.getString("order_id"), rs.getString("order_no"),
+                        rs.getTimestamp("created_at").toInstant(), rs.getString("task_status"),
+                        instant(rs.getTimestamp("quote_valid_until")))).list(), page, size, count.query(Long.class).single());
+    }
 
     public List<ChangeView> list(UserView actor, long orderId) {
         orders.requireVisible(orderId, actor, "ADMIN".equals(actor.role()));
         return db.sql("""
                 SELECT id,order_id,kind,status,order_version,new_start_at,new_end_at,new_return_store_id,new_vehicle_id,
                        plan_version_id,release_confirm,release_appointments,old_quote_snapshot,new_quote_snapshot,
-                       quote_fingerprint,delta,reason,reviewer_id,decided_at,created_at
+                       quote_fingerprint,delta,reason,reviewer_id,decided_at,created_at,quote_valid_until
                   FROM order_change WHERE order_id=? ORDER BY id DESC
                 """).param(orderId).query(this::mapChange).list().stream().map(this::view).toList();
     }
 
     public QuoteView quote(UserView actor, long id, QuoteInput input) {
         if (input == null || input.kind() == null || input.target() == null) throw new ResponseStatusException(BAD_REQUEST, "INVALID_TARGET");
-        Row row = orders.requireVisible(id, actor, "ADMIN".equals(actor.role()));
+        if (!"USER".equals(actor.role())) throw new ResponseStatusException(FORBIDDEN, "FORBIDDEN");
+        if (input.kind() == Kind.SWAP) throw new ResponseStatusException(BAD_REQUEST, "INVALID_KIND");
+        Row row = orders.requireVisible(id, actor, false);
         Proposal p = proposal(row, input.kind(), input.target());
+        String token = UUID.randomUUID().toString();
+        Instant validUntil = availability.now().plus(CHANGE_QUOTE_TTL).truncatedTo(ChronoUnit.MILLIS);
+        db.sql("""
+                INSERT INTO order_change_quote(token,order_id,order_version,kind,price_fingerprint,release_appointments,valid_until)
+                VALUES (?,?,?,?,?,?,?)
+                """).params(token, id, row.orderVersion(), input.kind().name(), p.newQuote().quoteFingerprint(),
+                appointmentIds(p.affectedIds()), Timestamp.from(validUntil)).update();
         BigDecimal original = row.rentAmount().add(row.relocationFee()).setScale(2, RoundingMode.HALF_UP);
         return new QuoteView(input.kind().name(), row.orderVersion(), original.toPlainString(),
-                p.newQuote().total(), p.delta().toPlainString(), p.oldQuote(), p.newQuote(),
-                affectedView(p.affectedIds()), !p.affectedIds().isEmpty());
+                p.newQuote().total(), p.delta().toPlainString(), p.oldQuote(), p.newQuote().withFingerprint(token),
+                affectedView(p.affectedIds()), !p.affectedIds().isEmpty(), validUntil);
     }
 
     // ---------- 用户提交改单 / 续租 ----------
@@ -160,9 +201,19 @@ public class OrderChanges {
             }
             if (input.kind() == Kind.SWAP) throw new ResponseStatusException(BAD_REQUEST, "INVALID_KIND");
             if (input.orderVersion() != row.orderVersion()) throw new ResponseStatusException(CONFLICT, "ORDER_VERSION_CHANGED");
+            var ticket = db.sql("""
+                    SELECT price_fingerprint,release_appointments,valid_until FROM order_change_quote
+                     WHERE token=? AND order_id=? AND order_version=? AND kind=?
+                    """).params(input.quoteFingerprint(), id, row.orderVersion(), input.kind().name())
+                    .query((rs, n) -> new QuoteTicket(rs.getString(1), rs.getString(2), rs.getTimestamp(3))).optional()
+                    .orElseThrow(() -> new ResponseStatusException(CONFLICT, "CHANGE_QUOTE_EXPIRED"));
+            requireUnexpired(ticket.validUntil());
             Proposal p = proposal(row, input.kind(), input.target());
-            if (!p.newQuote().quoteFingerprint().equals(input.quoteFingerprint())) {
+            if (!p.newQuote().quoteFingerprint().equals(ticket.priceFingerprint())) {
                 throw new ResponseStatusException(CONFLICT, "PRICE_CHANGED");
+            }
+            if (!appointmentIds(p.affectedIds()).equals(ticket.releaseAppointments())) {
+                throw new ResponseStatusException(CONFLICT, "CHANGE_APPOINTMENTS_CHANGED");
             }
             checkAvailability(row, p);
             if (!p.affectedIds().isEmpty() && !Boolean.TRUE.equals(input.releaseConfirm())) {
@@ -172,8 +223,10 @@ public class OrderChanges {
             String text = input.kind() == Kind.MODIFY
                     ? "订单 " + row.orderNo() + " 已提交改单申请，等待门店审核"
                     : "订单 " + row.orderNo() + " 已提交续租申请，等待门店审核";
-            return insertPending(row, p, input.kind(), input.target(), Long.parseLong(actor.id()), actor.role(),
-                    action, text, p.affectedIds(), Boolean.TRUE.equals(input.releaseConfirm()), null);
+            requireUnexpired(ticket.validUntil());
+            expirePending(id);
+            return insertPending(row, p, input.kind(), userId, actor.role(),
+                    action, text, p.affectedIds(), Boolean.TRUE.equals(input.releaseConfirm()), null, ticket.validUntil());
         });
     }
 
@@ -190,6 +243,7 @@ public class OrderChanges {
                     if (ch.orderId() != id) throw new ResponseStatusException(BAD_REQUEST, "INVALID_CHANGE");
                     if (!"PENDING".equals(ch.status())) throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
                     if (ch.kind() == Kind.SWAP) throw new ResponseStatusException(BAD_REQUEST, "SWAP_CONFIRMED_BY_USER");
+                    requireUnexpired(ch.quoteValidUntil());
                     if (ch.orderVersion() != row.orderVersion()) throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
                     String reason = reason(input.reason(), input.decision() == Decision.REJECT);
                     String label = ch.kind() == Kind.MODIFY ? "改单" : "续租";
@@ -211,6 +265,7 @@ public class OrderChanges {
                         throw new ResponseStatusException(CONFLICT, "CHANGE_APPOINTMENTS_CHANGED");
                     }
                     checkAvailability(row, p);
+                    requireUnexpired(ch.quoteValidUntil());
                     apply(actor, row, ch, p, reason, Boolean.TRUE.equals(input.simulatePaymentFailure()));
                     return view(load(changeId));
                 });
@@ -249,8 +304,9 @@ public class OrderChanges {
                     Proposal p = proposal(row, Kind.SWAP, new Target(null, null, null, input.vehicleId(), null));
                     checkAvailability(row, p);
                     String text = "订单 " + row.orderNo() + " 因车辆故障提供替代车辆，请确认是否接受";
-                    return insertPending(row, p, Kind.SWAP, new Target(null, null, null, input.vehicleId(), null),
-                            Long.parseLong(actor.id()), actor.role(), "SWAP_PROPOSE", text, List.of(), false, reason);
+                    expirePending(id);
+                    return insertPending(row, p, Kind.SWAP, Long.parseLong(actor.id()), actor.role(),
+                            "SWAP_PROPOSE", text, List.of(), false, reason, null);
                 });
     }
 
@@ -303,7 +359,7 @@ public class OrderChanges {
         Long planId = t.planVersionId() != null ? t.planVersionId() : old.protectionPlanId();
         var vehicle = pricing.lockVehicle(row.vehicleId());
         Priced priced = pricing.routeAt(vehicle, t.startAt(), t.endAt(), row.pickupStoreId(), dest, planId, row.userId());
-        Quote nq = promotions.retainCoupon(old, priced.quote(), row.couponCode());
+        Quote nq = promotions.retainPromotions(old, priced.quote(), row.couponCode());
         BigDecimal oldPayable = row.rentAmount().add(row.relocationFee());
         BigDecimal total = new BigDecimal(nq.total()).setScale(2, RoundingMode.HALF_UP);
         BigDecimal delta = total.subtract(oldPayable).setScale(2, RoundingMode.HALF_UP);
@@ -384,7 +440,7 @@ public class OrderChanges {
         OffsetDateTime endAt = OffsetDateTime.ofInstant(row.endAt(), ZONE);
         Priced priced = pricing.routeAt(nv, startAt, endAt, row.pickupStoreId(), row.returnStoreId(),
                 old.protectionPlanId(), row.userId());
-        Quote nq = promotions.retainCoupon(old, priced.quote(), row.couponCode());
+        Quote nq = promotions.retainPromotions(old, priced.quote(), row.couponCode());
         BigDecimal oldPayable = row.rentAmount().add(row.relocationFee());
         BigDecimal total = new BigDecimal(nq.total()).setScale(2, RoundingMode.HALF_UP);
         BigDecimal delta = total.subtract(oldPayable).setScale(2, RoundingMode.HALF_UP);
@@ -416,23 +472,47 @@ public class OrderChanges {
 
     // ---------- 写入 ----------
 
-    private ChangeView insertPending(Row row, Proposal p, Kind kind, Target target, long actorId, String role,
+    private void expirePending(long orderId) {
+        var now = Timestamp.from(availability.now());
+        db.sql("""
+                UPDATE order_change SET status='EXPIRED',decided_at=quote_valid_until
+                 WHERE order_id=? AND status='PENDING' AND quote_valid_until<=?
+                """).params(orderId, now).update();
+    }
+
+    private static String appointmentIds(List<Long> ids) {
+        return ids.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(","));
+    }
+
+    private boolean expired(Timestamp validUntil) {
+        return validUntil != null && !validUntil.toInstant().isAfter(availability.now());
+    }
+
+    private void requireUnexpired(Timestamp validUntil) {
+        if (expired(validUntil)) throw new ResponseStatusException(CONFLICT, "CHANGE_QUOTE_EXPIRED");
+    }
+
+    private static Instant instant(Timestamp timestamp) {
+        return timestamp == null ? null : timestamp.toInstant();
+    }
+
+    private ChangeView insertPending(Row row, Proposal p, Kind kind, long actorId, String role,
                                      String action, String notification, List<Long> affected, boolean releaseConfirm,
-                                     String reason) {
+                                     String reason, Timestamp quoteValidUntil) {
         try {
             db.sql("""
                     INSERT INTO order_change(order_id,kind,order_version,status,old_start_at,old_end_at,old_return_store_id,old_vehicle_id,new_start_at,new_end_at,
                       new_return_store_id,new_vehicle_id,plan_version_id,release_confirm,release_appointments,
-                      old_quote_snapshot,new_quote_snapshot,quote_fingerprint,delta,reason)
-                    VALUES (?,?,?,'PENDING',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                      old_quote_snapshot,new_quote_snapshot,quote_fingerprint,delta,reason,quote_valid_until)
+                    VALUES (?,?,?,'PENDING',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                     """).params(row.id(), kind.name(), row.orderVersion(),
                     row.startAt() == null ? null : Timestamp.from(row.startAt()),
                     row.endAt() == null ? null : Timestamp.from(row.endAt()), row.returnStoreId(), row.vehicleId(),
                     Timestamp.from(p.newStartAt()), Timestamp.from(p.newEndAt()),
                     p.returnStoreId(), p.vehicleId(), p.planId(), releaseConfirm,
-                    affected.isEmpty() ? null : affected.stream().map(String::valueOf).reduce((a, b) -> a + "," + b).orElse(null),
+                    affected.isEmpty() ? null : appointmentIds(affected),
                     store.encode(p.oldQuote()), store.encode(p.newQuote()), p.newQuote().quoteFingerprint(),
-                    p.delta().setScale(2, RoundingMode.HALF_UP), reason).update();
+                    p.delta().setScale(2, RoundingMode.HALF_UP), reason, quoteValidUntil).update();
         } catch (DuplicateKeyException e) {
             throw new ResponseStatusException(CONFLICT, "CHANGE_PENDING");
         }
@@ -534,7 +614,7 @@ public class OrderChanges {
         return db.sql("""
                 SELECT id,order_id,kind,status,order_version,new_start_at,new_end_at,new_return_store_id,new_vehicle_id,
                        plan_version_id,release_confirm,release_appointments,old_quote_snapshot,new_quote_snapshot,
-                       quote_fingerprint,delta,reason,reviewer_id,decided_at,created_at
+                       quote_fingerprint,delta,reason,reviewer_id,decided_at,created_at,quote_valid_until
                   FROM order_change WHERE id=?
                 """).param(changeId).query(this::mapChange).optional()
                 .orElseThrow(() -> new ResponseStatusException(NOT_FOUND, "CHANGE_NOT_FOUND"));
@@ -548,7 +628,8 @@ public class OrderChanges {
                 rs.getBoolean("release_confirm"), rs.getString("release_appointments"),
                 rs.getString("old_quote_snapshot"), rs.getString("new_quote_snapshot"),
                 rs.getString("quote_fingerprint"), rs.getBigDecimal("delta"), rs.getString("reason"),
-                (Long) rs.getObject("reviewer_id"), rs.getTimestamp("decided_at"), rs.getTimestamp("created_at"));
+                (Long) rs.getObject("reviewer_id"), rs.getTimestamp("decided_at"), rs.getTimestamp("created_at"),
+                rs.getTimestamp("quote_valid_until"));
     }
 
     private Target targetOf(ChangeRow ch) {
@@ -571,14 +652,16 @@ public class OrderChanges {
     }
 
     private ChangeView view(ChangeRow ch) {
-        return new ChangeView(ch.id(), ch.orderId(), ch.kind().name(), ch.status(), ch.orderVersion(),
+        String status = "PENDING".equals(ch.status()) && expired(ch.quoteValidUntil()) ? "EXPIRED" : ch.status();
+        Instant decidedAt = instant("EXPIRED".equals(status) ? ch.quoteValidUntil() : ch.decidedAt());
+        return new ChangeView(ch.id(), ch.orderId(), ch.kind().name(), status, ch.orderVersion(),
                 ch.newStartAt() == null ? null : ch.newStartAt().toInstant().atZone(ZONE).toOffsetDateTime(),
                 ch.newEndAt() == null ? null : ch.newEndAt().toInstant().atZone(ZONE).toOffsetDateTime(),
                 ch.newReturnStoreId(), ch.newVehicleId(), ch.delta() == null ? "0.00" : ch.delta().setScale(2).toPlainString(),
                 releaseAppointments(ch), ch.releaseConfirm(), ch.reason(),
                 ch.createdAt() == null ? null : ch.createdAt().toInstant().toString(),
-                ch.decidedAt() == null ? null : ch.decidedAt().toInstant().toString(),
-                readJson(ch.newQuoteSnapshot()));
+                decidedAt == null ? null : decidedAt.toString(),
+                readJson(ch.newQuoteSnapshot()), instant(ch.quoteValidUntil()));
     }
 
     private Quote readQuote(Row row) { return readJson(row.quoteSnapshot()); }
@@ -620,7 +703,7 @@ public class OrderChanges {
         return new Quote(old.ruleVersion(), fingerprint, amounts, subtotal.toPlainString(), discount.toPlainString(),
                 total.toPlainString(), old.dailyPrice(), old.minDays(), old.rate(), old.pickupStoreId(),
                 old.returnStoreId(), old.relocationFee(), items, total.toPlainString(), old.deposit(),
-                old.protectionPlanId(), old.protectionPlan(), old.protectionTerms());
+                old.protectionPlanId(), old.protectionPlan(), old.protectionTerms(), old.packageTerms());
     }
 
     private static String sha256(String material) {

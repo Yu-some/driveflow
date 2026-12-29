@@ -9,6 +9,8 @@ spring:
     password: ${DB_PASSWORD}
   flyway:
     clean-disabled: true
+    # Reserved version ranges are merged independently. For example, V17 may follow V26.
+    out-of-order: true
   jackson:
     deserialization:
       fail-on-unknown-properties: true

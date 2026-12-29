@@ -15,6 +15,7 @@ export interface Rule {
 }
 
 export const rule = () => request<Rule>('/admin/pricing-rules')
+export const bookingOffers = () => request<Pick<Rule, 'protectionPlans'>>('/offers')
 
 export interface QuoteItem { code: string, label: string, quantity: string, unitPrice: string, amount: string }
 export interface Quote {

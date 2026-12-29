@@ -1,6 +1,7 @@
 package com.driveflow.modules.pricing;
 
 import com.driveflow.modules.pricing.BookingPricing.Item;
+import com.driveflow.modules.pricing.BookingPricing.PackageTerms;
 import com.driveflow.modules.pricing.BookingPricing.Quote;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -71,16 +72,30 @@ public class PromotionPricing {
         return apply(base, activePackages(), activeCoupons(), packageCode, eligibleCouponCodes, couponCode, now());
     }
 
-    public Quote applyCoupon(Quote base, Collection<String> eligibleCouponCodes, String couponCode) {
-        Quote quote = apply(base, List.of(), activeCoupons(), null, eligibleCouponCodes, couponCode, now());
-        if (quote.items().stream().noneMatch(item -> "COUPON_DISCOUNT".equals(item.code()))) {
+    public void lockPackage(String code) {
+        if (code != null && !code.isBlank()) {
+            db.sql("SELECT id FROM rental_package WHERE code=? FOR SHARE").param(code).query(Long.class).optional();
+        }
+    }
+
+    public Quote applyForOrder(Quote base, String packageCode, Collection<String> eligibleCouponCodes, String couponCode) {
+        Quote quote = apply(base, packageCode, eligibleCouponCodes, couponCode);
+        if (couponCode != null && quote.items().stream().noneMatch(item -> "COUPON_DISCOUNT".equals(item.code()))) {
             throw new ResponseStatusException(CONFLICT, "COUPON_THRESHOLD");
         }
         return quote;
     }
 
-    /** 改单及换车保留成交抵扣，续租的原价分项已包含原券。 */
-    public Quote retainCoupon(Quote original, Quote next, String couponCode) {
+    /** 改单与换车沿用成交套餐条件与券抵扣。续租只为新增时段计费。 */
+    public Quote retainPromotions(Quote original, Quote next, String couponCode) {
+        PackageTerms terms = original.packageTerms();
+        if (terms != null) {
+            if (next.dailyAmounts().size() < terms.minDays()) {
+                throw new ResponseStatusException(CONFLICT, "CHANGE_PACKAGE_NOT_ELIGIBLE");
+            }
+            var booked = new RentalPackage(0, terms.code(), terms.name(), terms.minDays(), terms.discountRate(), 0, true);
+            next = apply(next, List.of(booked), List.of(), terms.code(), List.of(), null, now());
+        }
         if (couponCode == null) return next;
         Item coupon = original.items().stream().filter(item -> "COUPON_DISCOUNT".equals(item.code())).findFirst()
                 .orElseThrow(() -> new IllegalStateException("订单优惠券快照缺失"));
@@ -97,7 +112,7 @@ public class PromotionPricing {
         return new Quote(next.ruleVersion(), fingerprint, next.dailyAmounts(), next.subtotal(),
                 discount.add(saving).toPlainString(), total, next.dailyPrice(), next.minDays(), next.rate(),
                 next.pickupStoreId(), next.returnStoreId(), next.relocationFee(), items, total, next.deposit(),
-                next.protectionPlanId(), next.protectionPlan(), next.protectionTerms());
+                next.protectionPlanId(), next.protectionPlan(), next.protectionTerms(), next.packageTerms());
     }
 
     /**
@@ -121,20 +136,23 @@ public class PromotionPricing {
         List<String> applied = new ArrayList<>();
 
         BigDecimal packageDiscount = BigDecimal.ZERO.setScale(2);
+        PackageTerms terms = null;
         if (packageCode != null && !packageCode.isBlank()) {
             RentalPackage chosen = packages.stream().filter(p -> p.active() && p.code().equals(packageCode))
                     .findFirst().orElseThrow(() -> new ResponseStatusException(BAD_REQUEST, "INVALID_PACKAGE"));
             if (fullDays < chosen.minDays()) {
                 throw new ResponseStatusException(CONFLICT, "PACKAGE_NOT_ELIGIBLE");
             }
+            terms = new PackageTerms(chosen.code(), chosen.name(), chosen.minDays(), chosen.discountRate());
             packageDiscount = rentAfterTier.multiply(BigDecimal.ONE.subtract(chosen.discountRate()))
                     .setScale(2, RoundingMode.HALF_UP);
+            applied.add("PKG:" + chosen.code() + ":" + chosen.minDays() + ":" + chosen.discountRate().toPlainString()
+                    + ":" + packageDiscount.toPlainString());
             if (packageDiscount.signum() > 0) {
                 String fold = chosen.discountRate().multiply(BigDecimal.TEN).stripTrailingZeros().toPlainString();
                 items.add(new Item("PACKAGE_DISCOUNT", chosen.name() + "（满 " + chosen.minDays() + " 个完整日 "
                         + fold + " 折）", "1", "-" + packageDiscount.toPlainString(),
                         "-" + packageDiscount.toPlainString()));
-                applied.add("PKG:" + chosen.code() + ":" + packageDiscount.toPlainString());
             }
         }
 
@@ -181,7 +199,7 @@ public class PromotionPricing {
         return new Quote(base.ruleVersion(), digest(material), base.dailyAmounts(), base.subtotal(),
                 totalDiscount.toPlainString(), payable.toPlainString(), base.dailyPrice(), base.minDays(), base.rate(),
                 base.pickupStoreId(), base.returnStoreId(), base.relocationFee(), items, payable.toPlainString(),
-                base.deposit(), base.protectionPlanId(), base.protectionPlan(), base.protectionTerms());
+                base.deposit(), base.protectionPlanId(), base.protectionPlan(), base.protectionTerms(), terms);
     }
 
     private OffsetDateTime now() {
