@@ -4,7 +4,7 @@ package com.driveflow.modules.user.file;
 public final class FileData {
     private FileData() {}
 
-    public enum Scope { VEHICLE, HANDOVER }
+    public enum Scope { VEHICLE, HANDOVER, LICENSE }
 
     /** POST /files 的 data，id 为 file_asset 主键的字符串形式。 */
     public record Result(String id) {}
