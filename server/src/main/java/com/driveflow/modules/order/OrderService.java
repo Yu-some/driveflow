@@ -7,6 +7,7 @@ import com.driveflow.modules.pricing.BookingPricing;
 import com.driveflow.modules.pricing.BookingPricing.Quote;
 import com.driveflow.modules.trace.OrderEvents;
 import com.driveflow.modules.user.entity.Account.UserView;
+import com.driveflow.modules.user.license.DriverLicenseService;
 import com.driveflow.modules.workflow.ReservationWorkflow;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -36,11 +37,14 @@ public class OrderService {
     private final OrderEvents events;
     private final OrderNotifications messages;
     private final IdempotencyService retries;
+    private final DriverLicenseService licenses;
+    private final OrderPaymentPort payments;
     private final JdbcClient db;
 
     public OrderService(OrderStore store, Availability availability, BookingPricing pricing,
                         ReservationWorkflow workflow, OrderEvents events, OrderNotifications messages,
-                        IdempotencyService retries, JdbcClient db) {
+                        IdempotencyService retries, DriverLicenseService licenses, OrderPaymentPort payments,
+                        JdbcClient db) {
         this.store = store;
         this.availability = availability;
         this.pricing = pricing;
@@ -48,6 +52,8 @@ public class OrderService {
         this.events = events;
         this.messages = messages;
         this.retries = retries;
+        this.licenses = licenses;
+        this.payments = payments;
         this.db = db;
     }
 
@@ -214,6 +220,12 @@ public class OrderService {
     }
 
     private Order change(Row row, UserView actor, OrderStatus next, String action, String reason, String result) {
+        if (next == CANCELLED || next == EXPIRED) {
+            // 交车前取消或过期：调用收银台按净已付退款并解冻押金；待处理的改单/续租申请一并失效。
+            payments.refundOnClosed(row.id(), actor == null ? row.userId() : Long.parseLong(actor.id()));
+            db.sql("UPDATE order_change SET status='CANCELLED',decided_at=NOW(3) WHERE order_id=? AND status='PENDING'")
+                    .param(row.id()).update();
+        }
         store.transition(row, next);
         long event = events.append(row.id(), action, row.status().name(), next.name(),
                 actor == null ? null : Long.valueOf(actor.id()), actor == null ? "SYSTEM" : actor.role(), reason,
@@ -269,6 +281,16 @@ public class OrderService {
                         """).param(row.vehicleId()).query(Long.class).list().isEmpty()) {
                     throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
                 }
+                // T17/T18 新流程：时分单交车前必须驾驶资格有效、已付首款且车辆押金已冻结或免押。旧自然日单沿用原流程。
+                if (row.startAt() != null) {
+                    var through = row.endAt().atZone(Availability.ZONE).toLocalDate();
+                    if (!licenses.eligibility(row.userId(), through, "C1").eligible()) {
+                        throw new ResponseStatusException(CONFLICT, "LICENSE_REQUIRED");
+                    }
+                    if (!payments.paidAndDeposited(row.id())) {
+                        throw new ResponseStatusException(CONFLICT, "PAYMENT_REQUIRED");
+                    }
+                }
                 yield "CHECKOUT";
             }
             case RETURNED -> {
@@ -281,6 +303,13 @@ public class OrderService {
             default -> throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
         };
         store.transition(row, next);
+        if (next == RENTING) {
+            // 一旦出车，尚未生效的取车前改单与换车申请不得再覆盖新状态。
+            db.sql("""
+                    UPDATE order_change SET status='CANCELLED',decided_at=NOW(3)
+                     WHERE order_id=? AND status='PENDING' AND kind IN ('MODIFY','SWAP')
+                    """).param(id).update();
+        }
         long event = events.append(id, action, row.status().name(), next.name(), Long.valueOf(actor.id()),
                 actor.role(), null, store.encode(evidence));
         if (next == SETTLED) messages.write(row.userId(), event, "订单 " + row.orderNo() + " 已结算");

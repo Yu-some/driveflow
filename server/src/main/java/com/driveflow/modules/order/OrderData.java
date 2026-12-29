@@ -76,8 +76,9 @@ public final class OrderData {
         public String resourceId() { return id; }
     }
 
-    public record Row(long id, String orderNo, long userId, long vehicleId, LocalDate startDate, LocalDate endDate,
-                      Instant startAt, Instant endAt, int orderVersion, OrderStatus status, String processId,
+    public record Row(long id, String orderNo, long userId, long vehicleId, long pricingId,
+                      LocalDate startDate, LocalDate endDate, Instant startAt, Instant endAt, int orderVersion,
+                      OrderStatus status, String processId,
                       String model, BigDecimal rentAmount, BigDecimal overdueAmount, String quoteSnapshot,
                       long pickupStoreId, long returnStoreId, BigDecimal relocationFee) {}
 }

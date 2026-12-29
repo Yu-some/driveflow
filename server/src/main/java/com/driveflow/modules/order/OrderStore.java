@@ -21,7 +21,7 @@ import static org.springframework.http.HttpStatus.*;
 @Repository
 public class OrderStore {
     private static final String SELECT = """
-            SELECT id,order_no,user_id,vehicle_id,start_date,end_date,start_at,end_at,order_version,status,process_id,
+            SELECT id,order_no,user_id,vehicle_id,pricing_id,start_date,end_date,start_at,end_at,order_version,status,process_id,
                    vehicle_snapshot->>'$.model' AS model,rent_amount,overdue_amount,quote_snapshot,pickup_store_id,return_store_id,relocation_fee
               FROM rental_order
             """;
@@ -66,7 +66,7 @@ public class OrderStore {
         Timestamp startAt = rs.getTimestamp("start_at");
         Timestamp endAt = rs.getTimestamp("end_at");
         return new Row(rs.getLong("id"), rs.getString("order_no"), rs.getLong("user_id"), rs.getLong("vehicle_id"),
-                rs.getObject("start_date", LocalDate.class), rs.getObject("end_date", LocalDate.class),
+                rs.getLong("pricing_id"), rs.getObject("start_date", LocalDate.class), rs.getObject("end_date", LocalDate.class),
                 startAt == null ? null : startAt.toInstant(), endAt == null ? null : endAt.toInstant(),
                 rs.getInt("order_version"), OrderStatus.valueOf(rs.getString("status")), rs.getString("process_id"),
                 rs.getString("model"), rs.getBigDecimal("rent_amount"), rs.getBigDecimal("overdue_amount"),

@@ -5,6 +5,7 @@ export const labels = {
   EXPIRED: '已过期', RENTING: '在租', RETURNED: '待结算', SETTLED: '已结算',
 }
 export type State = keyof typeof labels
+export interface QuoteItem { code: string, label: string, quantity: string, unitPrice: string, amount: string }
 export interface Quote {
   pickupStoreId: number
   returnStoreId: number
@@ -16,6 +17,12 @@ export interface Quote {
   subtotal: string
   discount: string
   total: string
+  items?: QuoteItem[]
+  payable?: string
+  deposit?: string | null
+  protectionPlanId?: number | null
+  protectionPlan?: string | null
+  protectionTerms?: string | null
 }
 export interface Receipt { kind: string, occurredAt: string, mileageKm: number, condition: string, photoIds: string[] }
 export interface Order {
@@ -43,7 +50,10 @@ export interface Order {
   receipts?: Receipt[]
 }
 export interface Page<T> { items: T[], total: number }
-export interface Dates { pickupStoreId?: number, returnStoreId?: number, vehicleId: string, startDate: string, endDate: string }
+export interface Dates {
+  pickupStoreId?: number, returnStoreId?: number, vehicleId: string, protectionPlanId?: number,
+  startDate?: string, endDate?: string, startAt?: string, endAt?: string,
+}
 export function quote(input: Dates) {
   return request<Quote>('/quotes', { method: 'POST', body: JSON.stringify(input) })
 }
@@ -73,6 +83,17 @@ export function orderError(error: unknown) {
     INVALID_STATE: '订单状态已改变，请刷新后再试。',
     MILEAGE_BACKWARD: '归还里程不能小于出车里程，请核对后再提交。',
     INVALID_DATES: '请从今天起选择 1 至 90 天的租期。',
+    INVALID_TIME_RANGE: '请按半小时选择起止时刻，租期需在 30 分钟至 90 天之间，且取车时刻须在将来。',
+    OUTSIDE_BUSINESS_HOURS: '取车或还车时刻不在门店营业时间内，请调整时刻或门店。',
+    LICENSE_REQUIRED: '驾驶资格未通过或已过期，暂不能出车，请先完成资格认证。',
+    PAYMENT_REQUIRED: '尚未完成首次付款或押金冻结，请先到收银台办理。',
+    ORDER_VERSION_CHANGED: '订单已发生变化，请刷新后重新确认。',
+    PRICE_CHANGED: '报价已更新，请重新试算并确认。',
+    RELEASE_CONFIRM_REQUIRED: '请先确认释放受影响的还车预约并重新预约。',
+    CHANGE_PENDING: '该订单已有一笔待处理的改单、续租或换车申请，请等待处理。',
+    ONLY_TIMED_ORDER: '改单、续租与换车仅适用于时分预约订单。',
+    INVALID_TARGET: '目标行程或车辆不合法，请检查输入。',
+    VEHICLE_DOWNGRADE: '替代车辆不得低于原车日租价。',
     INVALID_REASON: '请填写 1 至 300 字的原因。',
     PRICING_UNAVAILABLE: '门店尚未发布计价规则。',
   }

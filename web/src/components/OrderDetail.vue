@@ -15,6 +15,7 @@ import ReturnBooking from './ReturnBooking.vue'
 import { useSession } from '../stores/session'
 import { useStores } from '../api/stores'
 import ApprovalFlow from './ApprovalFlow.vue'
+import OrderChangePanel from './OrderChangePanel.vue'
 
 const branch = useSession().user?.storeId
 const { name } = useStores()
@@ -23,11 +24,16 @@ interface EventItem { seq:number, action:string, afterStatus:string, actorLabel:
 const actions: Record<string,string> = { RETURN_APPLY:'提交还车预约', RETURN_CANCEL:'撤销还车预约',
   RETURN_APPROVE:'还车预约通过', RETURN_REJECT:'还车预约被拒绝', RETURN_EXPIRE:'还车预约过期',
   SUBMIT:'提交预约', APPROVE:'审核通过', REJECT:'审核拒绝', EXPIRE:'预约过期',
-  CANCEL:'取消预约', CHECKOUT:'办理出车', RETURN:'办理归还', SETTLE:'确认收款' }
+  CANCEL:'取消预约', CHECKOUT:'办理出车', RETURN:'办理归还', SETTLE:'确认收款',
+  CHANGE_SUBMIT:'提交改单申请', CHANGE:'改单生效', CHANGE_REJECT:'改单被拒绝',
+  EXTEND_SUBMIT:'提交续租申请', EXTEND:'续租生效', EXTEND_REJECT:'续租被拒绝',
+  SWAP_PROPOSE:'门店提出换车', SWAP:'换车确认生效' }
 const props = defineProps<{ id: string, admin: boolean }>()
 const emit = defineEmits<{ updated: [], close: [] }>()
 const order = ref<Order>()
 const car = ref<Vehicle>()
+const refreshKey = ref(0)
+const isTimed = computed(() => !!(order.value?.startAt && order.value?.endAt))
 const route = useRoute()
 const fromTasks = computed(() => route.path === '/admin/tasks')
 const flowDialog = ref<HTMLDialogElement>()
@@ -82,8 +88,12 @@ const nextAction = computed(() => {
   if (!o) return ''
   switch (o.status) {
     case 'PENDING': return '预约已提交，等待门店管理员审批。'
-    case 'APPROVED': return `请于 ${o.startDate} 到${name(o.pickupStoreId)}办理取车手续。`
-    case 'RENTING': return `请于 ${o.endDate} 到${name(o.returnStoreId)}办理还车手续。`
+    case 'APPROVED': return o.startAt
+      ? `请于 ${dateTime(o.startAt)} 到${name(o.pickupStoreId)}办理取车手续，未取车保留至约定取车后 2 小时或约定归还时刻（取较早者）。`
+      : `请于 ${o.startDate} 到${name(o.pickupStoreId)}办理取车手续。`
+    case 'RENTING': return o.endAt
+      ? `请于 ${dateTime(o.endAt)} 到${name(o.returnStoreId)}办理还车手续。`
+      : `请于 ${o.endDate} 到${name(o.returnStoreId)}办理还车手续。`
     case 'RETURNED': return '车辆已归还，等待门店确认收款。'
     default: return ''
   }
@@ -113,7 +123,7 @@ watch(() => order.value?.receipts, async (receipts) => {
   }
   photoUrls.value = map
 }, { immediate: true })
-watch(() => [props.id,props.admin], async (_,__,invalidate) => {
+watch(() => [props.id,props.admin,refreshKey.value], async (_,__,invalidate) => {
   let current = true
   invalidate(() => { current = false })
   order.value = undefined
@@ -243,15 +253,16 @@ async function submit() {
         <dl>
           <div><dt>租赁车辆</dt><dd>{{ order.model }}</dd></div>
           <div><dt>车辆编号</dt><dd>{{ order.vehicleId }}</dd></div>
-          <div><dt>取车日期</dt><dd>{{ order.startDate }}</dd></div>
-          <div><dt>还车日期</dt><dd>{{ order.endDate }}</dd></div>
-          <div><dt>租赁天数</dt><dd>{{ order.quote.dailyAmounts.length }} 天</dd></div>
-          <div><dt>租赁类型</dt><dd>日租</dd></div>
+          <div><dt>{{ isTimed ? '约定取车' : '取车日期' }}</dt><dd>{{ isTimed ? dateTime(order.startAt!) : order.startDate }}</dd></div>
+          <div><dt>{{ isTimed ? '约定归还' : '还车日期' }}</dt><dd>{{ isTimed ? dateTime(order.endAt!) : order.endDate }}</dd></div>
+          <div v-if="!isTimed"><dt>租赁天数</dt><dd>{{ order.quote.dailyAmounts.length }} 天</dd></div>
+          <div><dt>租赁类型</dt><dd>{{ isTimed ? '分时预约（每半小时一档）' : '日租' }}</dd></div>
           <div v-for="(label,i) in ['取车门店','还车门店']" :key="label">
             <dt>{{ label }}</dt><dd>{{ name(i ? order.returnStoreId : order.pickupStoreId) }} <DriveIcon name="pin" /></dd>
           </div>
         </dl>
         <ReturnBooking v-if="order.status === 'RENTING'" :key="order.id" :order="order" :admin="admin" @updated="emit('updated')" />
+        <OrderChangePanel :order="order" :admin="admin" :branch="branch" @changed="refreshKey++" />
       </section>
 
       <section ref="records" tabindex="-1" class="panel records">
@@ -261,7 +272,7 @@ async function submit() {
             <span class="marker"><DriveIcon :name="['EXPIRE','CANCEL','REJECT'].includes(e.action) ? 'cross' : 'tick'" /></span>
             <div><b>{{ actions[e.action] || statusLabel(e.afterStatus) }}</b><span>{{ e.actorLabel }}</span>
               <time :datetime="e.createdAt">{{ dateTime(e.createdAt) }}</time></div>
-            <p v-if="e.action === 'SUBMIT'">提交租车预约，租期 {{ order.startDate }} 至 {{ order.endDate }}，原报价 {{ money(order.quote.total) }}</p>
+            <p v-if="e.action === 'SUBMIT'">提交租车预约，租期 {{ isTimed ? dateTime(order.startAt!) + ' 至 ' + dateTime(order.endAt!) : order.startDate + ' 至 ' + order.endDate }}，原报价 {{ money(order.quote.total) }}</p>
             <p v-else-if="e.reason">{{ e.action === 'APPROVE' ? '审批意见' : '原因' }}　{{ e.reason }}</p>
             <p v-else>订单状态更新为{{ statusLabel(e.afterStatus) }}</p>
           </li>
@@ -288,23 +299,32 @@ async function submit() {
 
       <section class="panel costs">
         <h3><DriveIcon name="coins" />价格明细</h3>
-        <div class="charge">
-          <span>日租合计<small>{{ dayRates }}</small></span>
-          <b>{{ money(order.quote.subtotal) }}</b>
-        </div>
-        <div v-if="Number(order.quote.discount) > 0" class="charge">
-          <span>长租优惠（{{ (Number(order.quote.rate) * 10).toLocaleString('zh-CN') }} 折）</span>
-          <b class="saving">− {{ money(order.quote.discount) }}</b>
-        </div>
-        <details>
-          <summary>逐日明细 · 计价版本 V{{ order.quote.ruleVersion }} <DriveIcon name="down" /></summary>
-          <div v-for="(amount,i) in order.quote.dailyAmounts" :key="i" class="split">
-            {{ plus(order.startDate,i) }}<span>{{ money(amount) }}</span>
+        <template v-if="order.quote.items?.length">
+          <div v-for="(item,i) in order.quote.items" :key="i" class="charge">
+            <span>{{ item.label }}<small v-if="Number(item.quantity) > 1"> × {{ item.quantity }}</small></span>
+            <b :class="{ saving: item.amount.startsWith('-') }">{{ item.amount.startsWith('-') ? '− ' : '' }}{{ money(item.amount.replace(/^-/, '')) }}</b>
           </div>
-        </details>
-        <div class="charge">异地还车费<b>{{ money(order.relocationFee) }}</b></div>
-        <div v-if="order.quote.relocationFee && order.quote.relocationFee !== order.relocationFee" class="charge">下单时异地费<b>{{ money(order.quote.relocationFee) }}</b></div>
-        <div class="total split">费用合计<strong>{{ money(order.total) }}</strong></div>
+          <div class="total split">费用合计<strong>{{ money(order.total) }}</strong></div>
+        </template>
+        <template v-else>
+          <div class="charge">
+            <span>日租合计<small>{{ dayRates }}</small></span>
+            <b>{{ money(order.quote.subtotal) }}</b>
+          </div>
+          <div v-if="Number(order.quote.discount) > 0" class="charge">
+            <span>长租优惠（{{ (Number(order.quote.rate) * 10).toLocaleString('zh-CN') }} 折）</span>
+            <b class="saving">− {{ money(order.quote.discount) }}</b>
+          </div>
+          <details>
+            <summary>逐日明细 · 计价版本 V{{ order.quote.ruleVersion }} <DriveIcon name="down" /></summary>
+            <div v-for="(amount,i) in order.quote.dailyAmounts" :key="i" class="split">
+              {{ plus(order.startDate,i) }}<span>{{ money(amount) }}</span>
+            </div>
+          </details>
+          <div class="charge">异地还车费<b>{{ money(order.relocationFee) }}</b></div>
+          <div v-if="order.quote.relocationFee && order.quote.relocationFee !== order.relocationFee" class="charge">下单时异地费<b>{{ money(order.quote.relocationFee) }}</b></div>
+          <div class="total split">费用合计<strong>{{ money(order.total) }}</strong></div>
+        </template>
         <div v-if="order.overdueAmount" class="charge">逾期补收<b>{{ money(order.overdueAmount) }}</b></div>
         <div v-if="order.settlement" class="charge">
           <span>已入账<small>凭证号 {{ order.settlement.receiptNo }}</small></span>

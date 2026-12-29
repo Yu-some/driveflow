@@ -65,14 +65,20 @@ public class Availability {
      * 入参可带任意偏移，一律换算到瞬时再判断边界与时长。
      */
     public void validateTime(OffsetDateTime startAt, OffsetDateTime endAt) {
+        validateSpan(startAt, endAt);
+        if (startAt != null && !startAt.toInstant().isAfter(clock.instant())) throw invalidTime();
+    }
+
+    /** 只校验半小时边界与 30 分钟至 90 天租期，不要求取车时刻在未来（续租沿用原取车时刻）。 */
+    public void validateSpan(OffsetDateTime startAt, OffsetDateTime endAt) {
         if (startAt == null || endAt == null) throw invalidTime();
         Instant start = startAt.toInstant(), end = endAt.toInstant();
         if (start.getNano() != 0 || end.getNano() != 0 || start.getEpochSecond() % SLOT_SECONDS != 0
-                || end.getEpochSecond() % SLOT_SECONDS != 0 || end.getEpochSecond() % SLOT_SECONDS < 0) {
+                || end.getEpochSecond() % SLOT_SECONDS != 0) {
             throw invalidTime();
         }
         long minutes = Duration.between(start, end).toMinutes();
-        if (minutes < MIN_MINUTES || minutes > MAX_MINUTES || !start.isAfter(clock.instant())) throw invalidTime();
+        if (minutes < MIN_MINUTES || minutes > MAX_MINUTES) throw invalidTime();
     }
 
     private static ResponseStatusException invalidTime() {
@@ -140,8 +146,14 @@ public class Availability {
      * 调用方须已持有车辆行锁，并在同一事务内复核。
      */
     public Set<Long> blockedAt(Collection<Long> ids, Instant startAt, Instant endAt, Long destination) {
+        return blockedAt(ids, startAt, endAt, destination, null);
+    }
+
+    /** 同上，排除正在申请改单/续租/换车的本单，避免与自己冲突。 */
+    public Set<Long> blockedAt(Collection<Long> ids, Instant startAt, Instant endAt, Long destination, Long excludeOrderId) {
         if (ids.isEmpty()) return Set.of();
         Instant now = clock.instant();
+        long exclude = excludeOrderId == null ? -1L : excludeOrderId;
         Set<Long> result = new HashSet<>();
         // 逾期未还（时分按约定归还时刻，旧单按归还日）暂停该车所有新约。
         result.addAll(db.sql("""
@@ -149,7 +161,9 @@ public class Availability {
                  WHERE vehicle_id IN (:ids) AND (
                    (status='RENTING' AND start_at IS NULL AND end_date < :today)
                    OR (status='RENTING' AND start_at IS NOT NULL AND end_at < :now))
+                   AND (:exclude < 0 OR id <> :exclude)
                 """).param("ids", ids).param("today", today()).param("now", Timestamp.from(now))
+                .param("exclude", exclude)
                 .query(Long.class).list());
         // 既有有效时分单占用 [start_at, end_at + 整备)；待审/已批准在取车截止后不再占车。
         result.addAll(db.sql("""
@@ -158,8 +172,9 @@ public class Availability {
                    AND (o.status='RENTING' OR (o.status IN ('PENDING','APPROVED')
                         AND :now < LEAST(DATE_ADD(o.start_at, INTERVAL 2 HOUR), o.end_at)))
                    AND o.start_at < :end AND DATE_ADD(o.end_at, INTERVAL p.prep_minutes MINUTE) > :start
+                   AND (:exclude < 0 OR o.id <> :exclude)
                 """).param("ids", ids).param("now", Timestamp.from(now)).param("start", Timestamp.from(startAt))
-                .param("end", Timestamp.from(endAt)).query(Long.class).list());
+                .param("end", Timestamp.from(endAt)).param("exclude", exclude).query(Long.class).list());
         // 旧自然日单继续占车：按其覆盖的北京日期与新时段保守判断。
         LocalDate first = startAt.atZone(ZONE).toLocalDate();
         LocalDate last = endAt.atZone(ZONE).toLocalDate();
@@ -168,7 +183,9 @@ public class Availability {
                  WHERE vehicle_id IN (:ids) AND start_at IS NULL
                    AND (status='RENTING' OR (status IN ('PENDING','APPROVED') AND start_date >= :today))
                    AND start_date <= :last AND end_date > :first
+                   AND (:exclude < 0 OR id <> :exclude)
                 """).param("ids", ids).param("today", today()).param("first", first).param("last", last)
+                .param("exclude", exclude)
                 .query(Long.class).list());
         // 异地尾单约束：车辆当前位置不是新单还车店时，之后不能再有有效预约。
         if (destination != null) {
@@ -178,7 +195,9 @@ public class Availability {
                        AND v.current_store_id <> :dest
                        AND ((o.start_at IS NULL AND o.start_date >= :last)
                          OR (o.start_at IS NOT NULL AND DATE(DATE_ADD(o.start_at, INTERVAL 8 HOUR)) >= :last))
-                    """).param("ids", ids).param("dest", destination).param("last", last).query(Long.class).list());
+                       AND (:exclude < 0 OR o.id <> :exclude)
+                    """).param("ids", ids).param("dest", destination).param("last", last)
+                    .param("exclude", exclude).query(Long.class).list());
         }
         return result;
     }
