@@ -2,7 +2,7 @@
 
 对应任务：`租车功能升级与四人分工.md` 第一轮 **D1 模拟收银台、押金和退款**。
 对应规则：`业务规则.md#下一版租车规则` T18；数据来源：`数据字典.md#下一版数据草案` 的资金流水草案。
-实现分支：`feat/d-cashier-payments`（PR #43）。
+实现分支：`feat/d-cashier-payments`（PR #43），已合入 main，迁移顺延为 `V10__simulated_payments.sql`；押金按 A 确认的 T18/T19 口径修正（见 `D-收银台押金与时分结算完成记录.md`）。
 
 ## 一、账务口径（租金与押金分开记账）
 
@@ -21,10 +21,12 @@
 
 ```json
 {"orderId":"12","status":"APPROVED","payable":"1255.00","netPaid":"1255.00","due":"0.00",
- "refundable":"0.00","depositStatus":"FROZEN","depositAmount":"2000.00",
- "deposits":[{"type":"VEHICLE","amount":"2000.00","status":"FROZEN"}],
+ "refundable":"0.00","depositStatus":"FROZEN","depositAmount":"2500.00",
+ "deposits":[{"type":"VEHICLE","amount":"2000.00","status":"FROZEN"},
+             {"type":"TRAFFIC","amount":"500.00","status":"FROZEN"}],
  "entries":[{"kind":"PAY","amount":"1255.00","status":"SUCCESS"},
-            {"kind":"FREEZE","amount":"2000.00","status":"SUCCESS"}]}
+            {"kind":"FREEZE","amount":"2000.00","depositType":"VEHICLE","status":"SUCCESS"},
+            {"kind":"FREEZE","amount":"500.00","depositType":"TRAFFIC","status":"SUCCESS"}]}
 ```
 
 样例二 **未付**（审批通过、还没付款）：
@@ -34,31 +36,36 @@
  "depositStatus":"NONE","depositAmount":"0.00","deposits":[],"entries":[]}
 ```
 
-样例三 **押金冻结与免押**：
+样例三 **押金冻结与免押**（车辆押金 2,000 元可免押，违章押金 500 元始终冻结）：
 
 ```json
-{"depositStatus":"FROZEN","depositAmount":"2000.00",
- "deposits":[{"type":"VEHICLE","amount":"2000.00","status":"FROZEN"}]}
+{"depositStatus":"FROZEN","depositAmount":"2500.00",
+ "deposits":[{"type":"VEHICLE","amount":"2000.00","status":"FROZEN"},
+             {"type":"TRAFFIC","amount":"500.00","status":"FROZEN"}]}
 ```
 
 ```json
-{"depositStatus":"WAIVED","depositAmount":"0.00",
- "deposits":[{"type":"VEHICLE","amount":"2000.00","status":"WAIVED"}],
+{"depositStatus":"FROZEN","depositAmount":"500.00",
+ "deposits":[{"type":"VEHICLE","amount":"2000.00","status":"WAIVED"},
+             {"type":"TRAFFIC","amount":"500.00","status":"FROZEN"}],
  "entries":[{"kind":"PAY","amount":"1255.00","status":"SUCCESS"},
-            {"kind":"WAIVE","amount":"2000.00","status":"SUCCESS"}]}
+            {"kind":"WAIVE","amount":"2000.00","depositType":"VEHICLE","status":"SUCCESS"},
+            {"kind":"FREEZE","amount":"500.00","depositType":"TRAFFIC","status":"SUCCESS"}]}
 ```
 
 免押依据 C 的模拟免押资格（`DriverLicenseService.eligibility(...).depositFreeEligible()`）；
-免押单没有冻结，因此取消时不产生解冻流水。违章押金类型 `TRAFFIC` 已预留，费率为 0 时不下单。
+免押只作用于车辆押金，违章押金对所有订单照冻，因此免押单取消时仍有一条违章押金解冻流水。
 
-样例四 **退款**（交车前取消或过期，按净已付退款并解冻）：
+样例四 **退款**（交车前取消或过期，按净已付退款并解冻；非免押单冻结车辆 2,000 与违章 500，故解冻两条）：
 
 ```json
 {"status":"CANCELLED","netPaid":"0.00","depositStatus":"RELEASED","depositAmount":"0.00",
  "entries":[{"kind":"PAY","amount":"1255.00","status":"SUCCESS"},
-            {"kind":"FREEZE","amount":"2000.00","status":"SUCCESS"},
+            {"kind":"FREEZE","amount":"2000.00","depositType":"VEHICLE","status":"SUCCESS"},
+            {"kind":"FREEZE","amount":"500.00","depositType":"TRAFFIC","status":"SUCCESS"},
             {"kind":"REFUND","amount":"1255.00","status":"SUCCESS","sourceEntryId":1},
-            {"kind":"RELEASE","amount":"2000.00","status":"SUCCESS","sourceEntryId":2}]}
+            {"kind":"RELEASE","amount":"2000.00","depositType":"VEHICLE","status":"SUCCESS","sourceEntryId":2},
+            {"kind":"RELEASE","amount":"500.00","depositType":"TRAFFIC","status":"SUCCESS","sourceEntryId":3}]}
 ```
 
 退款失败时该行 `status=FAILED` 并带 `failureReason`，总部或经办门店走
@@ -66,7 +73,7 @@
 
 ## 三、整组资金对账复算
 
-样例：预付 900 元、续租补 200 元、归还油费 30 元，另冻押金 1000 元。
+样例：预付 900 元、续租补 200 元、归还油费 30 元，另冻一笔示例押金 1000 元（该 1000 元是规则复算用的抽象数值，真实押金按车辆 2,000 与违章 500 分类型冻结）。
 
 | 项目 | 金额 | 计入营收 |
 | --- | --- | --- |
@@ -92,33 +99,35 @@
 
 ## 五、表结构（供 A 收进 `数据字典.md`）
 
-`payment_entry`：资金流水，迁移 `V7__simulated_payments.sql`。
+`payment_entry`：资金流水，迁移 `V10__simulated_payments.sql`。
 
 | 中文名 | 字段 | 类型 | 空值 | 约束与备注 |
 | --- | --- | --- | --- | --- |
 | 订单 | order_id | BIGINT | 必填 | FK rental_order.id |
 | 业务键 | business_key | VARCHAR(96) | 必填 | 唯一，同一动作重试复用一条 |
-| 类型 | kind | VARCHAR(16) | 必填 | PAY/SUPPLEMENT/REFUND/FREEZE/WAIVE/RELEASE |
+| 类型 | kind | VARCHAR(16) | 必填 | PAY/SUPPLEMENT/REFUND/FREEZE/WAIVE/RELEASE/DEDUCT |
 | 金额 | amount | DECIMAL(12,2) | 必填 | 恒为正 |
 | 状态 | status | VARCHAR(12) | 必填 | SUCCESS/FAILED |
 | 押金类型 | deposit_type | VARCHAR(16) | 可空 | VEHICLE/TRAFFIC，租金类流水为空 |
 | 原流水 | source_entry_id | BIGINT | 可空 | FK payment_entry.id，退款与解冻引用 |
-| 账单号 | bill_no | VARCHAR(40) | 可空 | 账单冻结随 D2 落地后写入 |
+| 账单号 | bill_no | VARCHAR(40) | 可空 | 预留字段，当前资金流水不写；账单以结算单凭证汇总并按需导出 PDF |
 | 失败摘要 | failure_reason | VARCHAR(200) | 可空 | 失败原因 |
 | 经办人 | operator_id | BIGINT | 必填 | FK user_account.id |
 | 成功时刻 | succeeded_at | DATETIME(3) | 可空 | 失败为空 |
 
 U(business_key)　I(order_id,id)　I(kind,status)
 
-## 六、本机实测
+## 六、本机实测（main 最新基线，2026-12-29）
 
-- 全量 `mvn test`（真实 MySQL + MockMvc）：**96 项 0 失败**，其中 `DModuleIntegrationTest` 31 项、`SettlementRulesTest` 3 项
-- 关键用例：重复提交只留 2 条成功流水；模拟失败净已付 0.00、押金 NONE；逾期一天差额 300.00 未补款返回 `409 BALANCE_UNPAID`；免押单押金 `WAIVED` 且取消不产生解冻；结算后押金 `RELEASED`、营收等于应付且不含押金；退款失败按原流水重试成功
-- `PaymentService` 指令覆盖 92.5%（975/1054）、分支覆盖 77.9%（60/77），见 JaCoCo 报告
+- 空库 `driveflow_test` 由 Flyway 从 V1 依次执行到 **V16**，`V10__simulated_payments.sql` 无冲突
+- 全量 `mvn -o test jacoco:report`（真实 MySQL + MockMvc）：**147 项 0 失败 0 错误 0 跳过**，其中 `DModuleIntegrationTest` 31 项、`TimedSettlementIntegrationTest` 3 项、`D3D4D5IntegrationTest` 3 项、`SettlementRulesTest` 3 项
+- 关键用例：非免押首付产生 `PAY` + `FREEZE VEHICLE 2000` + `FREEZE TRAFFIC 500` 三条成功流水，押金合计 2,500；免押单 `WAIVED` 车辆押金 + 冻结违章押金，`depositAmount=500.00`；模拟失败净已付 0.00、押金 `NONE`；差额未补返回 `409 BALANCE_UNPAID`；结算后押金 `RELEASED`、营收等于应付且不含押金；退款失败按原流水重试成功
+- 覆盖率：`PaymentService` 行 173/183=94.5%、指令 1244/1331=93.5%、分支 68/97=70.1%；`SettlementService` 行 100%、分支 90.0%
+- 前端 `vue-tsc --noEmit`、`eslint src --max-warnings 0`、`vite build` 均通过
 
-## 七、待确认
+## 七、此前待确认项的处置
 
-1. 违章押金费率：`TRAFFIC_DEPOSIT` 现为 0，等 A 在交接前确认数值
-2. 交车前取消、过期的退款调用点：需 A 在 `OrderService.cancel/expire` 调用 `PaymentService.refundOnClosed(orderId, operatorId)`
-3. 演示车辆押金 2000 元取自 T18 联算样例；B 的 `feat/b-vehicle-pricing` 合并后改为读报价 `deposit`
-4. 账单号与账单冻结（`final_bill_snapshot`）随 D2 与费用分项一起做
+1. 违章押金费率：A 已确认 **500 元/单、不参与免押**，代码 `TRAFFIC_DEPOSIT=500.00` 常冻
+2. 交车前取消、过期的退款调用点：A 已通过 `OrderPaymentPort.refundOnClosed` 接入，业务键与本类一致，不重复记账
+3. 车辆押金：A 定为演示 2,000 元；B 的报价 `Quote.deposit` 同时返回应冻合计（未免押 2,500 / 免押 500），两者口径一致
+4. 账单：不走冻结表，账单 PDF 由结算单与资金流水实时汇总（`GET /orders/{id}/bill.pdf`）
