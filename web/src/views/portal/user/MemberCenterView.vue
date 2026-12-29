@@ -5,9 +5,10 @@ import { useSession } from '../../../stores/session'
 import { request } from '../../../api/client'
 import type { Order, Page } from '../../../api/order'
 import { vehicle, type Vehicle } from '../../../api/vehicle'
+import { promotions, type CouponRule } from '../../../api/pricing'
 import {
-  getPoints, listFavorites, listMyReviews, memberError, removeFavorite,
-  type Favorite, type MemberReview, type Points,
+  claimCoupon, getPoints, listFavorites, listMyCoupons, listMyReviews, memberError, removeFavorite,
+  type Favorite, type MemberReview, type Points, type UserCoupon,
 } from '../../../api/member'
 import DriveIcon from '../../../components/DriveIcon.vue'
 import CarPhoto from '../../../components/CarPhoto.vue'
@@ -30,6 +31,11 @@ const orders = ref<Order[]>([])
 const loading = ref(false)
 const error = ref('')
 const busyFav = ref<number | null>(null)
+const coupons = ref<UserCoupon[]>([])
+const couponRules = ref<CouponRule[]>([])
+const couponBusy = ref('')
+const couponError = ref('')
+const couponSuccess = ref('')
 let loadToken = 0
 const formatter = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -54,7 +60,10 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const [p, f, r, o] = await Promise.all([getPoints(), listFavorites(), listMyReviews(), loadSettledOrders()])
+    const [p, f, r, o, c, promo] = await Promise.all([
+      getPoints(), listFavorites(), listMyReviews(), loadSettledOrders(), listMyCoupons(),
+      promotions().catch(() => ({ packages: [], coupons: [] })),
+    ])
     const cars: Record<string, Vehicle | null> = {}
     await Promise.all(f.map(async item => {
       try { cars[String(item.vehicleId)] = await vehicle(String(item.vehicleId)) }
@@ -66,6 +75,8 @@ async function load() {
     reviews.value = r
     orders.value = o
     favCars.value = cars
+    coupons.value = c
+    couponRules.value = promo.coupons
   } catch (e) {
     if (token === loadToken) error.value = memberError(e)
   } finally {
@@ -82,6 +93,42 @@ const myReviewRows = computed(() => reviews.value.map(review => ({
   review,
   order: orders.value.find(order => order.id === String(review.orderId)),
 })))
+const ownedCouponCodes = computed(() => new Set(coupons.value.map(item => item.code)))
+const couponStatusLabel: Record<string, string> = {
+  AVAILABLE: '可使用', HELD: '订单占用中', USED: '已使用',
+  EXPIRED: '已过期', INACTIVE: '已停用', NOT_STARTED: '未生效',
+}
+const foldText = (rate: number) => (rate * 10).toFixed(1).replace(/\.0$/, '')
+function couponValueText(coupon: { kind: 'AMOUNT' | 'RATE', value: number }) {
+  return coupon.kind === 'AMOUNT' ? '立减 ¥' + Number(coupon.value) : foldText(coupon.value) + ' 折'
+}
+function couponConditionText(coupon: {
+  kind: 'AMOUNT' | 'RATE', minSpend: number, maxDiscount: number | null,
+}) {
+  const parts = [Number(coupon.minSpend) > 0 ? '租金满 ¥' + Number(coupon.minSpend) + ' 可用' : '无门槛']
+  if (coupon.kind === 'RATE' && coupon.maxDiscount != null) parts.push('最高减 ¥' + Number(coupon.maxDiscount))
+  return parts.join(' · ')
+}
+function couponValidity(from: string | null, until: string | null) {
+  if (!from && !until) return '长期有效'
+  if (from && until) return from.slice(0, 10) + ' 至 ' + until.slice(0, 10)
+  if (from) return from.slice(0, 10) + ' 起生效'
+  return '有效期至 ' + until!.slice(0, 10)
+}
+async function claimCouponByCode(code: string) {
+  if (couponBusy.value) return
+  couponBusy.value = code
+  couponError.value = ''
+  couponSuccess.value = ''
+  try {
+    const claimed = await claimCoupon(code)
+    const index = coupons.value.findIndex(item => item.id === claimed.id)
+    if (index >= 0) coupons.value.splice(index, 1, claimed)
+    else coupons.value.unshift(claimed)
+    couponSuccess.value = '已领取「' + claimed.name + '」，可以在我的券包中查看。'
+  } catch (e) { couponError.value = memberError(e) }
+  finally { couponBusy.value = '' }
+}
 function carOf(vehicleId: number) { return favCars.value[String(vehicleId)] }
 function modelOf(vehicleId: number) { return carOf(vehicleId)?.model ?? '' }
 async function unfavorite(item: Favorite) {
@@ -223,11 +270,64 @@ function openOrder(id: string) {
           </div>
         </section>
 
-        <section v-else class="box">
-          <h3><DriveIcon name="tag" />我的券包</h3>
-          <p class="note">优惠券与券包需要与 B 的优惠规则和券资格接口对接，当前版本尚未开放。这里不会展示或发放虚构优惠券，也不会自动抵扣订单金额。</p>
-          <p class="sub">本轮已提供并可使用的是积分、收藏同步和订单评价；优惠券的领取、占用与核销留待 B 提供规则接口后接入。</p>
-        </section>
+        <template v-else>
+          <div class="box coupon-wallet">
+            <div class="split">
+              <div>
+                <h3><DriveIcon name="tag" />我的券包（{{ coupons.length }}）</h3>
+                <p class="sub">每位用户每种券限领一张。领券后可在订单使用；订单选券、占用、核销与取消返还由订单服务在事务内完成，当前订单选券入口待 A 接入。</p>
+              </div>
+              <button class="soft" @click="router.push('/portal/offers')">查看优惠活动</button>
+            </div>
+            <p v-if="couponError" class="error" role="alert">{{ couponError }}</p>
+            <p v-if="couponSuccess" class="success" role="status">{{ couponSuccess }}</p>
+            <p v-if="!coupons.length" class="empty">券包还是空的，可在下方领取可领取的优惠券。</p>
+            <div v-else class="coupon-grid">
+              <article v-for="coupon in coupons" :key="coupon.id" class="coupon-card"
+                :class="coupon.displayStatus.toLowerCase()">
+                <div class="split">
+                  <b>{{ coupon.name }}</b>
+                  <span class="coupon-status">{{ couponStatusLabel[coupon.displayStatus] || coupon.displayStatus }}</span>
+                </div>
+                <strong class="coupon-value">{{ couponValueText(coupon) }}</strong>
+                <p class="sub">{{ couponConditionText(coupon) }}</p>
+                <p class="sub">{{ couponValidity(coupon.validFrom, coupon.validUntil) }}</p>
+                <p v-if="coupon.orderId" class="sub">订单 #{{ coupon.orderId }}
+                  <button class="link" @click="openOrder(String(coupon.orderId))">查看订单</button>
+                </p>
+                <p v-else-if="coupon.displayStatus === 'AVAILABLE'" class="sub">资格可用，等待订单选券入口接入。</p>
+                <p v-else-if="coupon.displayStatus === 'EXPIRED'" class="sub">已超过有效期，无法使用。</p>
+                <p v-else-if="coupon.displayStatus === 'INACTIVE'" class="sub">优惠规则已停用，无法使用。</p>
+                <p v-else-if="coupon.displayStatus === 'NOT_STARTED'" class="sub">尚未到生效时间。</p>
+                <p v-else-if="coupon.displayStatus === 'USED'" class="sub">已随结算订单核销，积分不受影响。</p>
+              </article>
+            </div>
+          </div>
+          <div class="box claim-box">
+            <div class="split">
+              <div>
+                <h3><DriveIcon name="tag" />可领取优惠券（{{ couponRules.length }}）</h3>
+                <p class="sub">以下规则来自 B 发布的优惠目录；已领取过的券会标记为已领取。</p>
+              </div>
+            </div>
+            <p v-if="!couponRules.length" class="sub">当前没有可选优惠规则。</p>
+            <div v-else class="coupon-grid">
+              <article v-for="rule in couponRules" :key="rule.id" class="coupon-card rule">
+                <div class="split">
+                  <b>{{ rule.name }}</b>
+                  <span v-if="ownedCouponCodes.has(rule.code)" class="coupon-status">已领取</span>
+                </div>
+                <strong class="coupon-value">{{ couponValueText(rule) }}</strong>
+                <p class="sub">{{ couponConditionText(rule) }}</p>
+                <p class="sub">{{ couponValidity(rule.validFrom, rule.validUntil) }}</p>
+                <button class="go" :disabled="ownedCouponCodes.has(rule.code) || couponBusy !== ''"
+                  @click="claimCouponByCode(rule.code)">
+                  {{ ownedCouponCodes.has(rule.code) ? '已领取' : couponBusy === rule.code ? '正在领取…' : '领取优惠券' }}
+                </button>
+              </article>
+            </div>
+          </div>
+        </template>
       </template>
     </template>
   </div>
@@ -261,6 +361,19 @@ function openOrder(id: string) {
 .stars span.on { color:#f5a623; }
 .stars small { margin-left:6px; }
 .content { white-space:pre-wrap; overflow-wrap:anywhere; margin:8px 0 4px; }
+.coupon-wallet .error { color:#b93c2a; }
+.coupon-wallet .success { color:#087443; font-weight:600; }
+.claim-box { margin-top:18px; }
+.coupon-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); gap:16px; margin-top:16px; }
+.coupon-card { border:1px solid var(--line); border-radius:12px; padding:16px; display:flex; flex-direction:column; gap:6px; min-width:0; }
+.coupon-card b { font-size:16px; }
+.coupon-value { font-size:24px; color:#075ed5; line-height:1.25; }
+.coupon-status { font-size:12px; font-weight:700; padding:3px 9px; border-radius:20px; background:#e5f8ef; color:#0b7949; white-space:nowrap; }
+.coupon-card.held .coupon-status,.coupon-card.not_started .coupon-status { background:#fff7e6; color:#9a6400; }
+.coupon-card.used .coupon-status,.coupon-card.expired .coupon-status,.coupon-card.inactive .coupon-status { background:#eef3fa; color:#5b6b82; }
+.coupon-card.used,.coupon-card.expired,.coupon-card.inactive { opacity:.78; }
+.coupon-card .go { margin-top:auto; }
+.coupon-card.rule { background:#f7fbff; }
 @media(max-width:900px) {
   .member-stats { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .review-columns { grid-template-columns:1fr; }
