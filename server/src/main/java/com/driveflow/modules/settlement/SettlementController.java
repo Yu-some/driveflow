@@ -17,9 +17,15 @@ public class SettlementController {
         this.settlements = settlements;
     }
 
+    /** 结算演练选项：正常流程模拟退款或解押失败，留下 FAILED 流水供原流水重试。 */
+    public record Options(Boolean simulateRefundFailure, Boolean simulateReleaseFailure) {}
+
     @PostMapping("/admin/orders/{id}/settle")
     public ApiResponse<Order> settle(@AuthenticationPrincipal UserView actor, @PathVariable long id,
-                                     @RequestHeader("Idempotency-Key") UUID key) {
-        return ApiResponse.ok(settlements.settle(actor, id, key));
+                                     @RequestHeader("Idempotency-Key") UUID key,
+                                     @RequestBody(required = false) Options options) {
+        boolean refundFail = options != null && Boolean.TRUE.equals(options.simulateRefundFailure());
+        boolean releaseFail = options != null && Boolean.TRUE.equals(options.simulateReleaseFailure());
+        return ApiResponse.ok(settlements.settle(actor, id, key, refundFail, releaseFail));
     }
 }
