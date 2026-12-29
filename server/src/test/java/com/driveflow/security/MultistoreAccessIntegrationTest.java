@@ -706,6 +706,10 @@ class MultistoreAccessIntegrationTest {
         assertEquals(403, getWith(get, driverToken).getResponse().getStatus());
         assertEquals(200, postJson("/api/v1/admin/orders/" + id + "/decision", pickupToken,
                 "{\"decision\":\"APPROVE\"}", true).getResponse().getStatus());
+        // 已批准但尚未产生任何 payment_entry：未付款，不得查看具体车位。
+        MvcResult unpaid = getWith(get, driverToken);
+        assertEquals(403, unpaid.getResponse().getStatus());
+        assertEquals("PICKUP_GUIDE_LOCKED", errorCode(unpaid));
         db.update("""
                 INSERT INTO payment_entry(order_id,business_key,kind,amount,status,operator_id)
                 VALUES (?,?,'PAY',1.00,'FAILED',?)
@@ -715,6 +719,17 @@ class MultistoreAccessIntegrationTest {
         assertEquals("PICKUP_GUIDE_LOCKED", errorCode(locked));
         db.update("UPDATE payment_entry SET status='SUCCESS',succeeded_at=CURRENT_TIMESTAMP(3) WHERE business_key=?",
                 id + ":GUIDE-TEST");
+        // 仅首付成功但押金未冻结/未免押：仍不满足取车条件。
+        assertEquals(403, getWith(get, driverToken).getResponse().getStatus());
+        // 车辆押金免押 + 违章押金冻结与首付成功齐备后才可见。
+        db.update("""
+                INSERT INTO payment_entry(order_id,business_key,kind,amount,status,deposit_type,operator_id)
+                VALUES (?,?,'WAIVE',2000.00,'SUCCESS','VEHICLE',?)
+                """, id, id + ":GUIDE-WAIVE:VEHICLE", Long.parseLong(driver.id()));
+        db.update("""
+                INSERT INTO payment_entry(order_id,business_key,kind,amount,status,deposit_type,operator_id)
+                VALUES (?,?,'FREEZE',500.00,'SUCCESS','TRAFFIC',?)
+                """, id, id + ":GUIDE-FREEZE:TRAFFIC", Long.parseLong(driver.id()));
         MvcResult guide = getWith(get, driverToken);
         assertEquals(200, guide.getResponse().getStatus(), guide.getResponse().getContentAsString());
         assertEquals("B2-08", json.readTree(guide.getResponse().getContentAsByteArray()).at("/data/pickupSpot").asText());
@@ -723,6 +738,12 @@ class MultistoreAccessIntegrationTest {
         assertEquals(404, getWith(get, otherToken).getResponse().getStatus());
         assertEquals(403, getWith(get, receiverToken).getResponse().getStatus());
         assertEquals(200, getWith(get, pickupToken).getResponse().getStatus());
+        // 交车后取车资格失效：本人与取车店都不再返回具体车位。
+        db.update("UPDATE rental_order SET status='RENTING' WHERE id=?", id);
+        MvcResult pickedUp = getWith(get, driverToken);
+        assertEquals(403, pickedUp.getResponse().getStatus());
+        assertEquals("PICKUP_GUIDE_LOCKED", errorCode(pickedUp));
+        assertEquals(403, getWith(get, pickupToken).getResponse().getStatus());
     }
 
     @Test
