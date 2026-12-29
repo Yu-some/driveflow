@@ -62,6 +62,7 @@ class OrderTimeSlotIntegrationTest {
     UserView driver, other, admin;
     long car;
     String carId;
+    Long destination;
     LocalDate day;
     OffsetDateTime startAt, endAt;
 
@@ -112,6 +113,7 @@ class OrderTimeSlotIntegrationTest {
         db.update("DELETE e FROM order_event e JOIN rental_order o ON e.order_id=o.id WHERE o.vehicle_id=?", car);
         db.update("DELETE FROM rental_order WHERE vehicle_id=?", car);
         db.update("DELETE FROM vehicle WHERE id=?", car);
+        if (destination != null) db.update("DELETE FROM store WHERE id=?", destination);
         db.update("DELETE FROM pricing_version WHERE publisher_id=?", admin.id());
         db.update("DELETE k FROM idempotency_record k JOIN user_account u ON k.actor_id=u.id WHERE u.username LIKE ?", tag + "%");
         db.update("DELETE FROM user_account WHERE username LIKE ?", tag + "%");
@@ -219,11 +221,23 @@ class OrderTimeSlotIntegrationTest {
     }
 
     @Test
-    void prepBufferBlocksOverlapButAllowsBoundary() {
+    void prepBufferBlocksOverlapButAllowsBoundary() throws Exception {
         orders.book(driver, UUID.randomUUID(), booking(startAt, endAt));
         OffsetDateTime fifteen = day.atTime(15, 0).atZone(ZONE).toOffsetDateTime();
         OffsetDateTime fifteenThirty = day.atTime(15, 30).atZone(ZONE).toOffsetDateTime();
         OffsetDateTime seventeen = day.atTime(17, 0).atZone(ZONE).toOffsetDateTime();
+
+        for (var start : List.of(fifteen, fifteenThirty)) {
+            boolean available = start.equals(fifteenThirty);
+            http.perform(get("/api/v1/vehicles/" + carId + "/calendar/timed").with(as(other))
+                            .param("startAt", start.toString()).param("endAt", seventeen.toString()))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.available").value(available));
+            var listed = org.hamcrest.Matchers.hasItem(carId);
+            http.perform(get("/api/v1/vehicles").with(as(other)).param("pickupStoreId", "1")
+                            .param("returnStoreId", "1").param("startAt", start.toString()).param("endAt", seventeen.toString()))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[*].id",
+                            available ? listed : org.hamcrest.Matchers.not(listed)));
+        }
 
         // 15:00 时车辆还需整备 30 分钟，不可接单。
         var conflict = assertThrows(ResponseStatusException.class,
@@ -235,6 +249,27 @@ class OrderTimeSlotIntegrationTest {
         var next = orders.book(other, UUID.randomUUID(), booking(fifteenThirty, seventeen));
         assertEquals(PENDING, next.status());
         assertEquals(2, db.queryForObject("SELECT COUNT(*) FROM rental_order WHERE vehicle_id=?", Integer.class, car));
+    }
+
+    @Test
+    void laterSameDayOneWayRentalIsAvailableUntilTheCarMovesToItsReturnStore() throws Exception {
+        db.update("INSERT INTO store(city,name,address,phone) VALUES ('天津',?,'演示地址','022-00000000')", tag);
+        destination = db.queryForObject("SELECT id FROM store WHERE name=?", Long.class, tag);
+        orders.book(driver, UUID.randomUUID(), booking(startAt, endAt));
+        var from = endAt.plusMinutes(30);
+        var to = endAt.plusHours(2);
+        http.perform(get("/api/v1/vehicles/" + carId + "/calendar/timed").with(as(other))
+                        .param("startAt", from.toString()).param("endAt", to.toString())
+                        .param("pickupStoreId", "1").param("returnStoreId", destination.toString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.available").value(true));
+        var quote = orders.quote(new Dates(carId, from, to, 1L, destination, null), other);
+        orders.book(other, UUID.randomUUID(), new Booking(carId, from, to, quote.quoteFingerprint(), 1L, destination, null));
+        var later = from.plusDays(1);
+        http.perform(get("/api/v1/vehicles/" + carId + "/calendar/timed").with(as(driver))
+                        .param("startAt", later.toString()).param("endAt", later.plusHours(1).toString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.available").value(false));
+        assertEquals("VEHICLE_UNAVAILABLE", assertThrows(ResponseStatusException.class,
+                () -> orders.book(driver, UUID.randomUUID(), booking(later, later.plusHours(1)))).getReason());
     }
 
     @Test

@@ -2,11 +2,14 @@ package com.driveflow.modules.order;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.Timestamp;
 import java.time.Clock;
+
+import static org.springframework.http.HttpStatus.CONFLICT;
 
 /**
  * 订单侧与 D 的模拟收银台（T18 payment_entry）之间的窄接口。
@@ -32,7 +35,7 @@ public class OrderPaymentPort {
                 """).query(Integer.class).single() > 0;
     }
 
-    /** 交车条件：首次付款成功且车辆押金已冻结（FREEZE）或记免押（WAIVE）。 */
+    /** 交车条件：首付及违章押金已到账，车辆押金已冻结或已免押。 */
     public boolean paidAndDeposited(long orderId) {
         if (!available()) return true;
         return exists("""
@@ -40,7 +43,10 @@ public class OrderPaymentPort {
                 """, orderId) && exists("""
                 SELECT 1 FROM payment_entry WHERE order_id=? AND deposit_type=? AND kind IN ('FREEZE','WAIVE')
                   AND status='SUCCESS' LIMIT 1
-                """, orderId, VEHICLE);
+                """, orderId, VEHICLE) && exists("""
+                SELECT 1 FROM payment_entry WHERE order_id=? AND deposit_type='TRAFFIC'
+                  AND kind='FREEZE' AND status='SUCCESS' LIMIT 1
+                """, orderId);
     }
 
     /** 净已付 = 成功付款与补款 − 成功退款，不含押金。无收银台表时为 0。 */
@@ -80,11 +86,16 @@ public class OrderPaymentPort {
     }
 
     /** 改单/续租生效的差额：已支付过才同时记一笔补款或退款；未支付只更新订单应付额。 */
-    public void recordChangeDelta(long orderId, long changeId, BigDecimal delta, long operatorId) {
+    public void recordChangeDelta(long orderId, long changeId, BigDecimal delta, long operatorId, boolean simulateFailure) {
         if (!available() || delta == null || delta.signum() == 0) return;
-        if (netPaid(orderId).signum() <= 0) return;
+        if (!exists("""
+                SELECT 1 FROM payment_entry WHERE order_id=? AND kind='PAY' AND status='SUCCESS' LIMIT 1
+                """, orderId) && netPaid(orderId).signum() <= 0) return;
         String key = orderId + ":CHANGE:" + changeId;
         if (keyExists(key)) return;
+        if (simulateFailure) {
+            throw new ResponseStatusException(CONFLICT, "CHANGE_PAYMENT_FAILED");
+        }
         BigDecimal amount = delta.abs().setScale(2, RoundingMode.HALF_UP);
         Long source = null;
         if (delta.signum() < 0) {

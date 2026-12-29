@@ -50,6 +50,7 @@ export interface Order {
   status: State
   total: string
   quote: Quote
+  couponCode?: string
   reason?: string
   overdueAmount?: string
   paidAmount?: string
@@ -59,7 +60,7 @@ export interface Order {
 export interface Page<T> { items: T[], total: number }
 export interface Dates {
   pickupStoreId?: number, returnStoreId?: number, vehicleId: string, protectionPlanId?: number,
-  startDate?: string, endDate?: string, startAt?: string, endAt?: string,
+  startDate?: string, endDate?: string, startAt?: string, endAt?: string, couponCode?: string,
 }
 export function quote(input: Dates) {
   return request<Quote>('/quotes', { method: 'POST', body: JSON.stringify(input) })
@@ -93,6 +94,17 @@ export function orderError(error: unknown) {
     INVALID_TIME_RANGE: '请按半小时选择起止时刻，租期需在 30 分钟至 90 天之间，且取车时刻须在将来。',
     OUTSIDE_BUSINESS_HOURS: '取车或还车时刻不在门店营业时间内，请调整时刻或门店。',
     LICENSE_REQUIRED: '驾驶资格未通过或已过期，暂不能出车，请先完成资格认证。',
+    RENEWAL_LICENSE_REQUIRED: '驾驶资格必须覆盖新的归还日期，请更新资格后再续租。',
+    CHANGE_PAYMENT_FAILED: '模拟差额补退失败，原订单和还车预约已保留，可重新审核。',
+    CHANGE_APPOINTMENTS_CHANGED: '待释放的还车预约有变化，请拒绝原申请后由租车人重新确认提交。',
+    COUPON_NOT_ELIGIBLE: '此优惠券当前不可用，请重新选择或取消用券。',
+    COUPON_NOT_AVAILABLE: '此优惠券已被其他订单使用或占用，请重新选择。',
+    COUPON_NOT_OWNED: '此券不在你的券包中，请重新选择。',
+    COUPON_EXPIRED: '优惠券已过期，请重新选择。',
+    COUPON_INACTIVE: '优惠券已停用，请重新选择。',
+    INVALID_COUPON: '优惠券当前不可用，请重新选择。',
+    COUPON_THRESHOLD: '本次租金未满足所选优惠券的使用条件。',
+    CHANGE_COUPON_EXCEEDS_RENT: '新行程的租金低于原券抵扣金额，请调整行程后再试。',
     PAYMENT_REQUIRED: '尚未完成首次付款或押金冻结，请先到收银台办理。',
     ORDER_VERSION_CHANGED: '订单已发生变化，请刷新后重新确认。',
     PRICE_CHANGED: '报价已更新，请重新试算并确认。',

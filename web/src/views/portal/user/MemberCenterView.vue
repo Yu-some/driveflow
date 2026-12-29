@@ -275,7 +275,7 @@ function openOrder(id: string) {
             <div class="split">
               <div>
                 <h3><DriveIcon name="tag" />我的券包（{{ coupons.length }}）</h3>
-                <p class="sub">每位用户每种券限领一张。领券后可在订单使用；订单选券、占用、核销与取消返还由订单服务在事务内完成，当前订单选券入口待 A 接入。</p>
+                <p class="sub">每种券限领一张。预订时可选用优惠券，订单结算时核销。交车前取消、拒绝或过期后，可继续使用仍在有效期内的券。</p>
               </div>
               <button class="soft" @click="router.push('/portal/offers')">查看优惠活动</button>
             </div>
@@ -295,7 +295,7 @@ function openOrder(id: string) {
                 <p v-if="coupon.orderId" class="sub">订单 #{{ coupon.orderId }}
                   <button class="link" @click="openOrder(String(coupon.orderId))">查看订单</button>
                 </p>
-                <p v-else-if="coupon.displayStatus === 'AVAILABLE'" class="sub">资格可用，等待订单选券入口接入。</p>
+                <p v-else-if="coupon.displayStatus === 'AVAILABLE'" class="sub">预订车辆时可以选择此券。</p>
                 <p v-else-if="coupon.displayStatus === 'EXPIRED'" class="sub">已超过有效期，无法使用。</p>
                 <p v-else-if="coupon.displayStatus === 'INACTIVE'" class="sub">优惠规则已停用，无法使用。</p>
                 <p v-else-if="coupon.displayStatus === 'NOT_STARTED'" class="sub">尚未到生效时间。</p>

@@ -6,6 +6,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -23,7 +24,12 @@ public final class OrderData {
     public record Dates(@NotNull @Pattern(regexp = "[1-9][0-9]{0,17}") String vehicleId,
                         LocalDate startDate, LocalDate endDate,
                         OffsetDateTime startAt, OffsetDateTime endAt,
-                        Long pickupStoreId, Long returnStoreId, Long protectionPlanId) {
+                        Long pickupStoreId, Long returnStoreId, Long protectionPlanId,
+                        @Size(max = 32) String couponCode) {
+        public Dates(String id, LocalDate start, LocalDate end, OffsetDateTime startAt, OffsetDateTime endAt,
+                     Long pickup, Long ret, Long plan) {
+            this(id, start, end, startAt, endAt, pickup, ret, plan, null);
+        }
         public Dates(String id, LocalDate start, LocalDate end) {
             this(id, start, end, null, null, null, null, null);
         }
@@ -43,7 +49,11 @@ public final class OrderData {
                           LocalDate startDate, LocalDate endDate,
                           OffsetDateTime startAt, OffsetDateTime endAt,
                           @NotBlank String quoteFingerprint, Long pickupStoreId, Long returnStoreId,
-                          Long protectionPlanId) {
+                          Long protectionPlanId, @JsonInclude(JsonInclude.Include.NON_NULL) @Size(max = 32) String couponCode) {
+        public Booking(String id, LocalDate start, LocalDate end, OffsetDateTime startAt, OffsetDateTime endAt,
+                       String fingerprint, Long pickup, Long ret, Long plan) {
+            this(id, start, end, startAt, endAt, fingerprint, pickup, ret, plan, null);
+        }
         public Booking(String id, LocalDate start, LocalDate end, String fingerprint) {
             this(id, start, end, null, null, fingerprint, null, null, null);
         }
@@ -72,7 +82,8 @@ public final class OrderData {
                         LocalDate endDate, OffsetDateTime startAt, OffsetDateTime endAt, int orderVersion,
                         OrderStatus status, String total, Quote quote, String overdueAmount,
                         String paidAmount, Settlement settlement, List<Receipt> receipts, String reason,
-                        long pickupStoreId, long returnStoreId, String relocationFee, Appointment appointment)
+                        long pickupStoreId, long returnStoreId, String relocationFee, Appointment appointment,
+                        String couponCode)
             implements IdempotencyService.Resource {
         public String resourceId() { return id; }
     }
@@ -81,5 +92,5 @@ public final class OrderData {
                       LocalDate startDate, LocalDate endDate, Instant startAt, Instant endAt, int orderVersion,
                       OrderStatus status, String processId,
                       String model, BigDecimal rentAmount, BigDecimal overdueAmount, String quoteSnapshot,
-                      long pickupStoreId, long returnStoreId, BigDecimal relocationFee) {}
+                      long pickupStoreId, long returnStoreId, BigDecimal relocationFee, String couponCode) {}
 }

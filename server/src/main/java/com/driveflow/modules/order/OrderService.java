@@ -5,9 +5,11 @@ import com.driveflow.modules.message.OrderNotifications;
 import com.driveflow.modules.order.OrderData.*;
 import com.driveflow.modules.pricing.BookingPricing;
 import com.driveflow.modules.pricing.BookingPricing.Quote;
+import com.driveflow.modules.pricing.PromotionPricing;
 import com.driveflow.modules.trace.OrderEvents;
 import com.driveflow.modules.user.entity.Account.UserView;
 import com.driveflow.modules.user.license.DriverLicenseService;
+import com.driveflow.modules.user.service.CouponWalletService;
 import com.driveflow.modules.workflow.ReservationWorkflow;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -39,12 +41,14 @@ public class OrderService {
     private final IdempotencyService retries;
     private final DriverLicenseService licenses;
     private final OrderPaymentPort payments;
+    private final PromotionPricing promotions;
+    private final CouponWalletService coupons;
     private final JdbcClient db;
 
     public OrderService(OrderStore store, Availability availability, BookingPricing pricing,
                         ReservationWorkflow workflow, OrderEvents events, OrderNotifications messages,
                         IdempotencyService retries, DriverLicenseService licenses, OrderPaymentPort payments,
-                        JdbcClient db) {
+                        PromotionPricing promotions, CouponWalletService coupons, JdbcClient db) {
         this.store = store;
         this.availability = availability;
         this.pricing = pricing;
@@ -54,6 +58,8 @@ public class OrderService {
         this.retries = retries;
         this.licenses = licenses;
         this.payments = payments;
+        this.promotions = promotions;
+        this.coupons = coupons;
         this.db = db;
     }
 
@@ -81,7 +87,7 @@ public class OrderService {
     private BookingPricing.Priced price(BookingPricing.Vehicle vehicle,
                                         LocalDate startDate, LocalDate endDate,
                                         OffsetDateTime startAt, OffsetDateTime endAt,
-                                        Long pickupStoreId, Long returnStoreId, Long protectionPlanId) {
+                                        Long pickupStoreId, Long returnStoreId, Long protectionPlanId, Long userId) {
         requireOneForm(startDate, endDate, startAt, endAt);
         if (startAt != null) {
             long current = pricing.location(vehicle.id());
@@ -90,16 +96,28 @@ public class OrderService {
             availability.validateTime(startAt, endAt);
             availability.validateBusinessHours(pickup, startAt);
             availability.validateBusinessHours(destination, endAt);
-            return pricing.routeAt(vehicle, startAt, endAt, pickup, destination, protectionPlanId);
+            return pricing.routeAt(vehicle, startAt, endAt, pickup, destination, protectionPlanId, userId);
         }
         availability.validate(startDate, endDate);
-        return pricing.route(vehicle, startDate, endDate, pickupStoreId, returnStoreId, protectionPlanId);
+        return pricing.route(vehicle, startDate, endDate, pickupStoreId, returnStoreId, protectionPlanId, userId);
     }
 
     public Quote quote(Dates input) {
+        return quote(input, null);
+    }
+
+    public Quote quote(Dates input, UserView actor) {
         var vehicle = pricing.lockVehicle(Long.parseLong(input.vehicleId()));
-        return price(vehicle, input.startDate(), input.endDate(), input.startAt(), input.endAt(),
-                input.pickupStoreId(), input.returnStoreId(), input.protectionPlanId()).quote();
+        Long userId = actor != null && "USER".equals(actor.role()) ? Long.valueOf(actor.id()) : null;
+        Quote base = price(vehicle, input.startDate(), input.endDate(), input.startAt(), input.endAt(),
+                input.pickupStoreId(), input.returnStoreId(), input.protectionPlanId(), userId).quote();
+        return withCoupon(base, input.couponCode(), userId);
+    }
+
+    private Quote withCoupon(Quote base, String code, Long userId) {
+        if (code == null) return base;
+        if (userId == null) throw new ResponseStatusException(FORBIDDEN, "COUPON_NOT_ELIGIBLE");
+        return promotions.applyCoupon(base, coupons.eligibleCouponCodes(userId), code);
     }
 
     public Order book(UserView actor, UUID key, Booking input) {
@@ -120,9 +138,11 @@ public class OrderService {
                 throw new ResponseStatusException(CONFLICT, "VEHICLE_UNAVAILABLE");
             }
             var priced = price(vehicle, input.startDate(), input.endDate(), input.startAt(), input.endAt(),
-                    input.pickupStoreId(), input.returnStoreId(), input.protectionPlanId());
-            if (!priced.quote().quoteFingerprint().equals(input.quoteFingerprint())) {
-                throw new PriceChanged(priced.quote());
+                    input.pickupStoreId(), input.returnStoreId(), input.protectionPlanId(), userId);
+            String couponCode = input.couponCode();
+            Quote quote = withCoupon(priced.quote(), couponCode, userId);
+            if (!quote.quoteFingerprint().equals(input.quoteFingerprint())) {
+                throw new PriceChanged(quote);
             }
             String number = UUID.randomUUID().toString().replace("-", "");
             LocalDate startDate = input.startDate();
@@ -134,9 +154,16 @@ public class OrderService {
                 startDate = startAt.atZone(Availability.ZONE).toLocalDate();
                 endDate = endAt.atZone(Availability.ZONE).toLocalDate();
             }
-            var row = store.insert(number, userId, vehicle, startDate, endDate, startAt, endAt, priced, workflow.start(number));
+            var row = store.insert(number, userId, vehicle, startDate, endDate, startAt, endAt,
+                    new BookingPricing.Priced(priced.pricingId(), quote), workflow.start(number), couponCode);
+            if (couponCode != null) {
+                coupons.hold(userId, row.id(), couponCode);
+                // hold 锁住券及规则，按锁定后的规则再校验成交指纹。
+                Quote held = promotions.applyCoupon(priced.quote(), List.of(couponCode), couponCode);
+                if (!held.quoteFingerprint().equals(quote.quoteFingerprint())) throw new PriceChanged(held);
+            }
             events.append(row.id(), "SUBMIT", null, PENDING.name(), userId, actor.role(), null,
-                    store.encode(Map.of("orderNo", number, "quote", priced.quote(), "model", vehicle.model())));
+                    store.encode(Map.of("orderNo", number, "quote", quote, "model", vehicle.model())));
             return store.view(row, false);
         });
     }
@@ -161,6 +188,21 @@ public class OrderService {
         return row;
     }
 
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Row lockForPayment(long id, UserView actor) {
+        Row row = lock(id);
+        if ("ADMIN".equals(actor.role())) {
+            if (actor.storeId() != null && actor.storeId() != row.pickupStoreId()
+                    && actor.storeId() != row.returnStoreId()) {
+                throw new ResponseStatusException(NOT_FOUND, "ORDER_NOT_FOUND");
+            }
+        } else if (row.userId() != Long.parseLong(actor.id())) {
+            throw new ResponseStatusException(NOT_FOUND, "ORDER_NOT_FOUND");
+        }
+        if (row.status() == APPROVED) requireActive(row, CANCELLED);
+        return row;
+    }
+
     private static void requireAdmin(UserView actor) {
         if (!"ADMIN".equals(actor.role())) throw new ResponseStatusException(FORBIDDEN, "FORBIDDEN");
     }
@@ -175,8 +217,20 @@ public class OrderService {
     }
 
     Row lock(long id) {
-        pricing.lockVehicle(store.vehicleId(id));
-        return store.find(id, true);
+        return lock(id, null);
+    }
+
+    Row lock(long id, Long replacement) {
+        long current = store.vehicleId(id);
+        if (replacement != null && replacement != current) {
+            pricing.lockVehicle(Math.min(current, replacement));
+            pricing.lockVehicle(Math.max(current, replacement));
+        } else {
+            pricing.lockVehicle(current);
+        }
+        Row row = store.find(id, true);
+        if (row.vehicleId() != current) throw new ResponseStatusException(CONFLICT, "ORDER_VERSION_CHANGED");
+        return row;
     }
 
     private static String reason(String value, boolean required) {
@@ -229,6 +283,9 @@ public class OrderService {
     }
 
     private Order change(Row row, UserView actor, OrderStatus next, String action, String reason, String result) {
+        if (row.couponCode() != null && (next == CANCELLED || next == EXPIRED || next == REJECTED)) {
+            coupons.release(row.id());
+        }
         if (next == CANCELLED || next == EXPIRED) {
             // 交车前取消或过期：调用收银台按净已付退款并解冻押金；待处理的改单/续租申请一并失效。
             payments.refundOnClosed(row.id(), actor == null ? row.userId() : Long.parseLong(actor.id()));
@@ -336,6 +393,9 @@ public class OrderService {
         }
         long event = events.append(id, action, row.status().name(), next.name(), Long.valueOf(actor.id()),
                 actor.role(), null, store.encode(evidence));
-        if (next == SETTLED) messages.write(row.userId(), event, "订单 " + row.orderNo() + " 已结算");
+        if (next == SETTLED) {
+            if (row.couponCode() != null) coupons.redeem(row.id());
+            messages.write(row.userId(), event, "订单 " + row.orderNo() + " 已结算");
+        }
     }
 }

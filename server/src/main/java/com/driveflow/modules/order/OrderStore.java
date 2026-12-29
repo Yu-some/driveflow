@@ -22,7 +22,7 @@ import static org.springframework.http.HttpStatus.*;
 public class OrderStore {
     private static final String SELECT = """
             SELECT id,order_no,user_id,vehicle_id,pricing_id,start_date,end_date,start_at,end_at,order_version,status,process_id,
-                   vehicle_snapshot->>'$.model' AS model,rent_amount,overdue_amount,quote_snapshot,pickup_store_id,return_store_id,relocation_fee
+                   vehicle_snapshot->>'$.model' AS model,rent_amount,overdue_amount,quote_snapshot,pickup_store_id,return_store_id,relocation_fee,coupon_code
               FROM rental_order
             """;
     private static final ZoneOffset BEIJING = ZoneOffset.ofHours(8);
@@ -43,16 +43,16 @@ public class OrderStore {
     }
 
     Row insert(String number, long user, Vehicle vehicle, LocalDate startDate, LocalDate endDate,
-               Instant startAt, Instant endAt, Priced priced, String process) {
+               Instant startAt, Instant endAt, Priced priced, String process, String couponCode) {
         db.sql("""
                 INSERT INTO rental_order(order_no,user_id,vehicle_id,pricing_id,start_date,end_date,start_at,end_at,status,
                                          process_id,vehicle_snapshot,quote_snapshot,rent_amount,
-                                         pickup_store_id,return_store_id,relocation_fee)
-                VALUES (?,?,?,?,?,?,?,?,'PENDING',?,?,?,?,?,?,?)
+                                         pickup_store_id,return_store_id,relocation_fee,coupon_code)
+                VALUES (?,?,?,?,?,?,?,?,'PENDING',?,?,?,?,?,?,?,?)
                 """).params(number, user, vehicle.id(), priced.pricingId(), startDate, endDate,
                 startAt == null ? null : Timestamp.from(startAt), endAt == null ? null : Timestamp.from(endAt),
                 process, encode(vehicle), encode(priced.quote()), new BigDecimal(priced.quote().total()).subtract(new BigDecimal(priced.quote().relocationFee())),
-                priced.quote().pickupStoreId(), priced.quote().returnStoreId(), priced.quote().relocationFee()).update();
+                priced.quote().pickupStoreId(), priced.quote().returnStoreId(), priced.quote().relocationFee(), couponCode).update();
         return find(db.sql("SELECT LAST_INSERT_ID()").query(Long.class).single(), false);
     }
 
@@ -71,7 +71,7 @@ public class OrderStore {
                 rs.getInt("order_version"), OrderStatus.valueOf(rs.getString("status")), rs.getString("process_id"),
                 rs.getString("model"), rs.getBigDecimal("rent_amount"), rs.getBigDecimal("overdue_amount"),
                 rs.getString("quote_snapshot"), rs.getLong("pickup_store_id"), rs.getLong("return_store_id"),
-                rs.getBigDecimal("relocation_fee"));
+                rs.getBigDecimal("relocation_fee"), rs.getString("coupon_code"));
     }
 
     long vehicleId(long id) {
@@ -142,7 +142,8 @@ public class OrderStore {
                     row.overdueAmount() == null ? null : row.overdueAmount().toPlainString(),
                     paid == null ? null : paid.paidAmount(), paid, receipts, reason, row.pickupStoreId(),
                     row.returnStoreId(), row.relocationFee().toPlainString(),
-                    detail ? (latestAppointment == null ? appointment(row.id()) : latestAppointment) : null);
+                    detail ? (latestAppointment == null ? appointment(row.id()) : latestAppointment) : null,
+                    row.couponCode());
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("订单快照无效", e);
         }
