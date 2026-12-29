@@ -119,10 +119,10 @@ U(business_key)　I(order_id,id)　I(kind,status)
 
 ## 六、本机实测（main 最新基线，2026-12-29）
 
-- 空库 `driveflow_test` 由 Flyway 从 V1 依次执行到 **V16**，`V10__simulated_payments.sql` 无冲突
-- 全量 `mvn -o test jacoco:report`（真实 MySQL + MockMvc）：**147 项 0 失败 0 错误 0 跳过**，其中 `DModuleIntegrationTest` 31 项、`TimedSettlementIntegrationTest` 3 项、`D3D4D5IntegrationTest` 3 项、`SettlementRulesTest` 3 项
+- 空库 `driveflow_test` 由 Flyway 从 V1 依次执行 18 个迁移到 **v26**，`V10__simulated_payments.sql`、`V11__d_remaining.sql`、`V15__d_completion.sql` 无冲突
+- 全量 `mvn -o test jacoco:report`（真实 MySQL + MockMvc）：**155 项 0 失败 0 错误 0 跳过**，其中 `DModuleIntegrationTest` 31 项、`TimedSettlementIntegrationTest` 7 项、`D3D4D5IntegrationTest` 3 项、`SettlementRulesTest` 3 项
 - 关键用例：非免押首付产生 `PAY` + `FREEZE VEHICLE 2000` + `FREEZE TRAFFIC 500` 三条成功流水，押金合计 2,500；免押单 `WAIVED` 车辆押金 + 冻结违章押金，`depositAmount=500.00`；模拟失败净已付 0.00、押金 `NONE`；差额未补返回 `409 BALANCE_UNPAID`；结算后押金 `RELEASED`、营收等于应付且不含押金；退款失败按原流水重试成功
-- 覆盖率：`PaymentService` 行 173/183=94.5%、指令 1244/1331=93.5%、分支 68/97=70.1%；`SettlementService` 行 100%、分支 90.0%
+- 覆盖率：`PaymentService` 行 95.0%、指令 94.1%、分支 71.2%；`SettlementService` 行 100%、分支 91.7%；`HandoverService` 行 92.5%、分支 71.9%；全库行覆盖 91.0%
 - 前端 `vue-tsc --noEmit`、`eslint src --max-warnings 0`、`vite build` 均通过
 
 ## 七、此前待确认项的处置
