@@ -590,6 +590,14 @@ class MultistoreAccessIntegrationTest {
                 .getContentAsByteArray()).get("data");
         assertEquals(expectedPoints, after.get("total").asInt());
         assertEquals(1, after.get("entries").size());
+        JsonNode myReviews = json.readTree(getWith("/api/v1/me/reviews", driverToken).getResponse()
+                .getContentAsByteArray()).get("data");
+        assertEquals(1, myReviews.size());
+        assertEquals(id, myReviews.get(0).get("orderId").asLong());
+        assertEquals("车辆干净，取还方便", myReviews.get(0).get("content").asText());
+        assertEquals(0, json.readTree(getWith("/api/v1/me/reviews", otherToken).getResponse()
+                .getContentAsByteArray()).get("data").size());
+        assertEquals(403, getWith("/api/v1/me/reviews", pickupToken).getResponse().getStatus());
         assertEquals(200, http.perform(delete("/api/v1/me/favorites/" + car)
                 .header("Authorization", bearer(driverToken))).andReturn().getResponse().getStatus());
         assertEquals(0, json.readTree(getWith("/api/v1/me/favorites", driverToken).getResponse()

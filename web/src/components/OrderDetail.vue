@@ -15,8 +15,10 @@ import ReturnBooking from './ReturnBooking.vue'
 import { useSession } from '../stores/session'
 import { useStores } from '../api/stores'
 import ApprovalFlow from './ApprovalFlow.vue'
+import OrderReviewPanel from './OrderReviewPanel.vue'
 
-const branch = useSession().user?.storeId
+const session = useSession()
+const branch = session.user?.storeId
 const { name } = useStores()
 const maintenance = ref(false)
 interface EventItem { seq:number, action:string, afterStatus:string, actorLabel:string, createdAt:string, reason?:string }
@@ -311,6 +313,8 @@ async function submit() {
           <b>{{ money(order.settlement.paidAmount) }}</b>
         </div>
       </section>
+
+      <OrderReviewPanel v-if="!admin && order.status === 'SETTLED' && session.user?.role === 'USER'" :order-id="order.id" />
 
       <section v-if="order.receipts?.length" class="panel receipts">
         <h3><DriveIcon name="order" />交接凭证</h3>

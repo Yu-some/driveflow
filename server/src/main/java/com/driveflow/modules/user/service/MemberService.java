@@ -112,6 +112,17 @@ public class MemberService {
         return new PageResult<>(items, page, size, total);
     }
 
+    /** 仅本人可见自己的评价；用于会员中心区分待评价订单与订单详情回显。 */
+    public List<ReviewView> myReviews(UserView actor) {
+        userOnly(actor);
+        return db.sql("""
+                SELECT id,order_id,user_id,vehicle_id,rating,content,created_at FROM order_review
+                 WHERE user_id=? ORDER BY id DESC
+                """).param(Long.parseLong(actor.id())).query((rs, n) -> new ReviewView(rs.getLong("id"),
+                rs.getLong("order_id"), rs.getLong("user_id"), rs.getLong("vehicle_id"), rs.getInt("rating"),
+                rs.getString("content"), rs.getTimestamp("created_at").toInstant())).list();
+    }
+
     /** D 结算后也可调用；order_id 唯一保证重复事件只发一次。实收向下取整，每 1 元 1 分。 */
     public void awardSettlement(UserView ignoredSystemActor, long userId, long orderId, BigDecimal paidAmount) {
         if (paidAmount == null || paidAmount.signum() <= 0) return;

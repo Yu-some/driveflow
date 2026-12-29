@@ -99,6 +99,7 @@ onUnmounted(() => {
             <p class="sub">{{ session.user?.nickname }}</p>
             <button @click="router.push('/portal/profile')"><DriveIcon name="person" />个人资料</button>
             <button @click="router.push('/portal/orders')"><DriveIcon name="order" />我的订单</button>
+            <button @click="router.push('/portal/member')"><DriveIcon name="coins" />会员中心</button>
             <button @click="router.push('/portal/vehicles?saved=1')"><DriveIcon name="heart" />我的收藏</button>
             <button v-if="session.user?.role === 'ADMIN'" @click="router.push('/admin')">门店工作台</button>
             <button :disabled="busy" @click="exit">退出登录</button>

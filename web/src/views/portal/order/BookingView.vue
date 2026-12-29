@@ -3,10 +3,12 @@ import { ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useSession } from '../../../stores/session'
 import { ApiError } from '../../../api/client'
-import { orderError, orderWriter, quote, type Quote } from '../../../api/order'
+import { orderError, orderWriter, quote, type Page, type Quote } from '../../../api/order'
 import { today, plus, vehicle, calendar, type Vehicle, type Day } from '../../../api/vehicle'
+import { memberError, vehicleReviews, type MemberReview } from '../../../api/member'
 import QuoteDetails from '../../../components/QuoteDetails.vue'
 import CarPhoto from '../../../components/CarPhoto.vue'
+import DriveIcon from '../../../components/DriveIcon.vue'
 
 import { useStores } from '../../../api/stores'
 const { name } = useStores()
@@ -24,6 +26,13 @@ const price = ref<Quote>()
 const busy = ref(false)
 const error = ref('')
 const write = orderWriter()
+const reviewPage = ref(1)
+const reviewData = ref<Page<MemberReview>>()
+const reviewLoading = ref(false)
+const reviewError = ref('')
+const formatter = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+})
 function back() {
   router.push({ path:'/portal/vehicles', query:{...trip,startDate:start.value,endDate:end.value,category:route.query.category} })
 }
@@ -41,6 +50,16 @@ async function refresh() {
   finally { busy.value = false }
 }
 void refresh()
+async function loadReviews(page = 1) {
+  reviewLoading.value = true
+  reviewError.value = ''
+  try {
+    reviewData.value = await vehicleReviews(id, page, 5)
+    reviewPage.value = page
+  } catch (e) { reviewError.value = memberError(e) }
+  finally { reviewLoading.value = false }
+}
+void loadReviews()
 async function submit() {
   if (!price.value || busy.value) return
   busy.value = true
@@ -90,5 +109,45 @@ async function submit() {
         </template>
       </form>
     </div>
+    <section class="box vehicle-reviews">
+      <div class="split">
+        <h3><DriveIcon name="tag" />用户评价</h3>
+        <span class="sub">共 {{ reviewData?.total ?? 0 }} 条</span>
+      </div>
+      <p v-if="reviewError" role="alert" class="error">{{ reviewError }}</p>
+      <p v-else-if="reviewLoading" class="sub">正在加载评价…</p>
+      <p v-else-if="!reviewData?.items.length" class="sub">这辆车还没有评价。已结算的订单可以在订单详情中评价一次。</p>
+      <template v-else>
+        <div class="review-list">
+          <article v-for="item in reviewData.items" :key="item.id" class="review-item">
+            <div class="stars" :aria-label="item.rating + ' 星'">
+              <span v-for="n in 5" :key="n" :class="{ on: n <= item.rating }" aria-hidden="true">★</span>
+              <b>{{ item.rating }} 分</b>
+            </div>
+            <p class="content">{{ item.content }}</p>
+            <p class="sub">{{ formatter.format(new Date(item.createdAt)) }} · 已结算订单用户</p>
+          </article>
+        </div>
+        <div v-if="reviewData.total > 5" class="split review-pager">
+          <button :disabled="reviewPage === 1 || reviewLoading" @click="loadReviews(reviewPage - 1)">上一页</button>
+          <span class="sub">第 {{ reviewPage }} 页 / 共 {{ Math.ceil(reviewData.total / 5) }} 页</span>
+          <button :disabled="reviewPage * 5 >= reviewData.total || reviewLoading" @click="loadReviews(reviewPage + 1)">下一页</button>
+        </div>
+      </template>
+    </section>
   </div>
 </template>
+
+<style scoped>
+.vehicle-reviews { margin-top:24px; }
+.vehicle-reviews h3 { display:flex; align-items:center; gap:8px; }
+.review-list { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 24px; margin-top:8px; }
+.review-item { padding:14px 0; border-top:1px solid var(--line); }
+.stars { display:flex; align-items:center; gap:3px; }
+.stars span { font-size:19px; line-height:1; color:#cbd5e1; }
+.stars span.on { color:#f5a623; }
+.stars b { margin-left:6px; font-size:14px; }
+.content { margin:8px 0 4px; white-space:pre-wrap; overflow-wrap:anywhere; }
+.review-pager { margin-top:12px; }
+@media(max-width:760px) { .review-list { grid-template-columns:1fr; } }
+</style>

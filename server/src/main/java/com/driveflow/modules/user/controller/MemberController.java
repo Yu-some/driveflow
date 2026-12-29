@@ -48,4 +48,9 @@ public class MemberController {
     }
     @GetMapping("/me/points")
     public ApiResponse<Points> points(@AuthenticationPrincipal UserView actor) { return ApiResponse.ok(members.points(actor)); }
+
+    @GetMapping("/me/reviews")
+    public ApiResponse<List<ReviewView>> myReviews(@AuthenticationPrincipal UserView actor) {
+        return ApiResponse.ok(members.myReviews(actor));
+    }
 }
