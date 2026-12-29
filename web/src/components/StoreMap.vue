@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
-  distanceKm, hasCoords, hourText, navigationUrl, storeCategories, storeCategoryLabel, type Store,
+  distanceKm, hasCoords, hourText, navigationUrl, storeAvailability, storeCategories, storeCategoryLabel, type Store,
 } from '../api/stores'
 
-const props = defineProps<{ stores: Store[]; pickup: string; destination: string }>()
+const props = defineProps<{
+  stores: Store[]; pickup: string; destination: string
+  startDate?: string; endDate?: string; startAt?: string; endAt?: string
+}>()
 const emit = defineEmits<{
   'update:pickup': [value: string]
   'update:destination': [value: string]
@@ -18,6 +21,23 @@ const showMap = ref(true)
 const position = ref<{ latitude: number; longitude: number } | null>(null)
 const locating = ref(false)
 const geoNote = ref('')
+const counts = ref<Record<number, number>>({})
+const countNote = ref('')
+let countSeq = 0
+watch(() => [props.startDate, props.endDate, props.startAt, props.endAt, props.destination], async () => {
+  const seq = ++countSeq
+  counts.value = {}
+  countNote.value = ''
+  try {
+    const data = await storeAvailability({
+      startDate: props.startDate, endDate: props.endDate, startAt: props.startAt, endAt: props.endAt,
+      returnStoreId: props.destination || undefined,
+    })
+    if (seq === countSeq) counts.value = Object.fromEntries(data.map(item => [item.storeId, item.availableCars]))
+  } catch {
+    if (seq === countSeq) { counts.value = {}; countNote.value = '当前可租数量暂不可用，不影响列表选店与报价。' }
+  }
+}, { immediate: true })
 
 function locate() {
   geoNote.value = ''
@@ -96,6 +116,7 @@ const isReturn = (s: Store) => String(s.id) === props.destination
     </div>
     <p v-if="geoNote" class="note warning" role="status">{{ geoNote }}</p>
     <p v-if="position" class="note">已按距离从近到远排列（仅本机内存中计算）。</p>
+    <p v-if="countNote" class="note">{{ countNote }}</p>
     <div v-if="showMap" class="map-area">
       <div v-if="points.length" class="map" role="group" aria-label="门店示意地图">
         <span class="map-note">示意图 · 点击标记{{ target === 'pickup' ? '设为取车店' : '设为还车店' }}</span>
@@ -103,6 +124,7 @@ const isReturn = (s: Store) => String(s.id) === props.destination
           :class="{ pickup: isPickup(p.store), drop: isReturn(p.store) }" :style="{ left: p.x + '%', top: p.y + '%' }"
           :title="p.store.name" @click="pickOnMap(p.store)">
           <i />{{ p.store.name }}
+          <small v-if="counts[p.store.id] !== undefined">可租 {{ counts[p.store.id] }}</small>
         </button>
       </div>
       <p v-else class="note">当前筛选下暂无可在地图标注的门店（未配置坐标），请直接使用下方列表选店。</p>
@@ -113,6 +135,7 @@ const isReturn = (s: Store) => String(s.id) === props.destination
           <div><b>{{ s.name }}</b> <span class="tag">{{ storeCategoryLabel(s.category) }}</span>
             <span v-if="isPickup(s)" class="tag on">当前取车店</span>
             <span v-if="isReturn(s)" class="tag on">当前还车店</span>
+            <span v-if="counts[s.id] !== undefined" class="tag count">当前可租 {{ counts[s.id] }} 辆</span>
           </div>
           <span v-if="distanceText(s)" class="sub">{{ distanceText(s) }}</span>
         </div>
@@ -160,6 +183,8 @@ const isReturn = (s: Store) => String(s.id) === props.destination
 .badges { display: flex; gap: 6px; }
 .tag { display: inline-block; font-size: 12px; padding: 1px 6px; border-radius: 6px; background: #eef3fa; color: #34506f; }
 .tag.on { background: #1f6feb; color: #fff; }
+.tag.count { background: #ecfdf3; color: #166534; }
+.pin small { font-size: 11px; color: #166534; }
 .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .actions .soft { font-size: 12px; padding: 4px 8px; text-decoration: none; }
 </style>

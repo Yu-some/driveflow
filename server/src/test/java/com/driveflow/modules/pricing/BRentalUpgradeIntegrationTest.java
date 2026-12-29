@@ -315,6 +315,21 @@ class BRentalUpgradeIntegrationTest {
                         .param("startAt", startAt.toString()).param("endAt", endAt.toString()))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_FILTER"));
+        // 门店当前可租车数：时分窗口下当前店的展示车辆应被统计，无车门店为 0；自然日窗口同样可查。
+        MvcResult availability = http.perform(get("/api/v1/stores/availability").with(as(driver))
+                        .param("startAt", startAt.toString()).param("endAt", endAt.toString())
+                        .param("returnStoreId", String.valueOf(store2Id)))
+                .andExpect(status().isOk()).andReturn();
+        int homeAvailable = -1, airportAvailable = -1;
+        for (JsonNode node : json.readTree(availability.getResponse().getContentAsByteArray()).at("/data")) {
+            if (node.path("storeId").asLong() == 1L) homeAvailable = node.path("availableCars").asInt();
+            if (node.path("storeId").asLong() == store2Id) airportAvailable = node.path("availableCars").asInt();
+        }
+        assertTrue(homeAvailable >= 1, "取车店应显示至少 1 辆可租车");
+        assertEquals(0, airportAvailable, "无车门店可租数应为 0");
+        http.perform(get("/api/v1/stores/availability").with(as(driver))
+                        .param("startDate", monday.toString()).param("endDate", monday.plusDays(1).toString()))
+                .andExpect(status().isOk());
 
         Map<String, Object> bad = new LinkedHashMap<>();
         bad.put("city", "天津");

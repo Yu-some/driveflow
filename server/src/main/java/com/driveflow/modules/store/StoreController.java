@@ -17,7 +17,10 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.*;
+import java.util.stream.Collectors;
 
 import static org.springframework.http.HttpStatus.*;
 
@@ -54,6 +57,7 @@ public class StoreController {
     public record Assignment(@Positive long userId, @JsonProperty(required = true) @Positive Long storeId) {}
     public record Move(long vehicleId, long toStoreId) {}
     public record Decision(@NotNull Boolean approve) {}
+    public record StoreAvailability(long storeId, int availableCars) {}
 
     @GetMapping("/stores")
     public ApiResponse<?> stores() {
@@ -66,6 +70,39 @@ public class StoreController {
                 Arrays.stream(r.getString("limits_csv").split(",")).map(Integer::valueOf).toList(),
                 r.getBigDecimal("latitude"), r.getBigDecimal("longitude"), r.getString("category"),
                 r.getBoolean("self_pickup"), r.getBoolean("self_return"), r.getString("directions"))).list());
+    }
+
+    /**
+     * 地图/列表选店使用的门店当前可用车数：上架且当前在店、且不被已有时分/自然日订单占用的车辆数。
+     * 与 A 的 Availability 共用占用、整备、逾期和异地尾单判断；只返回数量，不泄露车牌或订单信息。
+     */
+    @GetMapping("/stores/availability")
+    public ApiResponse<List<StoreAvailability>> storeAvailability(
+            @RequestParam(required = false) OffsetDateTime startAt,
+            @RequestParam(required = false) OffsetDateTime endAt,
+            @RequestParam(required = false) LocalDate startDate,
+            @RequestParam(required = false) LocalDate endDate,
+            @RequestParam(required = false) Long returnStoreId) {
+        boolean timed = startAt != null || endAt != null;
+        if (timed && (startAt == null || endAt == null || startDate != null || endDate != null)) {
+            throw new ResponseStatusException(BAD_REQUEST, "INVALID_TIME_RANGE");
+        }
+        if (!timed && (startDate == null || endDate == null)) {
+            throw new ResponseStatusException(BAD_REQUEST, "INVALID_DATES");
+        }
+        if (timed) availability.validateTime(startAt, endAt);
+        else availability.validate(startDate, endDate);
+        List<Long> storeIds = db.sql("SELECT id FROM store ORDER BY id").query(Long.class).list();
+        List<long[]> vehicles = db.sql("SELECT id,current_store_id FROM vehicle WHERE status='LISTED' ORDER BY id")
+                .query((rs, n) -> new long[]{rs.getLong(1), rs.getLong(2)}).list();
+        List<Long> ids = vehicles.stream().map(row -> row[0]).toList();
+        Set<Long> blocked = timed
+                ? availability.blockedAt(ids, startAt.toInstant(), endAt.toInstant(), returnStoreId)
+                : availability.blocked(ids, startDate, endDate, returnStoreId);
+        Map<Long, Long> counts = vehicles.stream().filter(row -> !blocked.contains(row[0]))
+                .collect(Collectors.groupingBy(row -> row[1], Collectors.counting()));
+        return ApiResponse.ok(storeIds.stream()
+                .map(id -> new StoreAvailability(id, counts.getOrDefault(id, 0L).intValue())).toList());
     }
 
     @PostMapping("/admin/stores")

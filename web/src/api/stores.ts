@@ -48,6 +48,16 @@ export const appointmentLabels = {
   PENDING: '待审核', APPROVED: '已通过', CANCELLED: '已撤销', REJECTED: '已拒绝', COMPLETED: '已完成', EXPIRED: '已过期',
 }
 export const hourText = (h: number) => String(h).padStart(2, '0') + ':00'
+export interface StoreAvailability { storeId: number, availableCars: number }
+export function storeAvailability(query: {
+  startDate?: string, endDate?: string, startAt?: string, endAt?: string, returnStoreId?: string,
+}) {
+  const params = new URLSearchParams()
+  if (query.startAt && query.endAt) { params.set('startAt', query.startAt); params.set('endAt', query.endAt) }
+  else if (query.startDate && query.endDate) { params.set('startDate', query.startDate); params.set('endDate', query.endDate) }
+  if (query.returnStoreId) params.set('returnStoreId', query.returnStoreId)
+  return request<StoreAvailability[]>('/stores/availability?' + params)
+}
 export function useStores() {
   const stores = ref<Store[]>([])
   const storeError = ref('')
