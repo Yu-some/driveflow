@@ -146,7 +146,7 @@ const md = [
   '# P01 基线实测（JMeter）',
   '',
   `- 服务：${BASE}`,
-  `- 车辆：${vehicleId}`,
+  `- 样本车 id：${vehicleId}`,
   `- 计划：${PLAN}`,
   `- 每轮预热 ${WARMUP}s、采样 ${SECONDS}s，每次请求前暂停 ${PAUSE}ms，JMeter 5.6.3`,
   `- commit：${commit || '未记录'}`,
