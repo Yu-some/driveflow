@@ -27,12 +27,12 @@ async function login() {
 // 车辆必须归属一个营业中的门店，默认取第一家；也可用 STORE_ID 指定。
 async function storeId(token) {
   if (process.env.STORE_ID) return process.env.STORE_ID;
-  const res = await fetch(`${BASE}/api/v1/admin/stores?status=ACTIVE&size=1`, {
+  const res = await fetch(`${BASE}/api/v1/stores`, {
     headers: { authorization: `Bearer ${token}` }
   });
   const body = await res.json();
-  const store = body?.data?.items?.[0];
-  if (!res.ok || !store) throw new Error(`取不到营业中的门店 ${res.status} ${JSON.stringify(body).slice(0, 200)}`);
+  const store = Array.isArray(body?.data) ? body.data[0] : body?.data?.items?.[0];
+  if (!res.ok || !store) throw new Error(`取不到门店 ${res.status} ${JSON.stringify(body).slice(0, 200)}`);
   return String(store.id);
 }
 
