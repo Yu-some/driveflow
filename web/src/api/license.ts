@@ -30,6 +30,13 @@ export interface DriverLicense {
   }
   latestSubmission?: LicenseSubmission
 }
+export interface UserLicenseBrief {
+  userId: number
+  status: string
+  eligibleNow: boolean
+  depositFreeEligible: boolean
+  validUntil: string | null
+}
 export interface LicenseInput {
   verifiedName: string
   idNumber: string
@@ -64,6 +71,10 @@ export function reviewLicense(id: number, approve: boolean, reason: string, depo
   return request<LicenseSubmission>(`/admin/driver-license-submissions/${id}/decision`, {
     method: 'POST', body: JSON.stringify({ approve, reason, depositFreeEligible }),
   })
+}
+
+export function listUserLicenseStatuses(userIds: string[]) {
+  return request<UserLicenseBrief[]>('/admin/driver-license-statuses?userIds=' + encodeURIComponent(userIds.join(',')))
 }
 
 export function licenseError(error: unknown) {

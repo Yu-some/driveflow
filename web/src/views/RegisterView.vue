@@ -66,6 +66,7 @@ async function submit() {
       <form class="register-form" @submit.prevent="submit">
         <h2>创建普通用户账号</h2>
         <p>访客自助注册仅获得租车用户权限，不包含管理入口。</p>
+        <p class="sub license-tip">注册后可到个人中心提交模拟驾驶资格；演示仅接受虚构测试样证和虚构号码，不接真实交管、OCR 或身份认证。</p>
         <label for="reg-username">账号</label>
         <ElInput id="reg-username" v-model="username" :prefix-icon="User" placeholder="2～40 个字符，不可重复"
                  autocomplete="username" maxlength="40" />
@@ -104,6 +105,7 @@ main { display:grid; grid-template-columns: 1.35fr 1fr; width:min(1120px,94%); m
 .register-form svg { width:18px; margin-left:12px; }
 .register-form small { display:block; margin-top:15px; color:var(--muted); text-align:center; }
 .register-form small a { color:var(--blue); font-weight:600; text-decoration:none; }
+.license-tip { color:var(--muted); line-height:1.6; }
 .error { min-height:34px; padding-top:10px; font-size:13px; }
 @media(max-width:800px) {
   main { grid-template-columns:1fr; margin:18px auto; max-width:520px; }

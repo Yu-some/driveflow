@@ -135,7 +135,7 @@ class TimedSettlementIntegrationTest {
     }
 
     private long approvedTimedOrder(OffsetDateTime from, OffsetDateTime to) {
-        var quote = orders.quote(new Dates(carId, from, to), driver);
+        var quote = orders.quote(new Dates(carId, from, to), Long.valueOf(driver.id()));
         var order = orders.book(driver, UUID.randomUUID(), new Booking(carId, from, to, quote.quoteFingerprint(), 1L, 1L, null));
         long id = Long.parseLong(order.id());
         orders.decide(id, admin, UUID.randomUUID(), new com.driveflow.modules.order.OrderData.Review(Decision.APPROVE, null));
@@ -257,7 +257,7 @@ class TimedSettlementIntegrationTest {
     }
 
     private Booking couponBooking(OffsetDateTime from, OffsetDateTime to) {
-        var quote = orders.quote(new Dates(carId, null, null, from, to, 1L, 1L, null, tag), driver);
+        var quote = orders.quote(new Dates(carId, null, null, from, to, 1L, 1L, null, tag), Long.valueOf(driver.id()));
         assertEquals("90.00", quote.total());
         return new Booking(carId, null, null, from, to, quote.quoteFingerprint(), 1L, 1L, null, tag);
     }
@@ -268,7 +268,8 @@ class TimedSettlementIntegrationTest {
         coupons.claim(driver, tag);
         var other = account("USER", "other");
         var days = new Dates(carId, null, null, startAt, endAt, 1L, 1L, null, tag);
-        assertEquals("COUPON_NOT_ELIGIBLE", assertThrows(ResponseStatusException.class, () -> orders.quote(days, other)).getReason());
+        assertEquals("COUPON_NOT_ELIGIBLE", assertThrows(ResponseStatusException.class,
+                () -> orders.quote(days, Long.valueOf(other.id()))).getReason());
 
         var first = couponBooking(startAt, endAt);
         var second = couponBooking(startAt.plusDays(1), endAt.plusDays(1));

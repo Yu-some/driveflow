@@ -2,12 +2,15 @@ package com.driveflow.modules.message;
 
 import com.driveflow.modules.order.Availability;
 import com.driveflow.modules.order.OrderData.Booking;
+import com.driveflow.modules.order.OrderData.Cancellation;
 import com.driveflow.modules.order.OrderData.Dates;
 import com.driveflow.modules.order.OrderData.Decision;
 import com.driveflow.modules.order.OrderData.Order;
 import com.driveflow.modules.order.OrderData.Review;
 import com.driveflow.modules.order.OrderService;
 import com.driveflow.modules.order.OrderStatus;
+import com.driveflow.modules.settlement.PaymentData.Pay;
+import com.driveflow.modules.settlement.PaymentService;
 import com.driveflow.modules.user.entity.Account.UserView;
 import com.driveflow.modules.user.service.SessionService;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -30,8 +33,10 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.WebSocket;
+import java.sql.Timestamp;
 import java.time.DayOfWeek;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
@@ -64,6 +69,8 @@ class MessagePushIntegrationTest {
     @Autowired HistoryService history;
     @Autowired TransactionTemplate tx;
     @Autowired ObjectMapper json;
+    @Autowired PaymentService payments;
+    @Autowired OrderReminderService reminders;
 
     final String tag = "ws-" + UUID.randomUUID().toString().substring(0, 8);
     final String password = "only-a-fixture-password";
@@ -119,6 +126,11 @@ class MessagePushIntegrationTest {
                 DELETE n FROM notification n JOIN order_event e ON e.id=n.event_id
                 JOIN rental_order o ON e.order_id=o.id WHERE o.vehicle_id=?
                 """, car);
+        db.update("""
+                UPDATE payment_entry p JOIN rental_order o ON p.order_id=o.id
+                   SET p.source_entry_id=NULL WHERE o.vehicle_id=?
+                """, car);
+        db.update("DELETE p FROM payment_entry p JOIN rental_order o ON p.order_id=o.id WHERE o.vehicle_id=?", car);
         db.update("DELETE e FROM order_event e JOIN rental_order o ON e.order_id=o.id WHERE o.vehicle_id=?", car);
         db.update("DELETE FROM rental_order WHERE vehicle_id=?", car);
         db.update("DELETE FROM vehicle WHERE id=?", car);
@@ -321,6 +333,67 @@ class MessagePushIntegrationTest {
                 """, Integer.class, thirdId));
         System.out.printf("[T06] pickup approval notify=%dms (service %dms); rejection notify=%dms (service %dms)%n",
                 approveVisibleMs, approveCallMs, rejectVisibleMs, rejectCallMs);
+    }
+
+    @Test
+    void versionedRemindersSendOncePerOrderVersionAndKind() {
+        prepareData();
+        LocalDate start = availability.today().with(TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY));
+        Order order = orders.book(driver, UUID.randomUUID(), booking(start));
+        long id = Long.parseLong(order.id());
+        Instant now = Instant.now();
+        db.update("UPDATE rental_order SET status='RENTING',start_at=?,end_at=?,start_date=?,end_date=? WHERE id=?",
+                Timestamp.from(now.minusSeconds(3600)), Timestamp.from(now.plusSeconds(3600)),
+                availability.today(), availability.today().plusDays(1), id);
+        reminders.remindDue(id);
+        assertEquals(1, count("notification n JOIN order_event e ON e.id=n.event_id "
+                + "WHERE e.order_id=? AND e.action='REMINDER_DUE_SOON'", id));
+        String content = db.queryForObject("SELECT n.content FROM notification n JOIN order_event e ON e.id=n.event_id "
+                + "WHERE e.order_id=? AND e.action='REMINDER_DUE_SOON'", String.class, id);
+        assertTrue(content.contains(order.orderNo()));
+        reminders.remindDue(id);
+        assertEquals(1, count("notification n JOIN order_event e ON e.id=n.event_id "
+                + "WHERE e.order_id=? AND e.action='REMINDER_DUE_SOON'", id));
+
+        db.update("UPDATE rental_order SET end_at=? WHERE id=?", Timestamp.from(now.minusSeconds(60)), id);
+        reminders.remindDue(id);
+        reminders.remindDue(id);
+        assertEquals(1, count("notification n JOIN order_event e ON e.id=n.event_id "
+                + "WHERE e.order_id=? AND e.action='REMINDER_OVERDUE'", id));
+
+        db.update("UPDATE rental_order SET order_version=order_version+1,end_at=? WHERE id=?",
+                Timestamp.from(now.plusSeconds(2 * 86400)), id);
+        reminders.remindDue(id);
+        assertEquals(1, count("notification n JOIN order_event e ON e.id=n.event_id "
+                + "WHERE e.order_id=? AND e.action='REMINDER_DUE_SOON'", id));
+
+        db.update("UPDATE rental_order SET order_version=order_version+1,end_at=? WHERE id=?",
+                Timestamp.from(now.plusSeconds(7200)), id);
+        reminders.remindDue(id);
+        assertEquals(2, count("notification n JOIN order_event e ON e.id=n.event_id "
+                + "WHERE e.order_id=? AND e.action='REMINDER_DUE_SOON'", id));
+    }
+
+    @Test
+    void paymentAndRefundSuccessCreateSingleInboxMessages() throws Exception {
+        prepareData();
+        LocalDate start = availability.today().with(TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY));
+        Order order = orders.book(driver, UUID.randomUUID(), booking(start));
+        long id = Long.parseLong(order.id());
+        orders.decide(id, admin, UUID.randomUUID(), new Review(Decision.APPROVE, null));
+        payments.pay(driver, id, new Pay("INITIAL", false));
+        assertEquals(1, count("notification n JOIN order_event e ON e.id=n.event_id "
+                + "WHERE e.order_id=? AND e.action='PAYMENT_SUCCESS'", id));
+        String content = db.queryForObject("SELECT n.content FROM notification n JOIN order_event e ON e.id=n.event_id "
+                + "WHERE e.order_id=? AND e.action='PAYMENT_SUCCESS'", String.class, id);
+        assertTrue(content.contains(order.orderNo()));
+
+        payments.pay(driver, id, new Pay("INITIAL", false));
+        assertEquals(1, count("notification n JOIN order_event e ON e.id=n.event_id "
+                + "WHERE e.order_id=? AND e.action='PAYMENT_SUCCESS'", id));
+        orders.cancel(id, driver, false, UUID.randomUUID(), new Cancellation("行程调整"));
+        assertEquals(1, count("notification n JOIN order_event e ON e.id=n.event_id "
+                + "WHERE e.order_id=? AND e.action='REFUND_SUCCESS'", id));
     }
 
     private int count(String query, Object... args) {

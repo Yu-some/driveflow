@@ -35,4 +35,8 @@ public final class DriverLicenseData {
 
     public record Eligibility(String status, boolean eligible, boolean depositFreeEligible,
                               String licenseClass, LocalDate validUntil) {}
+
+    /** 账号列表使用的轻量资格摘要；只含展示状态与日期，不含证件号或文件信息。 */
+    public record UserLicenseBrief(long userId, String status, boolean eligibleNow,
+                                   boolean depositFreeEligible, LocalDate validUntil) {}
 }
