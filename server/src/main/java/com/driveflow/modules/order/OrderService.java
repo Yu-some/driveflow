@@ -81,7 +81,7 @@ public class OrderService {
     private BookingPricing.Priced price(BookingPricing.Vehicle vehicle,
                                         LocalDate startDate, LocalDate endDate,
                                         OffsetDateTime startAt, OffsetDateTime endAt,
-                                        Long pickupStoreId, Long returnStoreId, Long protectionPlanId) {
+                                        Long pickupStoreId, Long returnStoreId, Long protectionPlanId, Long userId) {
         requireOneForm(startDate, endDate, startAt, endAt);
         if (startAt != null) {
             long current = pricing.location(vehicle.id());
@@ -90,16 +90,21 @@ public class OrderService {
             availability.validateTime(startAt, endAt);
             availability.validateBusinessHours(pickup, startAt);
             availability.validateBusinessHours(destination, endAt);
-            return pricing.routeAt(vehicle, startAt, endAt, pickup, destination, protectionPlanId);
+            return pricing.routeAt(vehicle, startAt, endAt, pickup, destination, protectionPlanId, userId);
         }
         availability.validate(startDate, endDate);
-        return pricing.route(vehicle, startDate, endDate, pickupStoreId, returnStoreId, protectionPlanId);
+        return pricing.route(vehicle, startDate, endDate, pickupStoreId, returnStoreId, protectionPlanId, userId);
     }
 
     public Quote quote(Dates input) {
+        return quote(input, null);
+    }
+
+    /** 带当前登录用户 id 的试算入口：模拟免押资格随报价返回真实押金 500/2500。 */
+    public Quote quote(Dates input, Long userId) {
         var vehicle = pricing.lockVehicle(Long.parseLong(input.vehicleId()));
         return price(vehicle, input.startDate(), input.endDate(), input.startAt(), input.endAt(),
-                input.pickupStoreId(), input.returnStoreId(), input.protectionPlanId()).quote();
+                input.pickupStoreId(), input.returnStoreId(), input.protectionPlanId(), userId).quote();
     }
 
     public Order book(UserView actor, UUID key, Booking input) {
@@ -120,7 +125,7 @@ public class OrderService {
                 throw new ResponseStatusException(CONFLICT, "VEHICLE_UNAVAILABLE");
             }
             var priced = price(vehicle, input.startDate(), input.endDate(), input.startAt(), input.endAt(),
-                    input.pickupStoreId(), input.returnStoreId(), input.protectionPlanId());
+                    input.pickupStoreId(), input.returnStoreId(), input.protectionPlanId(), userId);
             if (!priced.quote().quoteFingerprint().equals(input.quoteFingerprint())) {
                 throw new PriceChanged(priced.quote());
             }
