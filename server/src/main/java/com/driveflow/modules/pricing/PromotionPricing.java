@@ -71,6 +71,35 @@ public class PromotionPricing {
         return apply(base, activePackages(), activeCoupons(), packageCode, eligibleCouponCodes, couponCode, now());
     }
 
+    public Quote applyCoupon(Quote base, Collection<String> eligibleCouponCodes, String couponCode) {
+        Quote quote = apply(base, List.of(), activeCoupons(), null, eligibleCouponCodes, couponCode, now());
+        if (quote.items().stream().noneMatch(item -> "COUPON_DISCOUNT".equals(item.code()))) {
+            throw new ResponseStatusException(CONFLICT, "COUPON_THRESHOLD");
+        }
+        return quote;
+    }
+
+    /** 改单及换车保留成交抵扣，续租的原价分项已包含原券。 */
+    public Quote retainCoupon(Quote original, Quote next, String couponCode) {
+        if (couponCode == null) return next;
+        Item coupon = original.items().stream().filter(item -> "COUPON_DISCOUNT".equals(item.code())).findFirst()
+                .orElseThrow(() -> new IllegalStateException("订单优惠券快照缺失"));
+        BigDecimal saving = new BigDecimal(coupon.amount()).negate();
+        BigDecimal discount = new BigDecimal(next.discount());
+        BigDecimal rent = new BigDecimal(next.subtotal()).subtract(discount).add(sumItems(next.items(), "TAIL_HOURS"));
+        if (rent.compareTo(saving) < 0) {
+            throw new ResponseStatusException(CONFLICT, "CHANGE_COUPON_EXCEEDS_RENT");
+        }
+        String total = new BigDecimal(next.total()).subtract(saving).toPlainString();
+        var items = new ArrayList<>(next.items());
+        items.add(coupon);
+        String fingerprint = digest(next.quoteFingerprint() + "|CPN:" + couponCode + ":" + saving.toPlainString());
+        return new Quote(next.ruleVersion(), fingerprint, next.dailyAmounts(), next.subtotal(),
+                discount.add(saving).toPlainString(), total, next.dailyPrice(), next.minDays(), next.rate(),
+                next.pickupStoreId(), next.returnStoreId(), next.relocationFee(), items, total, next.deposit(),
+                next.protectionPlanId(), next.protectionPlan(), next.protectionTerms());
+    }
+
     /**
      * 计算套餐与优惠券后的新报价。eligibleCouponCodes 必须来自 C 校验后的本人可用券；
      * 不在白名单中的券码按无效券处理，客户端不能自行扩权。

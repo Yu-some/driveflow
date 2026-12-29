@@ -48,6 +48,12 @@ public class OrderChangeController {
         return ApiResponse.ok(changes.proposeSwap(actor, id, key, input));
     }
 
+    @GetMapping("/admin/orders/{id}/swap-candidates")
+    public ApiResponse<List<OrderChanges.SwapCandidate>> swapCandidates(@AuthenticationPrincipal UserView actor,
+                                                                       @PathVariable long id) {
+        return ApiResponse.ok(changes.swapCandidates(actor, id));
+    }
+
     @PostMapping("/admin/orders/{id}/changes/{changeId}/decision")
     public ApiResponse<OrderChanges.ChangeView> decide(@AuthenticationPrincipal UserView actor, @PathVariable long id,
                                                         @PathVariable long changeId,

@@ -1950,12 +1950,70 @@
                     "type": "integer",
                     "format": "int64",
                     "minimum": 1
+                  },
+                  "startAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "endAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "protectionPlanId": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 1
+                  },
+                  "couponCode": {
+                    "type": "string",
+                    "maxLength": 32,
+                    "description": "本人券包内的优惠券代码。"
                   }
                 },
                 "required": [
-                  "vehicleId",
-                  "startDate",
-                  "endDate"
+                  "vehicleId"
+                ],
+                "oneOf": [
+                  {
+                    "required": [
+                      "startDate",
+                      "endDate"
+                    ],
+                    "not": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "startAt"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "endAt"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "required": [
+                      "startAt",
+                      "endAt"
+                    ],
+                    "not": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "startDate"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "endDate"
+                          ]
+                        }
+                      ]
+                    }
+                  }
                 ]
               }
             }
@@ -2050,13 +2108,71 @@
                     "type": "integer",
                     "format": "int64",
                     "minimum": 1
+                  },
+                  "startAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "endAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "protectionPlanId": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 1
+                  },
+                  "couponCode": {
+                    "type": "string",
+                    "maxLength": 32,
+                    "description": "本人券包内的优惠券代码。"
                   }
                 },
                 "required": [
                   "vehicleId",
-                  "startDate",
-                  "endDate",
                   "quoteFingerprint"
+                ],
+                "oneOf": [
+                  {
+                    "required": [
+                      "startDate",
+                      "endDate"
+                    ],
+                    "not": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "startAt"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "endAt"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "required": [
+                      "startAt",
+                      "endAt"
+                    ],
+                    "not": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "startDate"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "endDate"
+                          ]
+                        }
+                      ]
+                    }
+                  }
                 ]
               }
             }
@@ -4358,6 +4474,322 @@
           }
         }
       }
+    },
+    "/vehicles/{id}/calendar/timed": {
+      "get": {
+        "summary": "查询所选时分行程的可租情况",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "startAt",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "endAt",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "pickupStoreId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "returnStoreId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "available": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "available"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "requestId",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数、401 身份、403 权限、404 资源、409 冲突、500 失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/orders/{id}/swap-candidates": {
+      "get": {
+        "summary": "查看本店可用替代车辆",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "model": {
+                            "type": "string"
+                          },
+                          "category": {
+                            "type": "string"
+                          },
+                          "dailyPrice": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "model",
+                          "category",
+                          "dailyPrice"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "requestId",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数、401 身份、403 权限、404 资源、409 冲突、500 失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/orders/{id}/changes/{changeId}/decision": {
+      "post": {
+        "summary": "取车店或总部审核改单或续租",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "changeId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "decision": {
+                    "type": "string",
+                    "enum": [
+                      "APPROVE",
+                      "REJECT"
+                    ]
+                  },
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 300
+                  },
+                  "simulatePaymentFailure": {
+                    "type": "boolean",
+                    "description": "演练已付款订单差额失败，返回 409 CHANGE_PAYMENT_FAILED。"
+                  }
+                },
+                "required": [
+                  "decision"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "integer",
+                          "format": "int64",
+                          "minimum": 1
+                        },
+                        "orderId": {
+                          "type": "integer",
+                          "format": "int64",
+                          "minimum": 1
+                        },
+                        "status": {
+                          "type": "string"
+                        },
+                        "delta": {
+                          "type": "string"
+                        },
+                        "newQuote": {
+                          "$ref": "#/components/schemas/Quote"
+                        }
+                      }
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "requestId",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 参数、401 身份、403 权限、404 资源、409 冲突、500 失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -4718,6 +5150,36 @@
           "relocationFee": {
             "type": "string",
             "pattern": "^\\d+\\.\\d{2}$"
+          },
+          "payable": {
+            "type": "string"
+          },
+          "deposit": {
+            "type": "string",
+            "nullable": true
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "quantity": {
+                  "type": "string"
+                },
+                "unitPrice": {
+                  "type": "string"
+                },
+                "amount": {
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "required": [
@@ -4825,6 +5287,22 @@
           },
           "appointment": {
             "$ref": "#/components/schemas/Appointment"
+          },
+          "startAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "orderVersion": {
+            "type": "integer"
+          },
+          "couponCode": {
+            "type": "string",
+            "maxLength": 32,
+            "description": "本人券包内的优惠券代码。"
           }
         },
         "required": [

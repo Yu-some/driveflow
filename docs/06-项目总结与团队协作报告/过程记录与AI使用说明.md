@@ -157,3 +157,9 @@ PR #47 随后被合入 main，B 的 PR #50 也合入（main 到 `2c6e389`）。�
 用户要求把上一轮清单中 C 能独立写的内容补齐、缺依赖的先告知。AI 从 `origin/main`（`e5d19c2`）建 `feat/c-message-trip-followup`：C1 新增总部账号列表的资格摘要接口 `GET /admin/driver-license-statuses` 和 `UserLicenseBrief`，UsersView 增加驾驶资格/有效期/即将到期提示，RegisterView 补充虚构测试样证提示；C2 新增 V16 `order_reminder`、`OrderReminderService`/`OrderReminderJob`（24 小时内到期/已逾期两类提醒，按 order_id+order_version+kind 去重，续租改单版本递增后重算），在 `PaymentService.pay`/`retry`/`refundOnClosed` 与实际由 `OrderService` 调用的 `OrderPaymentPort.refundOnClosed` 写付款成功、退款/解冻事件和站内信，并补 OrderDetail 时间线标签；TripView 按 timeModel 区分时分/自然日截止、显示地址和取还指引、增加地图导航与跳转订单详情办理续租改约的入口；C3 在 OrderAfterSalesPanel 展示取还车门店通用指引。
 
 验证：新增 `versionedRemindersSendOncePerOrderVersionAndKind` 与 `paymentAndRefundSuccessCreateSingleInboxMessages`，`DriverLicenseIntegrationTest` 补资格摘要及门店账号 403 断言；定向 `MessagePushIntegrationTest` 4 项、`DriverLicenseIntegrationTest` 2 项通过；清空 `driveflow_test` 后全量 **147 项通过，0 失败/错误/跳过**，Flyway V1–V16 共 16 个迁移应用到 v16；前端 `vue-tsc --noEmit`、ESLint、Vite production build 通过。未做浏览器人工验收。仍缺 A 的订单券接入、A 在续租/改单生效入口调用驾驶资格（续租跨过期重校验）。所有改动、测试命令与缺项见 [C 实施记录](../05-系统测试报告/C-租车升级-C1驾驶资格实施记录.md) 的「C 收尾补齐」一节。
+
+## 2026-12-29 A 订单功能联调
+
+Codex 以 `main e5d19c2` 为基线接入分时日历、免押报价、支付与取消并发保护、订单变更失败回滚、续租资格校验和换车候选。订单用券在本地初版使用 V16，合并时因主分支 V16 已用于提醒而改用 A 预留的 V18，保留成交抵扣，取消前的已占用券按状态返还，结算时核销。
+
+合并前的本地初版在隔离 MySQL 8.4 空库应用 V1–V16。`mvn verify` 的 150 项测试通过，零失败、错误和跳过。前端 `npm run lint` 和 `npm run build` 通过，构建包含 TypeScript 检查。以上为本地自动验证，学生浏览器走查和非作者评审待登记。
