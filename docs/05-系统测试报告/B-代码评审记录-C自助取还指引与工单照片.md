@@ -3,17 +3,17 @@
 - 评审人：B（车辆与计价；B 是 C 的非作者评审人）
 - 评审日期：2026-12-29
 - 评审对象：PR #62 `feat/c-self-service-guide-workorder`，作者 yxz213（C），head `b92e51b`，基于 `main 392a502`；包含提交 `ff9ae49`（功能）、`563f3ce`（合并 main）、`b92e51b`（文档/迁移号记录）。
-- 方式：静态只读评审 `OrderPickupGuides`、`OrderDocuments`、`ServiceRequestService`、`TripController`、`FileStorageService/UserFileController`、前端取车指引/工单照片/租后关联入口、迁移与集成测试；评审时 GitHub Actions 检查为 in_progress，未由 B 本地重跑该分支测试。
+- 方式：静态只读评审 `OrderPickupGuides`、`OrderDocuments`、`ServiceRequestService`、`TripController`、`FileStorageService/UserFileController`、前端取车指引/工单照片/租后关联入口、迁移与集成测试；评审时 GitHub Actions 检查为 in_progress。评审提出阻塞问题后，B 在修复分支 `fix/pickup-guide-read-gate` 提交 `ec1bd17` 修复并完成本地回归测试，修复已由 PR #65 合入 main（合并提交 `76d4744`）。
 
 ## 一、结论
 
-**有条件通过：存在 1 个阻塞问题需修复后再合并。** 其余照片权限、工单授权、租后关联、迁移和测试设计未发现阻塞问题。
+**通过（原阻塞问题已修复并合入 main）。** 评审时发现 1 个阻塞问题（见第二节），已由 B 在 `ec1bd17` 修复并经 PR #65 合入 main；其余照片权限、工单授权、租后关联、迁移和测试设计未发现阻塞问题。
 
-## 二、阻塞问题：取车指引的读取门槛与状态不符
+## 二、原阻塞问题（已修复）：取车指引的读取门槛与状态不符
 
 位置：`server/src/main/java/com/driveflow/modules/order/OrderPickupGuides.java` 的 `ownerCanView(long orderId, Row row)` 与 `guide(...)`。
 
-当前实现：
+评审时的实现：
 
 ```java
 private boolean ownerCanView(long orderId, Row row) {
@@ -46,6 +46,12 @@ private boolean ownerCanView(long orderId, Row row) {
   - 订单变为 RENTING/RETURNED/SETTLED 后本人刷新 → 不再返回取车指引；
   - 取车店/总部可读、还车店/无关店/他人 403/404。
 
+**修复与验证结果（已合入 main）**
+
+- 修复提交 `ec1bd17`（PR #65，合并提交 `76d4744`）修改 `OrderPickupGuides`：注入现有 `OrderPaymentPort`，本人可见条件收敛为 `row.status() == OrderStatus.APPROVED && payments.paidAndDeposited(row.id())`（成功首付 + 车辆押金 FREEZE/WAIVE + 违章押金 FREEZE）；管理端仅在 `PENDING`/`APPROVED` 阶段可读，其余状态返回 403 `PICKUP_GUIDE_LOCKED`。
+- `MultistoreAccessIntegrationTest.pickupGuideIsOrderScopedAndOpensOnlyAfterPayment` 补充断言：APPROVED 且无任何 `payment_entry` → 403 `PICKUP_GUIDE_LOCKED`；仅失败 PAY → 403；仅 PAY 成功但押金未满足 → 403；成功 PAY + WAIVE 2000 车辆押金 + FREEZE 500 违章押金 → 200；订单进入 `RENTING` 后本人与取车店 → 均 403。
+- 本地验证：隔离 MySQL 8.4 空库应用 18 个迁移到 v26（无新增迁移）；完整后端测试 155 项全部通过（0 失败、0 错误、0 跳过，BUILD SUCCESS）。
+
 ## 三、其余确认到位的部分
 
 1. **工单照片权限**：新增 `SERVICE_REQUEST` 用途，`/api/v1/me/files` 只允许 `USER` 上传本人 `HANDOVER` 或 `SERVICE_REQUEST` 图片；`requireServiceRequestPhoto` 校验上传者、用途、文件真实存在；`download` 对 SERVICE_REQUEST 照片返回本人、订单当前取车/还车店、原受理店 `sr.store_id` 和总部可读，无关店/他人 404；工单创建限本人在租订单且照片归属本人，单次最多 6 张并去重，照片关联与工单在同一事务写入。测试覆盖本人可读、他人/无关店 404、取车店/接收店可读。
@@ -62,5 +68,5 @@ private boolean ownerCanView(long orderId, Row row) {
 
 ## 五、未覆盖 / AI 使用说明
 
-- 本评审为静态代码与测试阅读，评审时该 PR 的 CI 仍为 in_progress，B 未在本地独立跑完整后端与前端构建；页面人工走查（取车指引保存/付款后解锁、工单照片选择与预览、租后关联下拉）未做。
-- 评审记录由 AI 助手辅助梳理调用链与证据，B 本人需人工复核阻塞问题与修复结果后再给出最终通过意见。
+- 本评审为静态代码与测试阅读；评审时 PR #62 的 CI 为 in_progress。阻塞项的修复已由 B 在隔离 MySQL 8.4 上跑完整后端测试验证（155 项全部通过，18 个迁移到 v26）；未运行前端构建，页面人工走查（取车指引保存/付款后解锁、工单照片选择与预览、租后关联下拉）未做。main 上合并提交 `76d4744` 的 CI 状态以 GitHub Actions 实际运行结果为准。
+- 评审记录由 AI 助手辅助梳理调用链与证据，B 本人需人工复核后作为正式评审意见提交。
