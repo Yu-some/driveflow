@@ -16,6 +16,7 @@ dist/
 coverage/
 *.log
 *.jtl
+tests/perf/*-requests.tsv
 *.tsbuildinfo
 /data/
 /server/data/
