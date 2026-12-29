@@ -18,6 +18,7 @@ import ApprovalFlow from './ApprovalFlow.vue'
 import OrderReviewPanel from './OrderReviewPanel.vue'
 import OrderChangePanel from './OrderChangePanel.vue'
 import PaymentDesk from './PaymentDesk.vue'
+import OrderAfterSalesPanel from './OrderAfterSalesPanel.vue'
 
 const session = useSession()
 const branch = session.user?.storeId
@@ -30,7 +31,9 @@ const actions: Record<string,string> = { RETURN_APPLY:'提交还车预约', RETU
   CANCEL:'取消预约', CHECKOUT:'办理出车', RETURN:'办理归还', SETTLE:'确认收款',
   CHANGE_SUBMIT:'提交改单申请', CHANGE:'改单生效', CHANGE_REJECT:'改单被拒绝',
   EXTEND_SUBMIT:'提交续租申请', EXTEND:'续租生效', EXTEND_REJECT:'续租被拒绝',
-  SWAP_PROPOSE:'门店提出换车', SWAP:'换车确认生效' }
+  SWAP_PROPOSE:'门店提出换车', SWAP:'换车确认生效',
+  SELF_CHECKOUT:'自助取车', SELF_RETURN_SUBMIT:'提交自助还车',
+  SELF_RETURN_APPROVE:'自助还车复核通过', SELF_RETURN_REJECT:'自助还车退回补件' }
 const props = defineProps<{ id: string, admin: boolean }>()
 const emit = defineEmits<{ updated: [], close: [] }>()
 const order = ref<Order>()
@@ -50,6 +53,7 @@ function showRecord() {
 }
 const reason = ref('')
 const mileageKm = ref<number>()
+const energyLevel = ref('')
 const photoIds = ref<string[]>([])
 const previews = ref<{ id: string, url: string }[]>([])
 const photoError = ref('')
@@ -149,6 +153,7 @@ function choose(action:string) {
   mode.value = action
   reason.value = error.value = photoError.value = ''
   mileageKm.value = undefined
+  energyLevel.value = ''
   previews.value.forEach(p => URL.revokeObjectURL(p.url))
   photoIds.value = []
   previews.value = []
@@ -194,7 +199,7 @@ async function submit() {
       const input = {
         mileageKm: Number(mileageKm.value),
         condition: note,
-        photoIds: photoIds.value, maintenance: maintenance.value,
+        photoIds: photoIds.value, maintenance: maintenance.value, energyLevel: energyLevel.value || undefined,
       }
       if (mode.value === 'CHECKOUT') await checkout(props.id, input)
       else await returnCar(props.id, input)
@@ -337,6 +342,7 @@ async function submit() {
 
       <PaymentDesk :id="props.id" :admin="admin" :status="order.status" @updated="emit('updated')" />
       <OrderReviewPanel v-if="!admin && order.status === 'SETTLED' && session.user?.role === 'USER'" :order-id="order.id" />
+      <OrderAfterSalesPanel :order="order" :admin="admin" :branch="branch" @changed="refreshKey++" />
 
       <section v-if="order.receipts?.length" class="panel receipts">
         <h3><DriveIcon name="order" />交接凭证</h3>
@@ -378,6 +384,9 @@ async function submit() {
       <template v-if="mode === 'CHECKOUT' || mode === 'RETURN'">
         <label>里程表读数（km）
           <input v-model.number="mileageKm" type="number" min="0" :disabled="busy" required />
+        </label>
+        <label>油量 / 电量读数
+          <input v-model="energyLevel" type="text" maxlength="4" placeholder="如 65%" :disabled="busy" />
         </label>
         <label v-if="mode === 'RETURN'">验车结果<select v-model="maintenance"><option :value="false">正常，可重新出租</option><option :value="true">异常，转入维保</option></select></label>
         <label>车况说明

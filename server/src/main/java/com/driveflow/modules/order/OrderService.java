@@ -152,6 +152,15 @@ public class OrderService {
         return row;
     }
 
+    /** 自助取还只允许订单本人操作；调用方仍须在同一事务内完成状态与材料校验。 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Row lockForSelfService(long id, UserView actor) {
+        if (!"USER".equals(actor.role())) throw new ResponseStatusException(FORBIDDEN, "FORBIDDEN");
+        var row = lock(id);
+        if (row.userId() != Long.parseLong(actor.id())) throw new ResponseStatusException(NOT_FOUND, "ORDER_NOT_FOUND");
+        return row;
+    }
+
     private static void requireAdmin(UserView actor) {
         if (!"ADMIN".equals(actor.role())) throw new ResponseStatusException(FORBIDDEN, "FORBIDDEN");
     }
@@ -258,7 +267,15 @@ public class OrderService {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void fulfill(long id, UserView actor, OrderStatus next, BigDecimal overdue, Map<String, ?> evidence) {
-        var row = lockForHandover(id, actor);
+        // 门店/总部经办沿用原校验；自助取车（OWNER 触发 RENTING）允许订单本人，资格、付款、押金与库存校验不变。
+        Row row;
+        if ("ADMIN".equals(actor.role())) {
+            row = lockForHandover(id, actor);
+        } else if (next == OrderStatus.RENTING) {
+            row = lockForSelfService(id, actor);
+        } else {
+            throw new ResponseStatusException(FORBIDDEN, "FORBIDDEN");
+        }
         row.status().requireNext(next);
         String action = switch (next) {
             case RENTING -> {
@@ -308,6 +325,12 @@ public class OrderService {
             db.sql("""
                     UPDATE order_change SET status='CANCELLED',decided_at=NOW(3)
                      WHERE order_id=? AND status='PENDING' AND kind IN ('MODIFY','SWAP')
+                    """).param(id).update();
+        }
+        if (next == RETURNED) {
+            db.sql("""
+                    UPDATE order_change SET status='CANCELLED',decided_at=NOW(3)
+                     WHERE order_id=? AND status='PENDING'
                     """).param(id).update();
         }
         long event = events.append(id, action, row.status().name(), next.name(), Long.valueOf(actor.id()),
