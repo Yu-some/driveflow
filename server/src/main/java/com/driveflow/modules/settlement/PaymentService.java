@@ -3,10 +3,12 @@ package com.driveflow.modules.settlement;
 import com.driveflow.modules.order.OrderData.Row;
 import com.driveflow.modules.order.OrderService;
 import com.driveflow.modules.order.OrderStatus;
+import com.driveflow.modules.settlement.PaymentData.Deposit;
 import com.driveflow.modules.settlement.PaymentData.Entry;
 import com.driveflow.modules.settlement.PaymentData.Ledger;
 import com.driveflow.modules.settlement.PaymentData.Pay;
 import com.driveflow.modules.user.entity.Account.UserView;
+import com.driveflow.modules.user.license.DriverLicenseService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -18,29 +20,37 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.springframework.http.HttpStatus.BAD_REQUEST;
 import static org.springframework.http.HttpStatus.CONFLICT;
 
 /**
- * T18 模拟收银台：首付与押金冻结一并生效，归还后按差额补款或退款，取消或过期按净已付退款并解冻。
- * 押金冻结、解冻与预收款都不计入营收，营收只认结算单一次；账目全部以资金流水为唯一凭据。
+ * T18 模拟收银台：租金预付与押金分开记账，付款成功与押金冻结一并生效；归还后按差额补款或退款，
+ * 取消或过期按净已付退款并解冻。押金冻结、免押、解冻与预收款都不计营收，营收只认结算单一次。
  */
 @Service
 public class PaymentService {
-    /** 演示押金，取自业务规则 T18 联算样例；不接真实支付与保险。 */
+    /** 演示车辆押金，取自业务规则 T18 联算样例；不接真实支付、信用与保险。 */
     static final BigDecimal DEMO_DEPOSIT = new BigDecimal("2000.00");
+    /** 违章押金费率待 A 在交接前确认，当前不冻结，仅预留 TRAFFIC 类型。 */
+    static final BigDecimal TRAFFIC_DEPOSIT = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+    private static final String VEHICLE = "VEHICLE";
+    private static final String TRAFFIC = "TRAFFIC";
     private static final String INITIAL = "INITIAL";
     private static final String BALANCE = "BALANCE";
 
     private final OrderService orders;
+    private final DriverLicenseService licenses;
     private final JdbcClient db;
     private final ObjectMapper json;
     private final Clock clock;
 
-    public PaymentService(OrderService orders, JdbcClient db, ObjectMapper json, Clock clock) {
+    public PaymentService(OrderService orders, DriverLicenseService licenses, JdbcClient db,
+                          ObjectMapper json, Clock clock) {
         this.orders = orders;
+        this.licenses = licenses;
         this.db = db;
         this.json = json;
         this.clock = clock;
@@ -67,21 +77,19 @@ public class PaymentService {
                 if (succeeded(key(id, "INITIAL"))) return aggregate(row);
                 if (netPaid(id).compareTo(BigDecimal.ZERO) > 0)
                     throw new ResponseStatusException(CONFLICT, "ALREADY_PAID");
-                record(row.id(), key(id, "INITIAL"), "PAY", initialAmount(row), fail, null, null,
+                record(id, key(id, "INITIAL"), "PAY", initialAmount(row), fail, null, null, null,
                         fail ? "模拟支付失败" : null, operator);
-                if (!fail) {
-                    record(row.id(), key(id, "DEPOSIT"), "FREEZE", DEMO_DEPOSIT, false, null, null, null, operator);
-                }
+                if (!fail) freezeDeposit(row, operator);
             }
             case BALANCE -> {
                 if (row.status() != OrderStatus.RETURNED && row.status() != OrderStatus.RENTING)
                     throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
                 String balanceKey = key(id, "BALANCE");
                 if (succeeded(balanceKey)) return aggregate(row);
-                BigDecimal due = payable(row).subtract(netPaid(id));
+                BigDecimal due = due(payable(row), netPaid(id));
                 if (due.compareTo(BigDecimal.ZERO) <= 0)
                     throw new ResponseStatusException(BAD_REQUEST, "NOTHING_DUE");
-                record(row.id(), balanceKey, "SUPPLEMENT", due, fail, null, null,
+                record(id, balanceKey, "SUPPLEMENT", due, fail, null, null, null,
                         fail ? "模拟补款失败" : null, operator);
             }
             default -> throw new ResponseStatusException(BAD_REQUEST, "INVALID_KIND");
@@ -122,7 +130,7 @@ public class PaymentService {
                     SELECT id FROM payment_entry WHERE order_id=? AND status='SUCCESS'
                        AND kind IN ('PAY','SUPPLEMENT') ORDER BY id DESC LIMIT 1
                     """).param(orderId).query(Long.class).optional().orElse(null);
-            record(orderId, key(orderId, "REFUND"), "REFUND", net, false, source, null, null, operator);
+            record(orderId, key(orderId, "REFUND"), "REFUND", net, false, source, null, null, null, operator);
         }
         releaseDeposit(orderId, operator);
     }
@@ -139,6 +147,7 @@ public class PaymentService {
                 .param(orderId).query(Long.class).optional().isPresent();
     }
 
+    /** 净已付 = 成功付款与补款 − 成功退款，不含押金。 */
     BigDecimal netPaid(long orderId) {
         return db.sql("""
                 SELECT COALESCE(SUM(CASE WHEN kind IN ('PAY','SUPPLEMENT') THEN amount ELSE 0 END),0)
@@ -147,10 +156,23 @@ public class PaymentService {
                 """).param(orderId).query(BigDecimal.class).single().setScale(2, RoundingMode.HALF_UP);
     }
 
-    /** 最终应付 = 成交租金 + 异地费 + 冻结补收，与结算单口径一致。 */
+    /** 最终应付 = 成交租金 + 异地费 + 冻结补收，与结算单口径一致，不含押金。 */
     static BigDecimal payable(Row row) {
         BigDecimal overdue = row.overdueAmount() == null ? BigDecimal.ZERO : row.overdueAmount();
         return row.rentAmount().add(row.relocationFee()).add(overdue).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    /** 差额为正补收、为负退还，零表示两清。 */
+    static BigDecimal due(BigDecimal payable, BigDecimal netPaid) {
+        BigDecimal diff = payable.subtract(netPaid);
+        return diff.compareTo(BigDecimal.ZERO) > 0 ? diff.setScale(2, RoundingMode.HALF_UP)
+                : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+    }
+
+    static BigDecimal refundable(BigDecimal payable, BigDecimal netPaid) {
+        BigDecimal diff = netPaid.subtract(payable);
+        return diff.compareTo(BigDecimal.ZERO) > 0 ? diff.setScale(2, RoundingMode.HALF_UP)
+                : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
     }
 
     private BigDecimal initialAmount(Row row) {
@@ -163,15 +185,34 @@ public class PaymentService {
         return payable(row);
     }
 
+    /** 车辆押金：符合模拟免押资格记免押，否则冻结；违章押金费率未定，等 A 确认后再落。 */
+    private void freezeDeposit(Row row, long operatorId) {
+        if (licenses.eligibility(row.userId(), row.endDate(), "C1").depositFreeEligible()) {
+            record(row.id(), key(row.id(), "WAIVE:" + VEHICLE), "WAIVE", DEMO_DEPOSIT, false,
+                    null, null, VEHICLE, null, operatorId);
+            return;
+        }
+        record(row.id(), key(row.id(), "DEPOSIT:" + VEHICLE), "FREEZE", DEMO_DEPOSIT, false,
+                null, null, VEHICLE, null, operatorId);
+        if (TRAFFIC_DEPOSIT.compareTo(BigDecimal.ZERO) > 0) {
+            record(row.id(), key(row.id(), "DEPOSIT:" + TRAFFIC), "FREEZE", TRAFFIC_DEPOSIT, false,
+                    null, null, TRAFFIC, null, operatorId);
+        }
+    }
+
     private void releaseDeposit(long orderId, long operatorId) {
-        Long freeze = db.sql("""
-                SELECT id FROM payment_entry WHERE order_id=? AND kind='FREEZE' AND status='SUCCESS'
-                 ORDER BY id LIMIT 1
-                """).param(orderId).query(Long.class).optional().orElse(null);
-        if (freeze == null) return;
-        if (db.sql("SELECT 1 FROM payment_entry WHERE order_id=? AND kind='RELEASE' AND status='SUCCESS' LIMIT 1")
-                .param(orderId).query(Long.class).optional().isPresent()) return;
-        record(orderId, key(orderId, "RELEASE"), "RELEASE", DEMO_DEPOSIT, false, freeze, null, null, operatorId);
+        var frozen = db.sql("""
+                SELECT id,deposit_type FROM payment_entry
+                 WHERE order_id=? AND kind='FREEZE' AND status='SUCCESS'
+                """).params(orderId).query((rs, n) -> new Object[]{rs.getLong("id"), rs.getString("deposit_type")}).list();
+        for (Object[] row : frozen) {
+            String type = (String) row[1];
+            String releaseKey = key(orderId, "RELEASE:" + type);
+            if (succeeded(releaseKey)) continue;
+            BigDecimal amount = db.sql("SELECT amount FROM payment_entry WHERE id=?")
+                    .param((Long) row[0]).query(BigDecimal.class).single();
+            record(orderId, releaseKey, "RELEASE", amount, false, (Long) row[0], null, type, null, operatorId);
+        }
     }
 
     private boolean succeeded(String businessKey) {
@@ -182,9 +223,6 @@ public class PaymentService {
     private Ledger aggregate(Row row) {
         BigDecimal net = netPaid(row.id());
         BigDecimal payable = payable(row);
-        BigDecimal diff = payable.subtract(net);
-        BigDecimal due = diff.compareTo(BigDecimal.ZERO) > 0 ? diff : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
-        BigDecimal refundable = diff.compareTo(BigDecimal.ZERO) < 0 ? diff.negate() : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
         List<Entry> entries = db.sql("""
                 SELECT id,business_key,kind,amount,status,source_entry_id,bill_no,failure_reason,
                        created_at,succeeded_at
@@ -197,22 +235,49 @@ public class PaymentService {
                         text(rs.getTimestamp("succeeded_at"))))
                 .list();
         return new Ledger(Long.toString(row.id()), row.orderNo(), row.status().name(), null,
-                money(payable), money(net), money(due), money(refundable),
-                depositStatus(row.id()), money(DEMO_DEPOSIT), entries, clock.instant());
+                money(payable), money(net), money(due(payable, net)), money(refundable(payable, net)),
+                depositStatus(row.id()), money(frozenDeposit(row.id())), deposits(row.id()), entries, clock.instant());
+    }
+
+    /** 押金明细：按类型列出车辆押金与违章押金，免押单也单独成行。 */
+    private List<Deposit> deposits(long orderId) {
+        List<Deposit> result = new ArrayList<>();
+        for (String type : List.of(VEHICLE, TRAFFIC)) {
+            var line = db.sql("""
+                    SELECT kind,amount FROM payment_entry
+                     WHERE order_id=? AND deposit_type=? AND status='SUCCESS' AND kind IN ('FREEZE','WAIVE')
+                     ORDER BY id LIMIT 1
+                    """).params(orderId, type)
+                    .query((rs, n) -> new Object[]{rs.getString("kind"), rs.getBigDecimal("amount")})
+                    .optional();
+            if (line.isEmpty()) continue;
+            String status = db.sql("""
+                    SELECT 1 FROM payment_entry WHERE order_id=? AND deposit_type=? AND kind='RELEASE' AND status='SUCCESS' LIMIT 1
+                    """).params(orderId, type).query(Long.class).optional().isPresent()
+                    ? "RELEASED" : "WAIVE".equals(line.get()[0]) ? "WAIVED" : "FROZEN";
+            result.add(new Deposit(type, money((BigDecimal) line.get()[1]), status));
+        }
+        return result;
     }
 
     private String depositStatus(long orderId) {
-        boolean frozen = db.sql("SELECT 1 FROM payment_entry WHERE order_id=? AND kind='FREEZE' AND status='SUCCESS' LIMIT 1")
-                .param(orderId).query(Long.class).optional().isPresent();
-        if (!frozen) return "NONE";
-        boolean released = db.sql("SELECT 1 FROM payment_entry WHERE order_id=? AND kind='RELEASE' AND status='SUCCESS' LIMIT 1")
-                .param(orderId).query(Long.class).optional().isPresent();
-        return released ? "RELEASED" : "FROZEN";
+        var list = deposits(orderId);
+        if (list.isEmpty()) return "NONE";
+        if (list.stream().anyMatch(d -> "FROZEN".equals(d.status()))) return "FROZEN";
+        if (list.stream().anyMatch(d -> "RELEASED".equals(d.status()))) return "RELEASED";
+        return "WAIVED";
+    }
+
+    /** 仍处于冻结状态的押金合计；免押与已解冻不计。 */
+    private BigDecimal frozenDeposit(long orderId) {
+        return deposits(orderId).stream().filter(d -> "FROZEN".equals(d.status()))
+                .map(d -> new BigDecimal(d.amount())).reduce(BigDecimal.ZERO, BigDecimal::add)
+                .setScale(2, RoundingMode.HALF_UP);
     }
 
     /** 同一业务键复用一条流水：已成功则保持不动，失败则改为成功，未建则新建。 */
     private void record(long orderId, String businessKey, String kind, BigDecimal amount, boolean failed,
-                        Long source, String billNo, String reason, long operatorId) {
+                        Long source, String billNo, String depositType, String reason, long operatorId) {
         var existing = db.sql("SELECT id,status FROM payment_entry WHERE business_key=?")
                 .param(businessKey).query((rs, n) -> new Object[]{rs.getLong("id"), rs.getString("status")})
                 .optional();
@@ -225,11 +290,11 @@ public class PaymentService {
             return;
         }
         db.sql("""
-                INSERT INTO payment_entry(order_id,business_key,kind,amount,status,source_entry_id,bill_no,
-                                          failure_reason,operator_id,succeeded_at)
-                VALUES (?,?,?,?,?,?,?,?,?,?)
+                INSERT INTO payment_entry(order_id,business_key,kind,amount,status,deposit_type,source_entry_id,
+                                          bill_no,failure_reason,operator_id,succeeded_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?)
                 """).params(orderId, businessKey, kind, amount.setScale(2, RoundingMode.HALF_UP),
-                failed ? "FAILED" : "SUCCESS", source, billNo, reason, operatorId,
+                failed ? "FAILED" : "SUCCESS", depositType, source, billNo, reason, operatorId,
                 failed ? null : Timestamp.from(clock.instant())).update();
     }
 

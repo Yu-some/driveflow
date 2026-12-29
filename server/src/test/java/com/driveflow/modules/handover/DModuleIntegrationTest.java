@@ -85,6 +85,7 @@ class DModuleIntegrationTest {
     @Autowired RuntimeService runtime;
     @Autowired HistoryService history;
     @MockitoSpyBean Availability calendar;
+    @MockitoSpyBean com.driveflow.modules.user.license.DriverLicenseService licenses;
     @Autowired TransactionTemplate tx;
     @Autowired MockMvc http;
     @Autowired ObjectMapper json;
@@ -263,6 +264,47 @@ class DModuleIntegrationTest {
         long payEntry = db.queryForObject("SELECT id FROM payment_entry WHERE order_id=? AND kind='PAY'", Long.class, id);
         http.perform(post("/api/v1/admin/orders/" + id + "/ledger/" + payEntry + "/retry").with(headquarters))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void cashierSkipsTheVehicleDepositWhenTheLicenseGrantsDepositFree() {
+        doReturn(new com.driveflow.modules.user.license.DriverLicenseData.Eligibility(
+                "ELIGIBLE", true, true, "C1", booking.endDate().plusYears(1)))
+                .when(licenses).eligibility(org.mockito.ArgumentMatchers.anyLong(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString());
+        long id = bookOnly();
+        var ledger = payments.pay(driver, id, new Pay("INITIAL", false));
+        assertEquals("WAIVED", ledger.depositStatus());
+        assertEquals("0.00", ledger.depositAmount());
+        assertEquals(1, ledger.deposits().size());
+        assertEquals("VEHICLE", ledger.deposits().get(0).type());
+        assertEquals("WAIVED", ledger.deposits().get(0).status());
+        assertEquals(0, count("payment_entry WHERE order_id=? AND kind='FREEZE'", id));
+        assertEquals(1, count("payment_entry WHERE order_id=? AND kind='WAIVE'", id));
+
+        // 免押单没有冻结可解，取消退款也不产生解冻流水。
+        payments.refundOnClosed(id, Long.parseLong(admin.id()));
+        assertEquals(0, count("payment_entry WHERE order_id=? AND kind='RELEASE'", id));
+        assertEquals("0.00", payments.ledger(driver, id).netPaid());
+    }
+
+    @Test
+    void settlementCountsRentOnlyAndKeepsTheDepositOutOfRevenue() {
+        long id = bookOnly();
+        var paid = payments.pay(driver, id, new Pay("INITIAL", false));
+        handovers.checkout(admin, id, UUID.randomUUID(), new HandoverInput(100, "正常", List.of()));
+        handovers.returnCar(admin, id, UUID.randomUUID(), new HandoverInput(300, "正常", List.of()));
+        var settled = settlements.settle(admin, id, UUID.randomUUID());
+        assertEquals(SETTLED, settled.status());
+        // 收入只认结算单一次，金额等于应付（含异地费与补收），不含押金。
+        var ledger = payments.ledger(driver, id);
+        assertEquals(paid.payable(), ledger.payable());
+        assertEquals(ledger.payable(), settled.paidAmount());
+        assertEquals("RELEASED", ledger.depositStatus());
+        assertEquals("0.00", ledger.depositAmount());
+        assertEquals(1, count("settlement WHERE order_id=?", id));
+        assertThrows(ResponseStatusException.class, () -> settlements.settle(admin, id, UUID.randomUUID()));
+        assertEquals(1, count("settlement WHERE order_id=?", id));
     }
 
     @Test

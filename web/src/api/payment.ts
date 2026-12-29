@@ -13,6 +13,12 @@ export interface Entry {
   succeededAt?: string | null
 }
 
+export interface Deposit {
+  type: string
+  amount: string
+  status: string
+}
+
 export interface Ledger {
   orderId: string
   orderNo: string
@@ -24,6 +30,7 @@ export interface Ledger {
   refundable: string
   depositStatus: string
   depositAmount: string
+  deposits: Deposit[]
   entries: Entry[]
   asOf: string
 }

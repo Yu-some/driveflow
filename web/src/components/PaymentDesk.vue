@@ -11,9 +11,13 @@ const busy = ref(false)
 const error = ref('')
 
 const kindLabel: Record<string, string> = {
-  PAY: '首付租金', SUPPLEMENT: '补款', REFUND: '退款', FREEZE: '押金冻结', RELEASE: '押金解冻',
+  PAY: '首付租金', SUPPLEMENT: '补款', REFUND: '退款', FREEZE: '押金冻结', WAIVE: '免押',
+  RELEASE: '押金解冻',
 }
-const depositLabel: Record<string, string> = { NONE: '未冻结', FROZEN: '已冻结', RELEASED: '已解冻' }
+const depositLabel: Record<string, string> = {
+  NONE: '未冻结', FROZEN: '已冻结', RELEASED: '已解冻', WAIVED: '已免押',
+  VEHICLE: '车辆押金', TRAFFIC: '违章押金',
+}
 const money = (amount: string) => '¥' + amount.replace(/\B(?=(\d{3})+\.)/g, ',')
 const payableNow = () => ['APPROVED', 'RENTING', 'RETURNED'].includes(props.status)
 
@@ -56,8 +60,12 @@ onMounted(load)
     <div v-if="Number(data.due) > 0" class="charge"><span>待补款</span><b class="saving">{{ money(data.due) }}</b></div>
     <div v-if="Number(data.refundable) > 0" class="charge"><span>待退款</span><b>{{ money(data.refundable) }}</b></div>
     <div class="charge">
-      <span>押金<small>T18 演示押金，冻结与解冻均不计营收</small></span>
+      <span>押金<small>租金与押金分开记账，冻结与解冻均不计营收</small></span>
       <b>{{ money(data.depositAmount) }} · {{ depositLabel[data.depositStatus] ?? data.depositStatus }}</b>
+    </div>
+    <div v-for="deposit in data.deposits" :key="deposit.type" class="charge deposit-line">
+      <span>{{ depositLabel[deposit.type] ?? deposit.type }}</span>
+      <b>{{ money(deposit.amount) }} · {{ depositLabel[deposit.status] ?? deposit.status }}</b>
     </div>
 
     <div class="desk-actions">
