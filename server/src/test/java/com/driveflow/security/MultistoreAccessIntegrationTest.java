@@ -1,0 +1,412 @@
+package com.driveflow.security;
+
+import com.driveflow.modules.handover.HandoverService;
+import com.driveflow.modules.order.Availability;
+import com.driveflow.modules.order.OrderData.Booking;
+import com.driveflow.modules.order.OrderData.Dates;
+import com.driveflow.modules.order.OrderService;
+import com.driveflow.modules.settlement.SettlementService;
+import com.driveflow.modules.store.StoreController;
+import com.driveflow.modules.user.entity.Account.UserView;
+import com.driveflow.modules.user.service.SessionService;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.flowable.engine.HistoryService;
+import org.flowable.engine.RuntimeService;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.List;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+
+/**
+ * T11 / T15 / NFR41：使用真实签名的 JWT 验证总部、取车店、约定还车店、无关店的接口边界，
+ * 以及调店、解绑后的旧会话失效与跨店私有凭证隔离。
+ */
+@EnabledIfEnvironmentVariable(named = "RUN_MYSQL_TESTS", matches = "true")
+@SpringBootTest(properties = {
+        "DB_NAME=driveflow_test", "driveflow.demo-enabled=false",
+        "driveflow.file-storage-dir=target/multistore-test-files"
+})
+@AutoConfigureMockMvc
+class MultistoreAccessIntegrationTest {
+    static final byte[] TINY_PNG = Base64.getDecoder().decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAANUlEQVR4nGPkyP7FgAoed7IyMDAwYRVFl4CLokggiyIk0EShEpiiDAwMjK+//McUxeIqOAAA6EsNAFH60G4AAAAASUVORK5CYII=");
+    static final long PICKUP_STORE = 1L, RETURN_STORE = 2L, UNRELATED_STORE = 3L;
+
+    @Autowired MockMvc http;
+    @Autowired ObjectMapper json;
+    @Autowired JdbcTemplate db;
+    @Autowired PasswordEncoder passwords;
+    @Autowired SessionService sessions;
+    @Autowired OrderService orders;
+    @Autowired HandoverService handovers;
+    @Autowired SettlementService settlements;
+    @Autowired StoreController stores;
+    @Autowired Availability availability;
+    @Autowired RuntimeService runtime;
+    @Autowired HistoryService history;
+
+    final String tag = "ms-" + UUID.randomUUID().toString().substring(0, 8);
+    final String password = "only-a-multistore-fixture";
+    final Path storage = Path.of("target/multistore-test-files").toAbsolutePath().normalize();
+    final List<Long> accounts = new ArrayList<>();
+    final List<Long> uploaded = new ArrayList<>();
+    UserView headquarters, pickup, receiver, unrelated, driver, other;
+    long car, pricingId;
+
+    private UserView account(String suffix, String role, Long storeId) {
+        String name = tag + "-" + suffix;
+        db.update("""
+                INSERT INTO user_account(username,password_hash,nickname,role,status,store_id)
+                VALUES (?,?,?,?,'ACTIVE',?)
+                """, name, passwords.encode(password), name, role, storeId);
+        long id = db.queryForObject("SELECT id FROM user_account WHERE username=?", Long.class, name);
+        accounts.add(id);
+        return new UserView(String.valueOf(id), name, name, null, role, "ACTIVE", storeId);
+    }
+
+    private String token(UserView actor) {
+        return sessions.login(actor.username(), password).accessToken();
+    }
+
+    private static String bearer(String token) {
+        return "Bearer " + token;
+    }
+
+    private void prepareStores() {
+        db.update("""
+                INSERT INTO store(id,city,name,address,phone) VALUES
+                  (2,'天津','多门店回归还车店','回归测试地址','022-00000002'),
+                  (3,'天津','多门店回归无关店','回归测试地址','022-00000003')
+                ON DUPLICATE KEY UPDATE id=store.id
+                """);
+        db.update("""
+                INSERT INTO store_time_slot(store_id,start_hour)
+                SELECT s.id,h.start_hour FROM store s JOIN store_time_slot h ON h.store_id=1
+                WHERE s.id IN (2,3)
+                ON DUPLICATE KEY UPDATE capacity=store_time_slot.capacity
+                """);
+    }
+
+    @BeforeEach
+    void setup() {
+        prepareStores();
+        headquarters = account("hq", "ADMIN", null);
+        pickup = account("pickup", "ADMIN", PICKUP_STORE);
+        receiver = account("receiver", "ADMIN", RETURN_STORE);
+        unrelated = account("unrelated", "ADMIN", UNRELATED_STORE);
+        driver = account("driver", "USER", null);
+        other = account("other", "USER", null);
+        db.update("""
+                INSERT INTO vehicle(plate_no,brand,model,category,seats,daily_price,status,home_store_id,current_store_id)
+                VALUES (?, '回归品牌', '回归车型', 'SUV', 5, 300, 'LISTED', ?, ?)
+                """, tag, PICKUP_STORE, PICKUP_STORE);
+        car = db.queryForObject("SELECT id FROM vehicle WHERE plate_no=?", Long.class, tag);
+        db.update("""
+                INSERT INTO vehicle_status_history(vehicle_id,status,valid_from)
+                VALUES (?, 'LISTED', CURRENT_TIMESTAMP(3))
+                """, car);
+        db.update("""
+                INSERT INTO pricing_version(version_no,weekend_rate,tiers,publisher_id)
+                SELECT COALESCE(MAX(version_no),0)+1,1.2,'[{"minDays":7,"rate":0.90}]',? FROM pricing_version
+                """, Long.parseLong(headquarters.id()));
+        pricingId = db.queryForObject(
+                "SELECT id FROM pricing_version WHERE publisher_id=? ORDER BY id DESC LIMIT 1",
+                Long.class, Long.parseLong(headquarters.id()));
+    }
+
+    @AfterEach
+    void cleanup() {
+        if (headquarters == null) return;
+        for (String process : db.queryForList("SELECT process_id FROM rental_order WHERE vehicle_id=?",
+                String.class, car)) {
+            if (process == null) continue;
+            if (runtime.createProcessInstanceQuery().processInstanceId(process).count() > 0)
+                runtime.deleteProcessInstance(process, "test cleanup");
+            history.deleteHistoricProcessInstance(process);
+        }
+        db.update("""
+                DELETE n FROM notification n JOIN order_event e ON n.event_id=e.id
+                JOIN rental_order o ON e.order_id=o.id WHERE o.vehicle_id=?
+                """, car);
+        db.update("""
+                DELETE hp FROM handover_photo hp JOIN handover h ON h.id=hp.handover_id
+                WHERE h.order_id IN (SELECT id FROM rental_order WHERE vehicle_id=?)
+                """, car);
+        db.update("DELETE h FROM handover h WHERE h.order_id IN (SELECT id FROM rental_order WHERE vehicle_id=?)", car);
+        db.update("DELETE s FROM settlement s WHERE s.order_id IN (SELECT id FROM rental_order WHERE vehicle_id=?)", car);
+        db.update("DELETE e FROM order_event e JOIN rental_order o ON e.order_id=o.id WHERE o.vehicle_id=?", car);
+        db.update("DELETE r FROM return_appointment r JOIN rental_order o ON r.order_id=o.id WHERE o.vehicle_id=?", car);
+        db.update("DELETE FROM vehicle_transfer WHERE vehicle_id=?", car);
+        db.update("DELETE FROM rental_order WHERE vehicle_id=?", car);
+        db.update("DELETE FROM vehicle_status_history WHERE vehicle_id=?", car);
+        db.update("DELETE FROM vehicle WHERE id=?", car);
+        db.update("DELETE FROM pricing_version WHERE id=?", pricingId);
+        for (long fileId : uploaded) {
+            for (String key : db.queryForList("SELECT storage_key FROM file_asset WHERE id=?", String.class, fileId)) {
+                try {
+                    Files.deleteIfExists(storage.resolve(key).normalize());
+                } catch (Exception ignored) {
+                    // 隔离测试目录位于 target；清理失败不覆盖断言。
+                }
+            }
+            db.update("DELETE FROM handover_photo WHERE file_id=?", fileId);
+            db.update("DELETE FROM admin_audit WHERE target_type='FILE' AND target_id=?", fileId);
+            db.update("DELETE FROM file_asset WHERE id=?", fileId);
+        }
+        for (long account : accounts) {
+            db.update("DELETE FROM admin_audit WHERE actor_id=? OR (target_type='USER' AND target_id=?)", account, account);
+            db.update("DELETE FROM idempotency_record WHERE actor_id=?", account);
+        }
+        db.update("DELETE FROM user_account WHERE username LIKE ?", tag + "-%");
+    }
+
+    private long book(long pickupStore, long returnStore) {
+        var start = availability.today();
+        Dates dates = new Dates(String.valueOf(car), start, start.plusDays(7), pickupStore, returnStore);
+        var quote = orders.quote(dates);
+        return Long.parseLong(orders.book(driver, UUID.randomUUID(),
+                new Booking(dates.vehicleId(), start, dates.endDate(), quote.quoteFingerprint(),
+                        pickupStore, returnStore)).id());
+    }
+
+    private MvcResult getWith(String path, String token) throws Exception {
+        return http.perform(get(path).header("Authorization", bearer(token))).andReturn();
+    }
+
+    private MvcResult postJson(String path, String token, String body, boolean idempotent) throws Exception {
+        var request = post(path).header("Authorization", bearer(token)).contentType(MediaType.APPLICATION_JSON);
+        if (idempotent) request.header("Idempotency-Key", UUID.randomUUID().toString());
+        return http.perform(request.content(body)).andReturn();
+    }
+
+    private String errorCode(MvcResult result) throws Exception {
+        return json.readTree(result.getResponse().getContentAsByteArray()).path("code").asText();
+    }
+
+    private boolean listsOrder(String token, long id) throws Exception {
+        MvcResult result = getWith("/api/v1/admin/orders?size=100", token);
+        assertEquals(200, result.getResponse().getStatus());
+        for (JsonNode item : json.readTree(result.getResponse().getContentAsByteArray()).at("/data/items")) {
+            if (item.path("id").asText().equals(String.valueOf(id))) return true;
+        }
+        return false;
+    }
+
+    private long uploadPhoto(String token) throws Exception {
+        MockMultipartFile file = new MockMultipartFile("file", "handover.png", "image/png", TINY_PNG);
+        MvcResult result = http.perform(multipart("/api/v1/files").file(file)
+                        .param("scope", "HANDOVER").header("Authorization", bearer(token)))
+                .andReturn();
+        assertEquals(201, result.getResponse().getStatus());
+        long id = Long.parseLong(json.readTree(result.getResponse().getContentAsByteArray())
+                .at("/data/id").asText());
+        uploaded.add(id);
+        return id;
+    }
+
+    @Test
+    void headquartersAssignsMovesAndUnbindsWithOldSessionRevocation() throws Exception {
+        String oldUserToken = token(driver);
+        String hqToken = token(headquarters);
+        assertEquals(200, getWith("/api/v1/me", oldUserToken).getResponse().getStatus());
+        String assignment = "/api/v1/admin/store-managers";
+        String user = "{\"userId\":" + driver.id();
+
+        MvcResult assigned = postJson(assignment, hqToken, user + ",\"storeId\":1}", false);
+        assertEquals(200, assigned.getResponse().getStatus());
+        assertEquals(401, getWith("/api/v1/me", oldUserToken).getResponse().getStatus());
+        var storeOne = sessions.login(driver.username(), password);
+        assertEquals("ADMIN", storeOne.user().role());
+        assertEquals(PICKUP_STORE, storeOne.user().storeId());
+        assertEquals(1, json.readTree(getWith("/api/v1/admin/network", storeOne.accessToken())
+                .getResponse().getContentAsByteArray()).at("/data/branches").size());
+        assertEquals(403, getWith("/api/v1/admin/users", storeOne.accessToken()).getResponse().getStatus());
+        ResponseStatusException direct = assertThrows(ResponseStatusException.class,
+                () -> stores.assign(storeOne.user(), new StoreController.Assignment(Long.parseLong(driver.id()), 2L)));
+        assertEquals(403, direct.getStatusCode().value());
+
+        MvcResult missing = postJson(assignment, hqToken, user + "}", false);
+        assertEquals(400, missing.getResponse().getStatus());
+        assertEquals(PICKUP_STORE, db.queryForObject("SELECT store_id FROM user_account WHERE id=?",
+                Long.class, Long.parseLong(driver.id())));
+
+        assertEquals(200, postJson(assignment, hqToken, user + ",\"storeId\":2}", false).getResponse().getStatus());
+        assertEquals(401, getWith("/api/v1/admin/network", storeOne.accessToken()).getResponse().getStatus());
+        var storeTwo = sessions.login(driver.username(), password);
+        assertEquals(RETURN_STORE, storeTwo.user().storeId());
+        MvcResult onlyStoreTwo = getWith("/api/v1/admin/network", storeTwo.accessToken());
+        assertEquals(200, onlyStoreTwo.getResponse().getStatus());
+        assertEquals(RETURN_STORE, json.readTree(onlyStoreTwo.getResponse().getContentAsByteArray())
+                .at("/data/branches/0/id").asLong());
+
+        MvcResult hqAttempt = postJson(assignment, hqToken,
+                "{\"userId\":" + headquarters.id() + ",\"storeId\":2}", false);
+        assertEquals(409, hqAttempt.getResponse().getStatus());
+        assertEquals("INVALID_ACCOUNT", errorCode(hqAttempt));
+        var hqRow = db.queryForMap("SELECT role, store_id, token_version FROM user_account WHERE id=?",
+                Long.parseLong(headquarters.id()));
+        assertEquals("ADMIN", hqRow.get("role"));
+        assertNull(hqRow.get("store_id"));
+
+        assertEquals(200, postJson(assignment, hqToken, user + ",\"storeId\":null}", false).getResponse().getStatus());
+        assertEquals(401, getWith("/api/v1/me", storeTwo.accessToken()).getResponse().getStatus());
+        var ordinary = sessions.login(driver.username(), password);
+        assertEquals("USER", ordinary.user().role());
+        assertNull(ordinary.user().storeId());
+        assertEquals(403, getWith("/api/v1/admin/network", ordinary.accessToken()).getResponse().getStatus());
+        assertEquals(403, getWith("/api/v1/admin/orders", ordinary.accessToken()).getResponse().getStatus());
+        assertEquals(3, db.queryForObject(
+                "SELECT COUNT(*) FROM admin_audit WHERE action='STORE_MANAGER' AND target_type='USER' AND target_id=?",
+                Integer.class, Long.parseLong(driver.id())));
+        String audit = String.valueOf(db.queryForList(
+                "SELECT summary FROM admin_audit WHERE action='STORE_MANAGER' AND target_id=?",
+                String.class, Long.parseLong(driver.id())));
+        assertFalse(audit.contains(password));
+        assertFalse(audit.contains("Bearer"));
+    }
+
+    @Test
+    void fourStoreRolesGateOrderActionsAndLinkedEvidence() throws Exception {
+        long id = book(PICKUP_STORE, RETURN_STORE);
+        String hqToken = token(headquarters), pickupToken = token(pickup), receiverToken = token(receiver);
+        String unrelatedToken = token(unrelated), driverToken = token(driver), otherToken = token(other);
+        String order = "/api/v1/admin/orders/" + id;
+
+        assertEquals(200, getWith(order, hqToken).getResponse().getStatus());
+        assertEquals(200, getWith(order, pickupToken).getResponse().getStatus());
+        assertEquals(200, getWith(order, receiverToken).getResponse().getStatus());
+        MvcResult hidden = getWith(order, unrelatedToken);
+        assertEquals(404, hidden.getResponse().getStatus());
+        assertEquals("ORDER_NOT_FOUND", errorCode(hidden));
+        assertFalse(hidden.getResponse().getContentAsString().contains("orderNo"));
+        assertEquals(200, getWith("/api/v1/orders/" + id, driverToken).getResponse().getStatus());
+        assertEquals(404, getWith("/api/v1/orders/" + id, otherToken).getResponse().getStatus());
+        assertEquals(404, getWith(order + "/events", unrelatedToken).getResponse().getStatus());
+        assertEquals(404, getWith(order + "/process", unrelatedToken).getResponse().getStatus());
+
+        assertTrue(listsOrder(hqToken, id));
+        assertTrue(listsOrder(pickupToken, id));
+        assertTrue(listsOrder(receiverToken, id));
+        assertFalse(listsOrder(unrelatedToken, id));
+
+        String decision = order + "/decision";
+        assertEquals(403, postJson(decision, receiverToken, "{\"decision\":\"APPROVE\"}", true)
+                .getResponse().getStatus());
+        assertEquals(403, postJson(decision, unrelatedToken, "{\"decision\":\"REJECT\",\"reason\":\"越权\"}", true)
+                .getResponse().getStatus());
+        assertEquals(403, postJson(decision, driverToken, "{\"decision\":\"APPROVE\"}", true)
+                .getResponse().getStatus());
+        assertEquals("PENDING", db.queryForObject("SELECT status FROM rental_order WHERE id=?", String.class, id));
+        assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM order_event WHERE order_id=?", Integer.class, id));
+        MvcResult approved = postJson(decision, pickupToken, "{\"decision\":\"APPROVE\"}", true);
+        assertEquals(200, approved.getResponse().getStatus());
+        assertEquals("APPROVED", json.readTree(approved.getResponse().getContentAsByteArray()).at("/data/status").asText());
+
+        long photoId = uploadPhoto(pickupToken);
+        assertEquals(404, getWith("/api/v1/files/" + photoId, receiverToken).getResponse().getStatus());
+        assertEquals(404, getWith("/api/v1/files/" + photoId, unrelatedToken).getResponse().getStatus());
+        String checkoutBody = "{\"mileageKm\":12000,\"condition\":\"取车车况良好\",\"photoIds\":[\""
+                + photoId + "\"]}";
+        assertEquals(403, postJson(order + "/checkout", receiverToken, checkoutBody, true).getResponse().getStatus());
+        assertEquals(403, postJson(order + "/checkout", unrelatedToken, checkoutBody, true).getResponse().getStatus());
+        MvcResult checkedOut = postJson(order + "/checkout", pickupToken, checkoutBody, true);
+        assertEquals(200, checkedOut.getResponse().getStatus());
+        assertEquals("RENTING", json.readTree(checkedOut.getResponse().getContentAsByteArray())
+                .at("/data/status").asText());
+
+        assertEquals(200, getWith("/api/v1/files/" + photoId, driverToken).getResponse().getStatus());
+        assertEquals(200, getWith("/api/v1/files/" + photoId, pickupToken).getResponse().getStatus());
+        assertEquals(200, getWith("/api/v1/files/" + photoId, receiverToken).getResponse().getStatus());
+        assertEquals(200, getWith("/api/v1/files/" + photoId, hqToken).getResponse().getStatus());
+        assertEquals(404, getWith("/api/v1/files/" + photoId, unrelatedToken).getResponse().getStatus());
+        assertEquals(404, getWith("/api/v1/files/" + photoId, otherToken).getResponse().getStatus());
+        assertEquals(401, http.perform(get("/api/v1/files/" + photoId)).andReturn().getResponse().getStatus());
+
+        String returnBody = "{\"mileageKm\":12300,\"condition\":\"还车车况正常\",\"photoIds\":[]}";
+        assertEquals(403, postJson(order + "/return", pickupToken, returnBody, true).getResponse().getStatus());
+        assertEquals(403, postJson(order + "/return", unrelatedToken, returnBody, true).getResponse().getStatus());
+        MvcResult returned = postJson(order + "/return", receiverToken, returnBody, true);
+        assertEquals(200, returned.getResponse().getStatus());
+        assertEquals("RETURNED", json.readTree(returned.getResponse().getContentAsByteArray())
+                .at("/data/status").asText());
+
+        assertEquals(403, postJson(order + "/settle", pickupToken, "{}", true).getResponse().getStatus());
+        assertEquals(403, postJson(order + "/settle", unrelatedToken, "{}", true).getResponse().getStatus());
+        MvcResult settled = postJson(order + "/settle", receiverToken, "{}", true);
+        assertEquals(200, settled.getResponse().getStatus());
+        assertEquals("SETTLED", json.readTree(settled.getResponse().getContentAsByteArray())
+                .at("/data/status").asText());
+        assertEquals(404, getWith(order, unrelatedToken).getResponse().getStatus());
+        assertEquals(200, getWith(order, receiverToken).getResponse().getStatus());
+
+        db.update("""
+                INSERT INTO vehicle_transfer(vehicle_id,from_store_id,to_store_id,operator_id,status)
+                VALUES (?,?,?,?,'PENDING')
+                """, car, RETURN_STORE, PICKUP_STORE, Long.parseLong(receiver.id()));
+        long transfer = db.queryForObject(
+                "SELECT id FROM vehicle_transfer WHERE vehicle_id=? AND status='PENDING'", Long.class, car);
+        assertEquals(403, postJson("/api/v1/admin/transfers/" + transfer + "/decision", pickupToken,
+                "{\"approve\":true}", false).getResponse().getStatus());
+        ResponseStatusException direct = assertThrows(ResponseStatusException.class,
+                () -> stores.review(pickup, transfer, new StoreController.Decision(true)));
+        assertEquals(403, direct.getStatusCode().value());
+        assertEquals("PENDING", db.queryForObject("SELECT status FROM vehicle_transfer WHERE id=?",
+                String.class, transfer));
+        MvcResult moved = postJson("/api/v1/admin/transfers/" + transfer + "/decision", hqToken,
+                "{\"approve\":true}", false);
+        assertEquals(200, moved.getResponse().getStatus());
+        assertEquals("COMPLETED", db.queryForObject("SELECT status FROM vehicle_transfer WHERE id=?",
+                String.class, transfer));
+        assertEquals(PICKUP_STORE, db.queryForObject("SELECT current_store_id FROM vehicle WHERE id=?",
+                Long.class, car));
+    }
+
+    @Test
+    void branchUploaderLosesPrivateEvidenceAccessAfterLinkToUnrelatedOrder() throws Exception {
+        long id = book(PICKUP_STORE, RETURN_STORE);
+        MvcResult userUpload = http.perform(multipart("/api/v1/files")
+                        .file(new MockMultipartFile("file", "user.png", "image/png", TINY_PNG))
+                        .param("scope", "HANDOVER").header("Authorization", bearer(token(driver)))).andReturn();
+        assertEquals(403, userUpload.getResponse().getStatus());
+        String pickupToken = token(pickup), receiverToken = token(receiver), unrelatedToken = token(unrelated);
+        String hqToken = token(headquarters), driverToken = token(driver);
+        assertEquals(200, postJson("/api/v1/admin/orders/" + id + "/decision", pickupToken,
+                "{\"decision\":\"APPROVE\"}", true).getResponse().getStatus());
+        long wrongStoreUpload = uploadPhoto(unrelatedToken);
+        assertEquals(200, getWith("/api/v1/files/" + wrongStoreUpload, unrelatedToken).getResponse().getStatus());
+        assertEquals(404, getWith("/api/v1/files/" + wrongStoreUpload, receiverToken).getResponse().getStatus());
+
+        String checkout = "{\"mileageKm\":12000,\"condition\":\"总部代录\",\"photoIds\":[\""
+                + wrongStoreUpload + "\"]}";
+        MvcResult result = postJson("/api/v1/admin/orders/" + id + "/checkout", hqToken, checkout, true);
+        assertEquals(200, result.getResponse().getStatus());
+        assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM handover_photo WHERE file_id=?",
+                Integer.class, wrongStoreUpload));
+        assertEquals(404, getWith("/api/v1/files/" + wrongStoreUpload, unrelatedToken).getResponse().getStatus());
+        assertEquals(200, getWith("/api/v1/files/" + wrongStoreUpload, receiverToken).getResponse().getStatus());
+        assertEquals(200, getWith("/api/v1/files/" + wrongStoreUpload, pickupToken).getResponse().getStatus());
+        assertEquals(200, getWith("/api/v1/files/" + wrongStoreUpload, driverToken).getResponse().getStatus());
+        assertEquals(200, getWith("/api/v1/files/" + wrongStoreUpload, hqToken).getResponse().getStatus());
+    }
+}

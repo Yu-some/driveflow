@@ -117,6 +117,41 @@ export function decodeJwtPayload(token) {
   return JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'))
 }
 
+/**
+ * 为 P08/P10 建立每人一次登录的独立会话池。返回对象含原始令牌仅供调用方在内存中发请求，
+ * 调用方不得把它们写入报告、日志或仓库。默认只在登录阶段使用给定并发，之后由压测脚本持有。
+ */
+export async function openIndependentSessions(accounts, { concurrency = 20, timeoutMs = 15_000 } = {}) {
+  assert.ok(accounts.length > 0, '会话池不能为空')
+  assert.equal(new Set(accounts.map(account => account.username)).size, accounts.length, '会话账号必须唯一')
+  const sessions = new Array(accounts.length)
+  let next = 0
+  async function worker() {
+    while (next < accounts.length) {
+      const index = next++
+      const account = accounts[index]
+      const response = await login(account.username, account.password, timeoutMs)
+      assert.equal(response.status, 200, `${account.username} 登录失败: HTTP ${response.status} ${response.error || ''}`)
+      assert.equal(response.payload?.code, 'OK', `${account.username} 登录业务码异常`)
+      const data = response.payload.data
+      assert.ok(data?.accessToken && data?.expiresAt && data?.user, `${account.username} 登录响应不完整`)
+      const user = data.user
+      assert.equal(user.username, account.username)
+      if (account.expectedRole) assert.equal(user.role, account.expectedRole)
+      if (Object.hasOwn(account, 'expectedStoreId')) assert.equal(user.storeId ?? null, account.expectedStoreId)
+      const claims = decodeJwtPayload(data.accessToken)
+      assert.equal(String(claims.sub), String(user.id), `${account.username} JWT sub 与响应身份不一致`)
+      assert.ok(Number.isInteger(Number(claims.version)), `${account.username} JWT 缺少会话版本`)
+      sessions[index] = { username: account.username, token: data.accessToken,
+        tokenHash: sha256(data.accessToken), user, claims }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, accounts.length) }, worker))
+  assert.equal(new Set(sessions.map(session => session.user.id)).size, accounts.length, '会话用户 ID 必须互不相同')
+  assert.equal(new Set(sessions.map(session => session.tokenHash)).size, accounts.length, '每个账号必须独立签发令牌')
+  return sessions
+}
+
 export function loginCredentials() {
   const password = env.PERF_PASSWORD || env.DEMO_USER_PASSWORD
   assert.ok(password, '请设置 DEMO_USER_PASSWORD 或 PERF_PASSWORD')
