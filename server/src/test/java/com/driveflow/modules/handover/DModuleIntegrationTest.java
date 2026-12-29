@@ -43,6 +43,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
@@ -70,6 +71,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 })
 @AutoConfigureMockMvc
 class DModuleIntegrationTest {
+    private static final ZoneId BEIJING = ZoneId.of("Asia/Shanghai");
 
     @Autowired JdbcTemplate db;
     @Autowired OrderService orders;
@@ -770,7 +772,8 @@ class DModuleIntegrationTest {
         handovers.returnCar(admin, id, UUID.randomUUID(), new HandoverInput(12880, "还车", List.of()));
         settlements.settle(admin, id, UUID.randomUUID());
 
-        var stats = statistics.stats(LocalDate.now().minusDays(7), LocalDate.now());
+        var today = LocalDate.now(BEIJING);
+        var stats = statistics.stats(today.minusDays(7), today);
         assertNotNull(stats);
         assertTrue(stats.rentingCount() >= 0);
         assertTrue(stats.revenueByDay().stream().anyMatch(d -> Double.parseDouble(d.amount()) > 0));
@@ -832,8 +835,8 @@ class DModuleIntegrationTest {
         handovers.returnCar(admin, cross, UUID.randomUUID(), new HandoverInput(12700, "还车", List.of()));
         settlements.settle(admin, cross, UUID.randomUUID());
 
-        var start = LocalDate.now().minusDays(7);
-        var end = LocalDate.now();
+        var end = LocalDate.now(BEIJING);
+        var start = end.minusDays(7);
         var headquarters = statistics.storeBoard(start, end, null);
         var expectedRevenue = statistics.stats(start, end).revenueByDay().stream()
                 .map(day -> new BigDecimal(day.amount())).reduce(BigDecimal.ZERO, BigDecimal::add)
@@ -862,7 +865,8 @@ class DModuleIntegrationTest {
                 """, BigDecimal.class, local).setScale(2, RoundingMode.HALF_UP).toPlainString());
 
         // 起止两端都按自然日计入区间：当天结算的订单必须落在「当天到当天」的台账里。
-        var todayOnly = statistics.storeBoard(LocalDate.now(), LocalDate.now(), null);
+        var today = LocalDate.now(BEIJING);
+        var todayOnly = statistics.storeBoard(today, today, null);
         assertTrue(todayOnly.settledTotal() >= 2);
         assertTrue(new BigDecimal(todayOnly.revenueTotal()).compareTo(BigDecimal.ZERO) > 0);
 
