@@ -106,6 +106,11 @@ public class HandoverService {
                     UPDATE return_appointment SET status=IF(status='APPROVED','COMPLETED','CANCELLED')
                     WHERE active_order=?
                     """).param(id).update();
+            // 人工已办理还车后，尚未复核的自助还车申请失效，避免重复入库。
+            db.sql("""
+                    UPDATE self_handover SET status='CANCELLED',reject_reason='门店人工已办理归还'
+                     WHERE order_id=? AND kind='RETURN' AND status='PENDING_REVIEW'
+                    """).param(id).update();
             if (row.pickupStoreId() != row.returnStoreId()) {
                 db.sql("""
                         INSERT INTO vehicle_transfer(vehicle_id,from_store_id,to_store_id,order_id,operator_id,status,moved_at)
@@ -157,11 +162,12 @@ public class HandoverService {
 
     private long insert(Row row, String kind, UserView actor, HandoverInput input) {
         db.sql("""
-                INSERT INTO handover(order_id,kind,operator_id,occurred_at,mileage_km,condition_note,model_snapshot,store_id)
-                VALUES (?,?,?,?,?,?,?,?)
+                INSERT INTO handover(order_id,kind,operator_id,occurred_at,mileage_km,condition_note,model_snapshot,store_id,energy_level)
+                VALUES (?,?,?,?,?,?,?,?,?)
                 """).params(row.id(), kind, Long.parseLong(actor.id()), Timestamp.from(clock.instant()),
                 input.mileageKm(), input.condition().strip(), row.model(),
-                "OUT".equals(kind) ? row.pickupStoreId() : row.returnStoreId()).update();
+                "OUT".equals(kind) ? row.pickupStoreId() : row.returnStoreId(),
+                energy(input.energyLevel())).update();
         long handoverId = db.sql("SELECT LAST_INSERT_ID()").query(Long.class).single();
         linkPhotos(handoverId, input.photoIds(), actor);
         return handoverId;
@@ -183,6 +189,13 @@ public class HandoverService {
 
     private Map<String, Object> evidence(Row row, long handoverId, Integer mileageKm) {
         return Map.of("orderNo", row.orderNo(), "handoverId", handoverId, "mileageKm", mileageKm);
+    }
+
+    private static String energy(String value) {
+        if (value == null || value.isBlank()) return null;
+        String text = value.strip();
+        if (!text.matches("\\d{1,3}%?")) throw new ResponseStatusException(BAD_REQUEST, "INVALID_ENERGY_LEVEL");
+        return text.endsWith("%") ? text : text + "%";
     }
 
     private BigDecimal dailyPrice(String snapshot) {

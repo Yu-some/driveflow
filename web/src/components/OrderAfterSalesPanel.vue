@@ -1,0 +1,280 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { request, sessionToken } from '../api/client'
+import { orderError, type Order } from '../api/order'
+import { uploadImage } from '../api/file'
+
+interface Invoice { id: number, title: string, taxNo?: string, amount: string, status: string, reason?: string }
+interface AfterRental { id: number, type: string, status: string, amount: string, reason: string, evidenceFileId?: number, handoverId?: number }
+interface SelfSub { id: number, kind: string, status: string, submittedAt: string, mileageKm: number, energyLevel?: string, conditionNote: string, parkingSpot?: string, rejectReason?: string, handoverId?: number }
+interface Cap { selfCheckout: boolean, selfReturn: boolean }
+
+const props = defineProps<{ order: Order, admin: boolean, branch?: number }>()
+const emit = defineEmits<{ changed: [] }>()
+const error = ref('')
+const busy = ref(false)
+const invoices = ref<Invoice[]>([])
+const cases = ref<AfterRental[]>([])
+const subs = ref<SelfSub[]>([])
+const capPickup = ref<Cap>({ selfCheckout: false, selfReturn: false })
+const capReturn = ref<Cap>({ selfCheckout: false, selfReturn: false })
+const adminReason = ref('')
+
+const invoiceTitle = ref('')
+const invoiceTax = ref('')
+const caseType = ref('DAMAGE')
+const caseAmount = ref<number>()
+const caseReason = ref('')
+const caseEvidence = ref<number>()
+
+const mileageKm = ref<number>()
+const energyLevel = ref('')
+const condition = ref('')
+const parkingSpot = ref('')
+const photoIds = ref<string[]>([])
+const photoBusy = ref(false)
+const photoError = ref('')
+
+const money = (v: string) => '¥' + Number(v).toFixed(2)
+const kindLabels: Record<string, string> = { CHECKOUT: '自助取车', RETURN: '自助还车' }
+const statusLabels: Record<string, string> = { PENDING_REVIEW: '待复核', APPROVED: '已通过', REJECTED: '已退回', CANCELLED: '已失效' }
+const caseTypeLabels: Record<string, string> = { DAMAGE: '车损', VIOLATION: '违章', OTHER: '其他' }
+const caseStatusLabels: Record<string, string> = { OPEN: '待处理', DEDUCTED: '已扣款', WAIVED: '已豁免' }
+const invoiceStatusLabels: Record<string, string> = { PENDING: '待开具', ISSUED: '已开具', REJECTED: '已拒绝' }
+
+const timed = computed(() => !!(props.order.startAt && props.order.endAt))
+const pendingSub = computed(() => subs.value.find(s => s.kind === 'RETURN' && s.status === 'PENDING_REVIEW'))
+const canSelfCheckout = computed(() => !props.admin && timed.value && props.order.status === 'APPROVED' && capPickup.value.selfCheckout
+  && !!props.order.startAt && new Date(props.order.startAt).getTime() <= Date.now())
+const canSelfReturn = computed(() => !props.admin && timed.value && props.order.status === 'RENTING' && capReturn.value.selfReturn && !pendingSub.value)
+const canReview = computed(() => props.admin && !!pendingSub.value && (!props.branch || props.branch === props.order.returnStoreId))
+const canCase = computed(() => props.admin && ['RETURNED', 'SETTLED'].includes(props.order.status) && (!props.branch || props.branch === props.order.returnStoreId))
+
+async function load() {
+  try {
+    const base = props.admin ? '/admin' : ''
+    const [inv, cs, ss] = await Promise.all([
+      request<Invoice[]>(`${base}/orders/${props.order.id}/invoices`),
+      request<AfterRental[]>(`${base}/orders/${props.order.id}/after-rental-cases`),
+      request<SelfSub[]>(`/orders/${props.order.id}/self-handovers`),
+    ])
+    invoices.value = inv
+    cases.value = cs
+    subs.value = ss
+    if (timed.value) {
+      capPickup.value = await request<Cap>(`/stores/${props.order.pickupStoreId}/self-service`).catch(() => ({ selfCheckout: false, selfReturn: false }))
+      capReturn.value = await request<Cap>(`/stores/${props.order.returnStoreId}/self-service`).catch(() => ({ selfCheckout: false, selfReturn: false }))
+      if (props.admin) {
+        const pending = await request<SelfSub[]>(`/admin/self-returns?status=PENDING_REVIEW`)
+        const mine = pending.filter(s => s.kind === 'RETURN')
+        if (mine.length) subs.value = [...subs.value.filter(s => !mine.some(m => m.id === s.id)), ...mine]
+      }
+    }
+  } catch (e) { error.value = orderError(e) }
+}
+watch(() => [props.order.id, props.order.orderVersion, props.order.status], () => { error.value = ''; void load() }, { immediate: true })
+
+async function openContract(version?: number) {
+  error.value = ''
+  try {
+    const res = await fetch(`/api/v1/orders/${props.order.id}/contract${version ? '?version=' + version : ''}`, {
+      headers: { Authorization: 'Bearer ' + sessionToken() },
+    })
+    if (!res.ok) throw new Error('合同生成失败')
+    const html = await res.text()
+    const w = window.open('', '_blank')
+    if (w) { w.document.write(html); w.document.close() }
+  } catch (e) { error.value = e instanceof Error ? e.message : '合同生成失败' }
+}
+
+async function applyInvoice() {
+  if (busy.value) return
+  busy.value = true; error.value = ''
+  try {
+    await request(`/orders/${props.order.id}/invoices`, { method: 'POST', body: JSON.stringify({ title: invoiceTitle.value, taxNo: invoiceTax.value }) })
+    invoiceTitle.value = ''; invoiceTax.value = ''
+    emit('changed'); await load()
+  } catch (e) { error.value = orderError(e) } finally { busy.value = false }
+}
+async function decideInvoice(id: number, decision: 'ISSUE' | 'REJECT') {
+  if (busy.value) return
+  busy.value = true; error.value = ''
+  try {
+    await request(`/admin/orders/${props.order.id}/invoices/${id}/decision`, { method: 'POST', body: JSON.stringify({ decision, reason: adminReason.value }) })
+    adminReason.value = ''
+    emit('changed'); await load()
+  } catch (e) { error.value = orderError(e) } finally { busy.value = false }
+}
+async function openCase() {
+  if (busy.value) return
+  busy.value = true; error.value = ''
+  try {
+    await request(`/admin/orders/${props.order.id}/after-rental-cases`, { method: 'POST', body: JSON.stringify({
+      type: caseType.value, amount: caseAmount.value ?? 0, reason: caseReason.value, evidenceFileId: caseEvidence.value || null,
+    }) })
+    caseAmount.value = undefined; caseReason.value = ''; caseEvidence.value = undefined
+    emit('changed'); await load()
+  } catch (e) { error.value = orderError(e) } finally { busy.value = false }
+}
+async function decideCase(id: number, decision: 'DEDUCT' | 'WAIVE') {
+  if (busy.value) return
+  busy.value = true; error.value = ''
+  try {
+    await request(`/admin/orders/${props.order.id}/after-rental-cases/${id}/decision`, { method: 'POST', body: JSON.stringify({ decision, reason: adminReason.value }) })
+    adminReason.value = ''
+    emit('changed'); await load()
+  } catch (e) { error.value = orderError(e) } finally { busy.value = false }
+}
+
+async function pickPhoto(e: Event) {
+  const files = Array.from((e.target as HTMLInputElement).files ?? [])
+  if (!files.length) return
+  photoBusy.value = true; photoError.value = ''
+  try {
+    for (const file of files) {
+      const { id } = await uploadImage(file, 'HANDOVER')
+      photoIds.value.push(id)
+    }
+  } catch (err) { photoError.value = err instanceof Error ? err.message : '照片上传失败' }
+  finally { photoBusy.value = false; (e.target as HTMLInputElement).value = '' }
+}
+
+async function submitSelf(kind: 'CHECKOUT' | 'RETURN') {
+  if (busy.value) return
+  busy.value = true; error.value = ''
+  try {
+    await request(`/orders/${props.order.id}/${kind === 'CHECKOUT' ? 'self-checkout' : 'self-return'}`, {
+      method: 'POST', headers: { 'Idempotency-Key': crypto.randomUUID() },
+      body: JSON.stringify({ mileageKm: Number(mileageKm.value), energyLevel: energyLevel.value || undefined,
+        condition: condition.value, parkingSpot: parkingSpot.value || undefined, photoIds: photoIds.value }),
+    })
+    mileageKm.value = undefined; energyLevel.value = ''; condition.value = ''; parkingSpot.value = ''; photoIds.value = []
+    emit('changed'); await load()
+  } catch (e) { error.value = orderError(e) } finally { busy.value = false }
+}
+async function decideSelf(submissionId: number, decision: 'APPROVE' | 'REJECT', maintenance = false) {
+  if (busy.value) return
+  busy.value = true; error.value = ''
+  try {
+    await request(`/admin/orders/${props.order.id}/self-returns/${submissionId}/decision`, {
+      method: 'POST', headers: { 'Idempotency-Key': crypto.randomUUID() },
+      body: JSON.stringify({ decision, reason: adminReason.value, maintenance }),
+    })
+    adminReason.value = ''
+    emit('changed'); await load()
+  } catch (e) { error.value = orderError(e) } finally { busy.value = false }
+}
+</script>
+
+<template>
+  <section class="panel after-sales">
+    <h3>单据与自助服务</h3>
+    <p v-if="error" class="error" role="alert">{{ error }}</p>
+
+    <div class="row-actions">
+      <button type="button" class="soft" @click="openContract()">查看 / 打印当前租赁单</button>
+      <button type="button" class="soft" @click="openContract(1)">初始版本租赁单</button>
+      <span class="sub">浏览器打印可另存为 PDF；历史版本按当时报价快照出具。</span>
+    </div>
+
+    <!-- 自助交接：用户提交 -->
+    <div v-if="canSelfCheckout || canSelfReturn" class="block">
+      <h4>{{ canSelfCheckout ? '自助取车（模拟解锁）' : '自助还车（提交后待门店复核）' }}</h4>
+      <p v-if="canSelfReturn" class="sub">提交照片不会立即释放车辆，门店复核通过后才生成归还凭证并按提交时刻计费。</p>
+      <div class="cols">
+        <label>里程表读数（km）<input v-model.number="mileageKm" type="number" min="0" :disabled="busy" required></label>
+        <label>油量 / 电量<input v-model="energyLevel" maxlength="4" placeholder="如 65%" :disabled="busy"></label>
+        <label v-if="canSelfCheckout">停车位置<input v-model="parkingSpot" maxlength="80" placeholder="如 B1-A12" :disabled="busy"></label>
+        <label>车况 / 异常说明<input v-model="condition" maxlength="500" :disabled="busy" required></label>
+      </div>
+      <label>外观与仪表照片（PNG/JPEG，≤5MiB）
+        <input type="file" accept="image/jpeg,image/png" multiple :disabled="busy || photoBusy" @change="pickPhoto">
+      </label>
+      <p class="sub">已上传 {{ photoIds.length }} 张</p>
+      <p v-if="photoError" class="error">{{ photoError }}</p>
+      <button type="button" class="go" :disabled="busy || photoBusy || !photoIds.length || !condition.trim() || mileageKm == null"
+        @click="submitSelf(canSelfCheckout ? 'CHECKOUT' : 'RETURN')">
+        {{ canSelfCheckout ? '确认模拟解锁并出车' : '提交自助还车资料' }}
+      </button>
+      <p class="sub">演示环境不会联系真实车锁；资料无效或状态不符时不会出车。</p>
+    </div>
+
+    <!-- 自助交接：待复核 -->
+    <div v-if="pendingSub" class="block">
+      <h4>待复核自助还车 · #{{ pendingSub.id }}</h4>
+      <p>提交时刻 {{ pendingSub.submittedAt.slice(0,16).replace('T',' ') }}　里程 {{ pendingSub.mileageKm }} km　{{ pendingSub.energyLevel || '' }}　{{ pendingSub.conditionNote }}</p>
+      <template v-if="canReview">
+        <label>复核意见 / 退回原因
+          <input v-model="adminReason" maxlength="300" :disabled="busy" placeholder="退回时必填；转维保时填写维修依据">
+        </label>
+        <div class="row-actions">
+          <button type="button" class="danger" :disabled="busy || !adminReason.trim()" @click="decideSelf(pendingSub.id, 'REJECT')">退回补件</button>
+          <button type="button" class="soft" :disabled="busy" @click="decideSelf(pendingSub.id, 'APPROVE', true)">通过并转维保</button>
+          <button type="button" class="go" :disabled="busy" @click="decideSelf(pendingSub.id, 'APPROVE', false)">通过并计费</button>
+        </div>
+      </template>
+      <p v-else class="sub">等待门店复核，期间车辆仍由本单占用，暂停续租与重复还车。</p>
+    </div>
+    <p v-if="subs.length" class="sub">自助记录：<template v-for="s in subs" :key="s.id"> #{{ s.id }} {{ kindLabels[s.kind] }} · {{ statusLabels[s.status] || s.status }}<template v-if="s.rejectReason">（{{ s.rejectReason }}）</template>　</template></p>
+
+    <!-- 发票 -->
+    <div v-if="!admin && order.status === 'SETTLED'" class="block">
+      <h4>申请电子发票（模拟）</h4>
+      <div class="cols">
+        <label>发票抬头<input v-model="invoiceTitle" maxlength="80" :disabled="busy" placeholder="个人或单位名称"></label>
+        <label>税号（选填）<input v-model="invoiceTax" maxlength="40" :disabled="busy"></label>
+      </div>
+      <button type="button" class="soft" :disabled="busy || !invoiceTitle.trim()" @click="applyInvoice">提交开票申请</button>
+    </div>
+    <p v-for="i in invoices" :key="i.id" class="sub">
+      发票 #{{ i.id }} · {{ i.title }} · {{ money(i.amount) }} · {{ invoiceStatusLabels[i.status] || i.status }}<template v-if="i.reason">（{{ i.reason }}）</template>
+    </p>
+    <template v-if="admin">
+      <template v-for="i in invoices" :key="'d' + i.id">
+        <div v-if="i.status === 'PENDING'" class="row-actions">
+          <span class="sub">发票 #{{ i.id }} 待处理</span>
+          <button type="button" class="danger" :disabled="busy || !adminReason.trim()" @click="decideInvoice(i.id, 'REJECT')">拒绝</button>
+          <button type="button" class="go" :disabled="busy" @click="decideInvoice(i.id, 'ISSUE')">标记已开具</button>
+        </div>
+      </template>
+    </template>
+
+    <!-- 租后事项 -->
+    <div v-if="cases.length || canCase" class="block">
+      <h4>租后事项（车损 / 违章）</h4>
+      <div v-for="c in cases" :key="c.id" class="case-line">
+        <p><strong>#{{ c.id }} {{ caseTypeLabels[c.type] || c.type }}</strong> · {{ caseStatusLabels[c.status] || c.status }} · {{ money(c.amount) }} · {{ c.reason }}
+          <span class="sub">（经办人编号 {{ c.id ? '见记录' : '' }}<template v-if="c.evidenceFileId"> · 证据文件 {{ c.evidenceFileId }}</template>）</span></p>
+        <div v-if="admin && c.status === 'OPEN'" class="row-actions">
+          <input v-model="adminReason" maxlength="300" :disabled="busy" placeholder="处理备注（选填）">
+          <button type="button" class="danger" :disabled="busy" @click="decideCase(c.id, 'WAIVE')">豁免</button>
+          <button type="button" class="go" :disabled="busy" @click="decideCase(c.id, 'DEDUCT')">确认模拟扣款</button>
+        </div>
+      </div>
+      <template v-if="canCase">
+        <div class="cols">
+          <label>类型
+            <select v-model="caseType" :disabled="busy">
+              <option value="DAMAGE">车损</option><option value="VIOLATION">违章</option><option value="OTHER">其他</option>
+            </select>
+          </label>
+          <label>模拟扣款金额<input v-model.number="caseAmount" type="number" min="0" step="0.01" :disabled="busy"></label>
+          <label>证据文件编号（选填）<input v-model.number="caseEvidence" type="number" min="1" :disabled="busy"></label>
+        </div>
+        <label>原因<textarea v-model="caseReason" rows="2" maxlength="300" :disabled="busy" placeholder="如：右后门划痕；违章 1 次 200 元"></textarea></label>
+        <button type="button" class="soft" :disabled="busy || !caseReason.trim()" @click="openCase">登记租后事项</button>
+        <p class="sub">租后扣款单独记账，保留原因、证据编号与经办人；无异常时押金已在结算时按约全额释放。</p>
+      </template>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.after-sales { margin-top: 14px; }
+.after-sales h4 { margin: 10px 0 6px; }
+.row-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+.block { border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; display: grid; gap: 8px; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
+.sub { color: var(--muted); font-size: 13px; }
+.case-line p { margin: 0 0 4px; }
+</style>

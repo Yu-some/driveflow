@@ -279,6 +279,11 @@ public class OrderChanges {
 
     private Proposal extendProposal(Row row, Target t, Instant now) {
         if (row.status() != OrderStatus.RENTING) throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
+        if (db.sql("""
+                SELECT 1 FROM self_handover WHERE order_id=? AND kind='RETURN' AND status='PENDING_REVIEW' LIMIT 1
+                """).param(row.id()).query(Long.class).optional().isPresent()) {
+            throw new ResponseStatusException(CONFLICT, "SELF_RETURN_PENDING");
+        }
         if (!now.isBefore(row.endAt())) throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
         if (t == null || t.endAt() == null) throw new ResponseStatusException(BAD_REQUEST, "INVALID_TIME_RANGE");
         if ((t.startAt() != null && !t.startAt().toInstant().equals(row.startAt()))

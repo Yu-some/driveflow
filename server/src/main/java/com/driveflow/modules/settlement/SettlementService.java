@@ -58,12 +58,16 @@ public class SettlementService {
             BigDecimal original = db.sql("""
                     SELECT COALESCE(quote_snapshot->>'$.relocationFee',0) FROM rental_order WHERE id=?
                     """).param(id).query(BigDecimal.class).single();
+            BigDecimal receivable = paid;
+            BigDecimal netPaid = payments.hasEntries(id) ? payments.netPaid(id) : paid;
+            BigDecimal balance = receivable.subtract(netPaid).setScale(2, RoundingMode.HALF_UP);
             String receiptNo = receiptNo(id);
             db.sql("""
-                    INSERT INTO settlement(order_id, receipt_no, paid_amount, paid_at, operator_id, relocation_fee, fee_adjustment)
-                    VALUES (?,?,?,?,?,?,?)
+                    INSERT INTO settlement(order_id, receipt_no, paid_amount, paid_at, operator_id, relocation_fee, fee_adjustment,
+                                           receivable_amount, net_paid_amount, balance_amount)
+                    VALUES (?,?,?,?,?,?,?,?,?,?)
                     """).params(id, receiptNo, paid, Timestamp.from(clock.instant()), actorId,
-                    row.relocationFee(), row.relocationFee().subtract(original)).update();
+                    row.relocationFee(), row.relocationFee().subtract(original), receivable, netPaid, balance).update();
             orders.fulfill(id, actor, OrderStatus.SETTLED, null,
                     Map.of("orderNo", row.orderNo(), "receiptNo", receiptNo));
             payments.releaseOnSettled(row, actorId);

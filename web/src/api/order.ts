@@ -94,6 +94,11 @@ export function orderError(error: unknown) {
     ONLY_TIMED_ORDER: '改单、续租与换车仅适用于时分预约订单。',
     INVALID_TARGET: '目标行程或车辆不合法，请检查输入。',
     VEHICLE_DOWNGRADE: '替代车辆不得低于原车日租价。',
+    SELF_CHECKOUT_UNSUPPORTED: '该取车门店未开通自助取车，请走人工办理。',
+    SELF_RETURN_UNSUPPORTED: '该还车门店未开通自助还车，请走人工办理。',
+    SELF_RETURN_PENDING: '已有待复核的自助还车申请，或还车复核期间暂停续租。',
+    INVALID_ENERGY_LEVEL: '油量/电量请填写 0 至 100 的数字或百分比。',
+    INVALID_SELF_HANDOVER: '请填写里程、车况并上传至少一张凭证照片。',
     INVALID_REASON: '请填写 1 至 300 字的原因。',
     PRICING_UNAVAILABLE: '门店尚未发布计价规则。',
   }
