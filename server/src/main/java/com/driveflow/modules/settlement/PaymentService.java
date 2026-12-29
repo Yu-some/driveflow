@@ -1,5 +1,6 @@
 package com.driveflow.modules.settlement;
 
+import com.driveflow.modules.message.OrderNotifications;
 import com.driveflow.modules.order.OrderData.Row;
 import com.driveflow.modules.order.OrderService;
 import com.driveflow.modules.order.OrderStatus;
@@ -9,6 +10,7 @@ import com.driveflow.modules.settlement.PaymentData.Ledger;
 import com.driveflow.modules.settlement.PaymentData.Pay;
 import com.driveflow.modules.user.entity.Account.UserView;
 import com.driveflow.modules.user.license.DriverLicenseService;
+import com.driveflow.modules.trace.OrderEvents;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -46,14 +48,18 @@ public class PaymentService {
     private final JdbcClient db;
     private final ObjectMapper json;
     private final Clock clock;
+    private final OrderEvents events;
+    private final OrderNotifications messages;
 
     public PaymentService(OrderService orders, DriverLicenseService licenses, JdbcClient db,
-                          ObjectMapper json, Clock clock) {
+                          ObjectMapper json, Clock clock, OrderEvents events, OrderNotifications messages) {
         this.orders = orders;
         this.licenses = licenses;
         this.db = db;
         this.json = json;
         this.clock = clock;
+        this.events = events;
+        this.messages = messages;
     }
 
     /** 收银台视图：本人、当前有权履约的门店或总部可读。 */
@@ -77,9 +83,15 @@ public class PaymentService {
                 if (succeeded(key(id, "INITIAL"))) return aggregate(row);
                 if (netPaid(id).compareTo(BigDecimal.ZERO) > 0)
                     throw new ResponseStatusException(CONFLICT, "ALREADY_PAID");
-                record(id, key(id, "INITIAL"), "PAY", initialAmount(row), fail, null, null, null,
+                BigDecimal amount = initialAmount(row);
+                record(id, key(id, "INITIAL"), "PAY", amount, fail, null, null, null,
                         fail ? "模拟支付失败" : null, operator);
-                if (!fail) freezeDeposit(row, operator);
+                if (!fail) {
+                    freezeDeposit(row, operator);
+                    notifyChange(row.id(), row.userId(), row.status().name(), operator, actor.role(),
+                            "PAYMENT_SUCCESS", "订单 " + row.orderNo() + " 首付款 ¥" + money(amount)
+                                    + " 已支付成功，押金已按规则冻结或免押。");
+                }
             }
             case BALANCE -> {
                 if (row.status() != OrderStatus.RETURNED && row.status() != OrderStatus.RENTING)
@@ -91,6 +103,8 @@ public class PaymentService {
                     throw new ResponseStatusException(BAD_REQUEST, "NOTHING_DUE");
                 record(id, balanceKey, "SUPPLEMENT", due, fail, null, null, null,
                         fail ? "模拟补款失败" : null, operator);
+                if (!fail) notifyChange(row.id(), row.userId(), row.status().name(), operator, actor.role(),
+                        "PAYMENT_SUCCESS", "订单 " + row.orderNo() + " 补款 ¥" + money(due) + " 已支付成功。");
             }
             default -> throw new ResponseStatusException(BAD_REQUEST, "INVALID_KIND");
         }
@@ -101,9 +115,12 @@ public class PaymentService {
     @Transactional
     public Ledger retry(UserView actor, long id, long entryId) {
         Row row = orders.requireVisible(id, actor, true);
-        String kind = db.sql("SELECT kind FROM payment_entry WHERE id=? AND order_id=?")
-                .params(entryId, id).query(String.class).optional()
+        var entry = db.sql("SELECT kind,amount FROM payment_entry WHERE id=? AND order_id=?")
+                .params(entryId, id).query((rs, n) -> new Object[]{rs.getString("kind"), rs.getBigDecimal("amount")})
+                .optional()
                 .orElseThrow(() -> new ResponseStatusException(BAD_REQUEST, "INVALID_ENTRY"));
+        String kind = (String) entry[0];
+        BigDecimal amount = (BigDecimal) entry[1];
         if (!"REFUND".equals(kind) && !"RELEASE".equals(kind))
             throw new ResponseStatusException(BAD_REQUEST, "NOT_RETRYABLE");
         int updated = db.sql("""
@@ -111,6 +128,11 @@ public class PaymentService {
                  WHERE id=? AND order_id=? AND status='FAILED'
                 """).params(entryId, id).update();
         if (updated == 0) throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
+        long actorId = Long.parseLong(actor.id());
+        if ("REFUND".equals(kind)) notifyChange(id, row.userId(), row.status().name(), actorId, actor.role(),
+                "REFUND_SUCCESS", "订单 " + row.orderNo() + " 退款 ¥" + money(amount) + " 重试成功，已按模拟渠道退回。");
+        else notifyChange(id, row.userId(), row.status().name(), actorId, actor.role(), "DEPOSIT_RELEASED",
+                "订单 " + row.orderNo() + " 押金解冻 ¥" + money(amount) + " 重试成功。");
         return aggregate(row);
     }
 
@@ -120,11 +142,17 @@ public class PaymentService {
      */
     @Transactional
     public void refundOnClosed(long orderId, Long operatorId) {
-        Long owner = db.sql("SELECT user_id FROM rental_order WHERE id=?")
-                .param(orderId).query(Long.class).optional()
+        var info = db.sql("SELECT user_id,order_no,status FROM rental_order WHERE id=? FOR UPDATE")
+                .param(orderId).query((rs, n) -> new Object[]{rs.getLong("user_id"), rs.getString("order_no"),
+                        rs.getString("status")}).optional()
                 .orElseThrow(() -> new ResponseStatusException(BAD_REQUEST, "INVALID_ORDER"));
+        long owner = (Long) info[0];
+        String orderNo = (String) info[1];
+        String status = (String) info[2];
         long operator = operatorId == null ? owner : operatorId;
         BigDecimal net = netPaid(orderId);
+        boolean hadRefund = succeeded(key(orderId, "REFUND"));
+        BigDecimal frozenBefore = frozenDeposit(orderId);
         if (net.compareTo(BigDecimal.ZERO) > 0) {
             Long source = db.sql("""
                     SELECT id FROM payment_entry WHERE order_id=? AND status='SUCCESS'
@@ -133,6 +161,14 @@ public class PaymentService {
             record(orderId, key(orderId, "REFUND"), "REFUND", net, false, source, null, null, null, operator);
         }
         releaseDeposit(orderId, operator);
+        boolean refunded = net.compareTo(BigDecimal.ZERO) > 0 && !hadRefund;
+        boolean released = frozenBefore.compareTo(BigDecimal.ZERO) > 0;
+        if (refunded || released) {
+            StringBuilder text = new StringBuilder("订单 " + orderNo + " 已关闭：");
+            if (refunded) text.append("模拟退款 ¥").append(money(net)).append(" 已按原支付渠道退回。");
+            if (released) text.append("冻结押金 ¥").append(money(frozenBefore)).append(" 已办理解冻。");
+            notifyChange(orderId, owner, status, null, "SYSTEM", "REFUND_SUCCESS", text.toString());
+        }
     }
 
     /** 差额结清后由结算入口调用：解冻全部成功冻结的押金。 */
@@ -312,6 +348,14 @@ public class PaymentService {
 
     private static String key(long orderId, String stage) {
         return orderId + ":" + stage;
+    }
+
+    /** 付款/退款/解冻成功时在付款事务内登记一条系统事件和本人站内信。 */
+    private void notifyChange(long orderId, long userId, String status, Long actorId, String role,
+                              String action, String content) {
+        long event = events.append(orderId, action, status, status, actorId, role, null,
+                "{\"notice\":\"" + action + "\"}");
+        messages.write(userId, event, content);
     }
 
     private static String money(BigDecimal value) {

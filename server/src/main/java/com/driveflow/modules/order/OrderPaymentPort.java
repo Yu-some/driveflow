@@ -1,5 +1,7 @@
 package com.driveflow.modules.order;
 
+import com.driveflow.modules.message.OrderNotifications;
+import com.driveflow.modules.trace.OrderEvents;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 
@@ -19,10 +21,14 @@ public class OrderPaymentPort {
 
     private final JdbcClient db;
     private final Clock clock;
+    private final OrderEvents events;
+    private final OrderNotifications messages;
 
-    public OrderPaymentPort(JdbcClient db, Clock clock) {
+    public OrderPaymentPort(JdbcClient db, Clock clock, OrderEvents events, OrderNotifications messages) {
         this.db = db;
         this.clock = clock;
+        this.events = events;
+        this.messages = messages;
     }
 
     public boolean available() {
@@ -57,6 +63,7 @@ public class OrderPaymentPort {
     public void refundOnClosed(long orderId, long operatorId) {
         if (!available()) return;
         BigDecimal net = netPaid(orderId);
+        boolean refunded = false;
         if (net.signum() > 0) {
             Long source = db.sql("""
                     SELECT id FROM payment_entry WHERE order_id=? AND status='SUCCESS'
@@ -64,6 +71,7 @@ public class OrderPaymentPort {
                     """).param(orderId).query(Long.class).optional().orElse(null);
             if (!keyExists(orderId + ":REFUND")) {
                 insert(orderId, orderId + ":REFUND", "REFUND", net, source, null, null, operatorId);
+                refunded = true;
             }
         }
         var frozen = db.sql("""
@@ -71,12 +79,32 @@ public class OrderPaymentPort {
                  WHERE order_id=? AND kind='FREEZE' AND status='SUCCESS'
                 """).param(orderId).query((rs, n) -> new Object[]{rs.getLong("id"), rs.getString("deposit_type"),
                 rs.getBigDecimal("amount")}).list();
+        BigDecimal releasedAmount = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
         for (Object[] entry : frozen) {
             String type = (String) entry[1];
             String key = orderId + ":RELEASE:" + type;
             if (keyExists(key)) continue;
             insert(orderId, key, "RELEASE", (BigDecimal) entry[2], (Long) entry[0], type, null, operatorId);
+            releasedAmount = releasedAmount.add((BigDecimal) entry[2]);
         }
+        boolean released = releasedAmount.signum() > 0;
+        if (refunded || released) {
+            var info = db.sql("SELECT user_id,order_no,status FROM rental_order WHERE id=?")
+                    .param(orderId).query((rs, n) -> new Object[]{rs.getLong("user_id"), rs.getString("order_no"),
+                            rs.getString("status")}).optional().orElse(null);
+            if (info != null) {
+                StringBuilder text = new StringBuilder("订单 " + info[1] + " 已关闭：");
+                if (refunded) text.append("模拟退款 ¥").append(net.toPlainString()).append(" 已按原支付渠道退回。");
+                if (released) text.append("冻结押金 ¥").append(releasedAmount.toPlainString()).append(" 已办理解冻。");
+                notifyChange(orderId, (Long) info[0], (String) info[2], operatorId, "REFUND_SUCCESS", text.toString());
+            }
+        }
+    }
+
+    private void notifyChange(long orderId, long userId, String status, long actorId, String action, String content) {
+        long event = events.append(orderId, action, status, status, actorId, "SYSTEM", null,
+                "{\"notice\":\"" + action + "\"}");
+        messages.write(userId, event, content);
     }
 
     /** 改单/续租生效的差额：已支付过才同时记一笔补款或退款；未支付只更新订单应付额。 */

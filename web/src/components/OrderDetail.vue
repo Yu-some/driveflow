@@ -35,7 +35,9 @@ const actions: Record<string,string> = { RETURN_APPLY:'提交还车预约', RETU
   EXTEND_SUBMIT:'提交续租申请', EXTEND:'续租生效', EXTEND_REJECT:'续租被拒绝',
   SWAP_PROPOSE:'门店提出换车', SWAP:'换车确认生效',
   SELF_CHECKOUT:'自助取车', SELF_RETURN_SUBMIT:'提交自助还车',
-  SELF_RETURN_APPROVE:'自助还车复核通过', SELF_RETURN_REJECT:'自助还车退回补件' }
+  SELF_RETURN_APPROVE:'自助还车复核通过', SELF_RETURN_REJECT:'自助还车退回补件',
+  PAYMENT_SUCCESS:'付款成功', REFUND_SUCCESS:'退款 / 押金处理', DEPOSIT_RELEASED:'押金解冻',
+  REMINDER_DUE_SOON:'到期归还提醒', REMINDER_OVERDUE:'逾期归还提醒' }
 const props = defineProps<{ id: string, admin: boolean }>()
 const emit = defineEmits<{ updated: [], close: [] }>()
 const order = ref<Order>()
@@ -284,6 +286,9 @@ async function submit() {
               <time :datetime="e.createdAt">{{ dateTime(e.createdAt) }}</time></div>
             <p v-if="e.action === 'SUBMIT'">提交租车预约，租期 {{ isTimed ? dateTime(order.startAt!) + ' 至 ' + dateTime(order.endAt!) : order.startDate + ' 至 ' + order.endDate }}，原报价 {{ money(order.quote.total) }}</p>
             <p v-else-if="e.reason">{{ e.action === 'APPROVE' ? '审批意见' : '原因' }}　{{ e.reason }}</p>
+            <p v-else-if="e.action.startsWith('REMINDER_')">系统按当前约定归还时间与订单版本生成的站内提醒。</p>
+            <p v-else-if="e.action === 'PAYMENT_SUCCESS'">付款已成功登记，费用与押金明细见收银台。</p>
+            <p v-else-if="['REFUND_SUCCESS','DEPOSIT_RELEASED'].includes(e.action)">退款或押金处理已登记，明细见收银台。</p>
             <p v-else>订单状态更新为{{ statusLabel(e.afterStatus) }}</p>
           </li>
           <li v-if="nextAction" class="next">

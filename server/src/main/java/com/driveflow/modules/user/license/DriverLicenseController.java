@@ -9,6 +9,7 @@ import com.driveflow.modules.user.license.DriverLicenseData.Review;
 import com.driveflow.modules.user.license.DriverLicenseData.Status;
 import com.driveflow.modules.user.license.DriverLicenseData.SubmissionView;
 import com.driveflow.modules.user.license.DriverLicenseData.Submit;
+import com.driveflow.modules.user.license.DriverLicenseData.UserLicenseBrief;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -16,6 +17,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
+
+import java.util.List;
 
 @RestController
 @RequestMapping("/api/v1")
@@ -57,6 +60,11 @@ public class DriverLicenseController {
     @GetMapping("/admin/driver-license-submissions/{id}")
     public ApiResponse<SubmissionView> detail(@PathVariable long id) {
         return ApiResponse.ok(licenses.detail(id));
+    }
+
+    @GetMapping("/admin/driver-license-statuses")
+    public ApiResponse<List<UserLicenseBrief>> statuses(@RequestParam List<Long> userIds) {
+        return ApiResponse.ok(licenses.statuses(userIds.stream().limit(100).toList()));
     }
 
     @PostMapping("/admin/driver-license-submissions/{id}/decision")
