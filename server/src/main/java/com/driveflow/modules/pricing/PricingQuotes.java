@@ -2,13 +2,21 @@ package com.driveflow.modules.pricing;
 
 import com.driveflow.common.ApiResponse;
 import com.driveflow.modules.order.Availability;
+import com.driveflow.modules.pricing.BookingPricing.Quote;
+import com.driveflow.modules.user.entity.Account.UserView;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+
+import static org.springframework.http.HttpStatus.BAD_REQUEST;
 
 /**
  * B 自己的试算入口，支持选择保障方案。
@@ -17,24 +25,67 @@ import java.time.LocalDate;
 @RestController
 @RequestMapping("/api/v1/pricing")
 public class PricingQuotes {
+    /** 二选一：旧的自然日 startDate/endDate，或带偏移的 startAt/endAt（半小时边界）。 */
     public record Preview(@NotNull @Pattern(regexp = "[1-9][0-9]{0,17}") String vehicleId,
-                          @NotNull LocalDate startDate, @NotNull LocalDate endDate,
-                          Long pickupStoreId, Long returnStoreId, Long protectionPlanId) {}
+                          LocalDate startDate, LocalDate endDate,
+                          OffsetDateTime startAt, OffsetDateTime endAt,
+                          Long pickupStoreId, Long returnStoreId, Long protectionPlanId, String packageCode) {}
+
+    /**
+     * B 的改单/续租试算入口，供 A 的订单变更接口复用前先行验证。
+     * original 是订单保存的成交快照；MODIFY 传 newStartAt/newEndAt，EXTEND 传 originalEndAt/newEndAt。
+     */
+    public record ChangePreview(@NotNull @Pattern(regexp = "MODIFY|EXTEND") String kind,
+                                @NotNull @Valid BookingPricing.Quote original,
+                                @NotNull @Pattern(regexp = "[1-9][0-9]{0,17}") String vehicleId,
+                                OffsetDateTime originalEndAt,
+                                OffsetDateTime newStartAt, @NotNull OffsetDateTime newEndAt,
+                                Long returnStoreId, Long protectionPlanId) {}
 
     private final BookingPricing pricing;
+    private final PromotionPricing promotions;
     private final Availability availability;
 
-    public PricingQuotes(BookingPricing pricing, Availability availability) {
+    public PricingQuotes(BookingPricing pricing, PromotionPricing promotions, Availability availability) {
         this.pricing = pricing;
+        this.promotions = promotions;
         this.availability = availability;
     }
 
     @PostMapping("/quotes")
     @Transactional
-    public ApiResponse<BookingPricing.Quote> quote(@Valid @RequestBody Preview input) {
-        availability.validate(input.startDate(), input.endDate());
+    public ApiResponse<BookingPricing.Quote> quote(@AuthenticationPrincipal UserView actor,
+                                                   @Valid @RequestBody Preview input) {
         var vehicle = pricing.lockVehicle(Long.parseLong(input.vehicleId()));
-        return ApiResponse.ok(pricing.route(vehicle, input.startDate(), input.endDate(),
-                input.pickupStoreId(), input.returnStoreId(), input.protectionPlanId()).quote());
+        Long userId = actor == null ? null : Long.valueOf(actor.id());
+        boolean dated = input.startDate() != null || input.endDate() != null;
+        boolean timed = input.startAt() != null || input.endAt() != null;
+        if (dated == timed) throw new ResponseStatusException(BAD_REQUEST, "INVALID_DATES");
+        if (dated) {
+            availability.validate(input.startDate(), input.endDate());
+            Quote quote = pricing.route(vehicle, input.startDate(), input.endDate(),
+                    input.pickupStoreId(), input.returnStoreId(), input.protectionPlanId(), userId).quote();
+            return ApiResponse.ok(promotions.applyPackage(quote, input.packageCode()));
+        }
+        OffsetDateTime now = availability.localTime().atZone(ZoneId.of("Asia/Shanghai")).toOffsetDateTime();
+        if (input.startAt().isBefore(now)) throw new ResponseStatusException(BAD_REQUEST, "INVALID_DATES");
+        Quote quote = pricing.route(vehicle, input.startAt(), input.endAt(),
+                input.pickupStoreId(), input.returnStoreId(), input.protectionPlanId(), userId).quote();
+        return ApiResponse.ok(promotions.applyPackage(quote, input.packageCode()));
+    }
+
+    @PostMapping("/change-quotes")
+    @Transactional
+    public ApiResponse<BookingPricing.ChangeQuote> change(@AuthenticationPrincipal UserView actor,
+                                                          @Valid @RequestBody ChangePreview input) {
+        var vehicle = pricing.lockVehicle(Long.parseLong(input.vehicleId()));
+        Long userId = actor == null ? null : Long.valueOf(actor.id());
+        if ("MODIFY".equals(input.kind())) {
+            if (input.newStartAt() == null) throw new ResponseStatusException(BAD_REQUEST, "INVALID_DATES");
+            return ApiResponse.ok(pricing.modify(input.original(), vehicle, input.newStartAt(), input.newEndAt(),
+                    input.returnStoreId(), input.protectionPlanId(), userId));
+        }
+        if (input.originalEndAt() == null) throw new ResponseStatusException(BAD_REQUEST, "INVALID_DATES");
+        return ApiResponse.ok(pricing.extend(input.original(), vehicle, input.originalEndAt(), input.newEndAt()));
     }
 }

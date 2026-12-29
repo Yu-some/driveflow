@@ -5,6 +5,7 @@ import {
   type PlanVersion, type Rule, type Tier,
 } from '../../../api/pricing'
 import { vehicleError } from '../../../api/vehicle'
+import PromotionAdmin from '../../../components/PromotionAdmin.vue'
 
 const current = ref<Rule>()
 const weekendRate = ref(1.2)
@@ -208,6 +209,7 @@ async function retire(id: string) {
         <button class="go" :disabled="busy">发布方案版本</button>
       </form>
     </section>
+    <PromotionAdmin />
   </section>
 </template>
 

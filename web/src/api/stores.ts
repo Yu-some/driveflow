@@ -10,6 +10,28 @@ export interface Store {
   openHour: number
   closeHour: number
   capacities: number[]
+  latitude?: number | null
+  longitude?: number | null
+  category?: 'CITY' | 'AIRPORT' | 'RAILWAY'
+  selfPickup?: boolean
+  selfReturn?: boolean
+  directions?: string | null
+}
+export const storeCategories = [['CITY', '城市门店'], ['AIRPORT', '机场店'], ['RAILWAY', '高铁站店']] as const
+export const storeCategoryLabel = (value?: string) =>
+  storeCategories.find(([code]) => code === value)?.[1] || '城市门店'
+export const hasCoords = (s: Store) => typeof s.latitude === 'number' && typeof s.longitude === 'number'
+export function distanceKm(lat1: number, lng1: number, lat2: number, lng2: number) {
+  const rad = Math.PI / 180
+  const a = Math.sin((lat2 - lat1) * rad / 2) ** 2
+    + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin((lng2 - lng1) * rad / 2) ** 2
+  return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+}
+/** 导航链接使用虚构网点坐标或名称搜索，不在服务端保存用户实时位置。 */
+export function navigationUrl(s: Store) {
+  return hasCoords(s)
+    ? `https://uri.amap.com/marker?position=${s.longitude},${s.latitude}&name=${encodeURIComponent(s.name)}`
+    : `https://uri.amap.com/search?keyword=${encodeURIComponent(s.city + s.name + s.address)}`
 }
 export interface Appointment {
   id: number

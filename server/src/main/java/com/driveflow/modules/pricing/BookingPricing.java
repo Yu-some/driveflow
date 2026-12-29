@@ -2,6 +2,7 @@ package com.driveflow.modules.pricing;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.driveflow.modules.user.license.DriverLicenseService;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -13,13 +14,16 @@ import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Clock;
 import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 
 import static org.springframework.http.HttpStatus.BAD_REQUEST;
@@ -46,6 +50,10 @@ public class BookingPricing {
                         Long pickupStoreId, Long returnStoreId, String relocationFee,
                         List<Item> items, String payable, String deposit,
                         Long protectionPlanId, String protectionPlan, String protectionTerms) {}
+    /** 改单或续租试算的对比明细。delta 为正表示补款，为负表示退款；续租时 next 是新增部分的增量报价。 */
+    public record ChangeLine(String code, String label, String before, String after, String delta) {}
+    public record ChangeQuote(String kind, String ruleVersion, String validUntil, Quote original, Quote next,
+                              String delta, String newTotal, List<ChangeLine> lines) {}
     public record Priced(long pricingId, Quote quote) {}
     public record Fees(BigDecimal localFee, BigDecimal remoteFee) {}
     private record Version(long id, int versionNo, BigDecimal weekendRate, String tiers, BigDecimal hourRate,
@@ -55,13 +63,23 @@ public class BookingPricing {
     private static final int DEFAULT_GRACE_MINUTES = 30;
     private static final int DEFAULT_PREP_MINUTES = 30;
     private static final BigDecimal DEFAULT_PREP_FEE = new BigDecimal("20.00");
+    /** T18/T19 押金口径：车辆押金 2,000 元（模拟免押可免），违章押金 500 元/单（不参与免押）。 */
+    public static final BigDecimal VEHICLE_DEPOSIT = new BigDecimal("2000.00");
+    public static final BigDecimal TRAFFIC_DEPOSIT = new BigDecimal("500.00");
+    private static final ZoneId BEIJING = ZoneId.of("Asia/Shanghai");
+    private static final long MAX_MINUTES = 90L * 24 * 60;
+    private static final long QUOTE_TTL_MINUTES = 15;
 
     private final JdbcClient db;
     private final ObjectMapper json;
+    private final Clock clock;
+    private final DriverLicenseService licenses;
 
-    public BookingPricing(JdbcClient db, ObjectMapper json) {
+    public BookingPricing(JdbcClient db, ObjectMapper json, Clock clock, DriverLicenseService licenses) {
         this.db = db;
         this.json = json;
+        this.clock = clock;
+        this.licenses = licenses;
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -98,6 +116,13 @@ public class BookingPricing {
     /** 带保障方案的试算入口，供 /pricing/quotes 与后续 A 的报价扩展使用。 */
     @Transactional(propagation = Propagation.MANDATORY)
     public Priced route(Vehicle vehicle, LocalDate start, LocalDate end, Long pickup, Long destination, Long planVersionId) {
+        return route(vehicle, start, end, pickup, destination, planVersionId, null);
+    }
+
+    /** 传入 userId 时按 C 的驾驶资格结果判断模拟免押；不传按非免押冻结 2,500 元。 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Priced route(Vehicle vehicle, LocalDate start, LocalDate end, Long pickup, Long destination,
+                        Long planVersionId, Long userId) {
         if (!"LISTED".equals(vehicle.status())) throw new ResponseStatusException(CONFLICT, "VEHICLE_UNAVAILABLE");
         long current = location(vehicle.id());
         if (pickup != null && current != pickup) throw new ResponseStatusException(CONFLICT, "VEHICLE_UNAVAILABLE");
@@ -105,25 +130,83 @@ public class BookingPricing {
         BigDecimal amount = fee(current, target);
         var version = latest(true);
         Plan plan = planVersionId == null ? null : plan(planVersionId);
-        return new Priced(version.id(), calculate(vehicle, start, end, rate(version), plan, current, target, amount));
+        Quote quote = calculate(vehicle, start, end, rate(version), plan, current, target, amount);
+        return new Priced(version.id(), applyDeposit(quote, userId, end));
     }
 
     /**
-     * T16/T19 时分订单试算入口：与自然日订单并存，互不影响。
-     * A 在时分下单时以 startAt/endAt 调用；旧自然日 route 继续走原算法和原指纹。
+     * 带取还时刻的试算入口（T16、T19）。startAt/endAt 可带任意偏移，内部统一换算为北京时间。
+     * 调用方仍需在同一事务内先锁车并按 A 的排期入口检查占用。
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Priced route(Vehicle vehicle, OffsetDateTime startAt, OffsetDateTime endAt, Long pickup, Long destination,
+                        Long planVersionId) {
+        return route(vehicle, startAt, endAt, pickup, destination, planVersionId, null);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Priced route(Vehicle vehicle, OffsetDateTime startAt, OffsetDateTime endAt, Long pickup, Long destination,
+                        Long planVersionId, Long userId) {
+        OffsetDateTime start = slot(startAt);
+        OffsetDateTime end = slot(endAt);
+        checkDuration(start, end);
+        if (!"LISTED".equals(vehicle.status())) throw new ResponseStatusException(CONFLICT, "VEHICLE_UNAVAILABLE");
+        long current = location(vehicle.id());
+        if (pickup != null && current != pickup) throw new ResponseStatusException(CONFLICT, "VEHICLE_UNAVAILABLE");
+        long from = pickup == null ? current : pickup;
+        long to = destination == null ? current : destination;
+        requireBusinessHours(from, start);
+        requireBusinessHours(to, end);
+        BigDecimal amount = fee(from, to);
+        var version = latest(true);
+        Plan plan = planVersionId == null ? null : plan(planVersionId);
+        Quote quote = calculateAt(vehicle, start, end, rate(version), plan, from, to, amount);
+        return new Priced(version.id(), applyDeposit(quote, userId, end.atZoneSameInstant(BEIJING).toLocalDate()));
+    }
+
+    /**
+     * A1 在最新 main 中已接入的时分试算入口名，保留给 OrderService/OrderController 调用。
+     * 实际算法与校验统一走 B 的 route(...OffsetDateTime...)，避免两套时分计价逐渐分叉。
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public Priced routeAt(Vehicle vehicle, OffsetDateTime startAt, OffsetDateTime endAt,
                           Long pickup, Long destination, Long planVersionId) {
-        if (!"LISTED".equals(vehicle.status())) throw new ResponseStatusException(CONFLICT, "VEHICLE_UNAVAILABLE");
-        long current = location(vehicle.id());
-        if (pickup != null && current != pickup) throw new ResponseStatusException(CONFLICT, "VEHICLE_UNAVAILABLE");
-        long target = destination == null ? current : destination;
-        BigDecimal amount = fee(current, target);
-        var version = latest(true);
-        Plan plan = planVersionId == null ? null : plan(planVersionId);
-        return new Priced(version.id(), calculateTimed(vehicle, startAt.toInstant(), endAt.toInstant(),
-                rate(version), plan, current, target, amount));
+        return routeAt(vehicle, startAt, endAt, pickup, destination, planVersionId, null);
+    }
+
+    /** 评审补充：真实订单入口传当前承租人 userId，routeAt 才能按 C 的模拟免押资格返回 500/2500 押金。 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Priced routeAt(Vehicle vehicle, OffsetDateTime startAt, OffsetDateTime endAt,
+                          Long pickup, Long destination, Long planVersionId, Long userId) {
+        return route(vehicle, startAt, endAt, pickup, destination, planVersionId, userId);
+    }
+
+    /**
+     * 评审并接入 A 的续租增量报价入口（对应 A 未合并分支 feat/3-rental-completion 的签名）。
+     * 从原约定归还时刻另起一段，沿用成交 pricing_id 与保障版本，不重复收整备费和原异地费；增量不追加押金。
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Priced routeRenewal(Vehicle vehicle, long pricingId, Long planVersionId,
+                               OffsetDateTime from, OffsetDateTime to) {
+        OffsetDateTime start = slot(from);
+        OffsetDateTime end = slot(to);
+        checkDuration(start, end);
+        Version version = db.sql("""
+                SELECT id,version_no,weekend_rate,tiers,hour_rate,overdue_hour_rate,grace_minutes,prep_minutes,prep_fee
+                FROM pricing_version WHERE id=? FOR SHARE
+                """).param(pricingId).query(Version.class).optional()
+                .orElseThrow(() -> new ResponseStatusException(CONFLICT, "PRICING_UNAVAILABLE"));
+        Plan plan = planVersionId == null ? null : planVersion(planVersionId);
+        Quote increment = calculateSegment(vehicle, start, end, rate(version), plan, 0, 0,
+                BigDecimal.ZERO.setScale(2), false, "EXTEND");
+        return new Priced(version.id(), increment);
+    }
+
+    /** 车辆列表按整段时分行程批量估价时使用；与确认页 quote 使用同一算法。 */
+    public String estimateAt(Vehicle vehicle, OffsetDateTime startAt, OffsetDateTime endAt, long pickup, long destination,
+                             BigDecimal relocation, RateCard card) {
+        return calculateAt(vehicle, startAt, endAt, card.rate(), card.basicPlan(), pickup, destination, relocation)
+                .total();
     }
 
     /** 车辆列表使用的批量估价，不锁车也不占位。 */
@@ -139,23 +222,6 @@ public class BookingPricing {
 
     public Offers offers() {
         return offers(rate(latest(false)));
-    }
-
-    /** 续租只对新增时段报价：沿用原订单的计价版本与保障方案，不重复收整备费与异地费。 */
-    @Transactional(propagation = Propagation.MANDATORY)
-    public Priced routeRenewal(Vehicle vehicle, long pricingId, Long planVersionId,
-                               OffsetDateTime from, OffsetDateTime to) {
-        Version version = db.sql("""
-                SELECT id,version_no,weekend_rate,tiers,hour_rate,overdue_hour_rate,grace_minutes,prep_minutes,prep_fee
-                FROM pricing_version WHERE id=? FOR SHARE
-                """).param(pricingId).query(Version.class).optional()
-                .orElseThrow(() -> new ResponseStatusException(CONFLICT, "PRICING_UNAVAILABLE"));
-        Plan plan = planVersionId == null ? null : db.sql("""
-                SELECT id,code,name,daily_fee,deductible,terms FROM protection_plan_version WHERE id=?
-                """).param(planVersionId).query(Plan.class).optional()
-                .orElseThrow(() -> new ResponseStatusException(BAD_REQUEST, "INVALID_PROTECTION_PLAN"));
-        return new Priced(version.id(), timed(vehicle, from.toInstant(), to.toInstant(), rate(version), plan,
-                0, 0, BigDecimal.ZERO.setScale(2), false));
     }
 
     public List<Plan> plans() {
@@ -178,6 +244,89 @@ public class BookingPricing {
                 WHERE id=? AND retired_at IS NULL
                 """).param(versionId).query(Plan.class).optional()
                 .orElseThrow(() -> new ResponseStatusException(BAD_REQUEST, "INVALID_PROTECTION_PLAN"));
+    }
+
+    /** 续租沿用的是成交时的方案版本，停用后仍可读取历史版本。 */
+    public Plan planVersion(long versionId) {
+        return db.sql("""
+                SELECT id,code,name,daily_fee,deductible,terms FROM protection_plan_version WHERE id=?
+                """).param(versionId).query(Plan.class).optional()
+                .orElseThrow(() -> new ResponseStatusException(BAD_REQUEST, "INVALID_PROTECTION_PLAN"));
+    }
+
+    /** D 结算使用的成交版本参数。 */
+    public Rate rateOf(String ruleVersion) {
+        try {
+            return rate(version(Integer.parseInt(ruleVersion)));
+        } catch (NumberFormatException e) {
+            throw new ResponseStatusException(BAD_REQUEST, "INVALID_RULE_VERSION");
+        }
+    }
+
+    /**
+     * 改单预览：保留取车店和车辆，按当前生效规则重算替代行程，原价取自已保存的成交快照。
+     * 实际审批仍由 A 在锁内复核版本、库存与差额后生效。
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public ChangeQuote modify(Quote original, Vehicle vehicle, OffsetDateTime newStartAt, OffsetDateTime newEndAt,
+                              Long newReturnStoreId, Long planVersionId) {
+        return modify(original, vehicle, newStartAt, newEndAt, newReturnStoreId, planVersionId, null);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public ChangeQuote modify(Quote original, Vehicle vehicle, OffsetDateTime newStartAt, OffsetDateTime newEndAt,
+                              Long newReturnStoreId, Long planVersionId, Long userId) {
+        if (original == null) throw new ResponseStatusException(BAD_REQUEST, "INVALID_ORIGINAL_QUOTE");
+        OffsetDateTime start = slot(newStartAt);
+        OffsetDateTime end = slot(newEndAt);
+        checkDuration(start, end);
+        if (!"LISTED".equals(vehicle.status())) throw new ResponseStatusException(CONFLICT, "VEHICLE_UNAVAILABLE");
+        long current = location(vehicle.id());
+        long from = original.pickupStoreId() == null ? current : original.pickupStoreId();
+        if (current != from) throw new ResponseStatusException(CONFLICT, "VEHICLE_UNAVAILABLE");
+        long to = newReturnStoreId == null ? (original.returnStoreId() == null ? from : original.returnStoreId())
+                : newReturnStoreId;
+        requireBusinessHours(from, start);
+        requireBusinessHours(to, end);
+        BigDecimal relocation = fee(from, to);
+        var version = latest(true);
+        // 修改行程保留所选方案；原方案已停用且未重新选择时拒绝，由用户重新确认。
+        Plan plan = planVersionId != null ? plan(planVersionId)
+                : original.protectionPlanId() == null ? null : plan(original.protectionPlanId());
+        Quote next = calculateSegment(vehicle, start, end, rate(version), plan, from, to, relocation, true, "RENT");
+        next = applyDeposit(next, userId, end.atZoneSameInstant(BEIJING).toLocalDate());
+        return result("MODIFY", String.valueOf(version.versionNo()), original, next, new BigDecimal(next.payable()),
+                new BigDecimal(next.payable()).subtract(new BigDecimal(original.payable())), next.items());
+    }
+
+    /**
+     * 续租预览：从原约定归还时刻另起一段，只对新增时段计租金与保障费，
+     * 沿用成交计价版本与保障版本，不重复收整备费和原异地费。
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public ChangeQuote extend(Quote original, Vehicle vehicle, OffsetDateTime originalEndAt, OffsetDateTime newEndAt) {
+        if (original == null) throw new ResponseStatusException(BAD_REQUEST, "INVALID_ORIGINAL_QUOTE");
+        if (!"LISTED".equals(vehicle.status())) throw new ResponseStatusException(CONFLICT, "VEHICLE_UNAVAILABLE");
+        OffsetDateTime fromTime = slot(originalEndAt);
+        OffsetDateTime toTime = slot(newEndAt);
+        if (!toTime.isAfter(fromTime)) throw new ResponseStatusException(BAD_REQUEST, "INVALID_DATES");
+        checkDuration(fromTime, toTime);
+        long pickup = original.pickupStoreId() == null ? original.returnStoreId() : original.pickupStoreId();
+        long destination = original.returnStoreId() == null ? pickup : original.returnStoreId();
+        requireBusinessHours(destination, toTime);
+        Rate rate;
+        try {
+            rate = rateOf(original.ruleVersion());
+        } catch (ResponseStatusException e) {
+            throw new ResponseStatusException(CONFLICT, "PRICING_UNAVAILABLE");
+        }
+        Plan plan = original.protectionPlanId() == null ? null : planVersion(original.protectionPlanId());
+        Quote increment = calculateSegment(vehicle, fromTime, toTime, rate, plan, pickup, destination,
+                BigDecimal.ZERO.setScale(2), false, "EXTEND");
+        BigDecimal delta = new BigDecimal(increment.payable());
+        BigDecimal newTotal = new BigDecimal(original.payable()).add(delta);
+        List<Item> after = mergedItems(original.items(), increment.items());
+        return result("EXTEND", original.ruleVersion(), original, increment, newTotal, delta, after);
     }
 
     public static BigDecimal defaultHourRate() {
@@ -286,6 +435,279 @@ public class BookingPricing {
                 plan == null ? null : plan.id(), plan == null ? null : plan.name(), plan == null ? null : plan.terms());
     }
 
+    /** 时分订单报价：完整 24 小时段按该段起点星期取日价，尾段按开始小时计并封顶该段日价。 */
+    static Quote calculateAt(Vehicle vehicle, OffsetDateTime startAt, OffsetDateTime endAt, Rate rate, Plan plan,
+                             long pickup, long destination, BigDecimal relocation) {
+        return calculateSegment(vehicle, startAt, endAt, rate, plan, pickup, destination, relocation, true, "RENT");
+    }
+
+    /**
+     * A1 原有测试与调用方使用的静态时分入口签名，保留兼容；
+     * 统一委托给 B 的分段算法，非法时长/非半小时边界按 A 约定返回 INVALID_TIME_RANGE。
+     */
+    static Quote calculateTimed(Vehicle vehicle, Instant start, Instant end, Rate rate, Plan plan,
+                                long pickup, long destination, BigDecimal relocation) {
+        if (start == null || end == null) throw new ResponseStatusException(BAD_REQUEST, "INVALID_TIME_RANGE");
+        long totalMinutes = Duration.between(start, end).toMinutes();
+        if (totalMinutes < 30 || totalMinutes > MAX_MINUTES || totalMinutes % 30 != 0
+                || start.getNano() != 0 || end.getNano() != 0
+                || start.getEpochSecond() % 1800 != 0 || end.getEpochSecond() % 1800 != 0) {
+            throw new ResponseStatusException(BAD_REQUEST, "INVALID_TIME_RANGE");
+        }
+        OffsetDateTime startAt = start.atZone(BEIJING).toOffsetDateTime();
+        OffsetDateTime endAt = end.atZone(BEIJING).toOffsetDateTime();
+        return calculateSegment(vehicle, startAt, endAt, rate, plan, pickup, destination, relocation, true, "RENT");
+    }
+
+    /**
+     * 时分/续租共用的分段算法。prep 为 true 时收一次整备费；续租段 prep=false 且 relocation=0。
+     * 折扣只作用于完整日租金，且各段独立按完整日数取长租档位。
+     */
+    private static Quote calculateSegment(Vehicle vehicle, OffsetDateTime startAt, OffsetDateTime endAt, Rate rate,
+                                          Plan plan, long pickup, long destination, BigDecimal relocation,
+                                          boolean prep, String kind) {
+        OffsetDateTime start = startAt.atZoneSameInstant(BEIJING).toOffsetDateTime();
+        OffsetDateTime end = endAt.atZoneSameInstant(BEIJING).toOffsetDateTime();
+        long totalMinutes = Duration.between(start, end).toMinutes();
+        int fullDays = (int) (totalMinutes / 1440);
+        long tailMinutes = totalMinutes % 1440;
+        BigDecimal weekday = vehicle.dailyPrice().setScale(2, RoundingMode.HALF_UP);
+        BigDecimal weekend = weekday.multiply(rate.weekendRate()).setScale(2, RoundingMode.HALF_UP);
+        List<String> amounts = new ArrayList<>();
+        int weekdayDays = 0;
+        int weekendDays = 0;
+        BigDecimal subtotal = BigDecimal.ZERO.setScale(2);
+        for (int i = 0; i < fullDays; i++) {
+            DayOfWeek day = start.plusDays(i).getDayOfWeek();
+            if (day == DayOfWeek.SATURDAY || day == DayOfWeek.SUNDAY) {
+                weekendDays++;
+                amounts.add(weekend.toPlainString());
+                subtotal = subtotal.add(weekend);
+            } else {
+                weekdayDays++;
+                amounts.add(weekday.toPlainString());
+                subtotal = subtotal.add(weekday);
+            }
+        }
+        Tier tier = Arrays.stream(rate.tiers()).filter(t -> t.minDays() <= fullDays)
+                .max(Comparator.comparingInt(Tier::minDays)).orElse(new Tier(0, BigDecimal.ONE));
+        BigDecimal rent = subtotal.multiply(tier.rate()).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal discount = subtotal.subtract(rent).setScale(2, RoundingMode.HALF_UP);
+
+        BigDecimal tailAmount = BigDecimal.ZERO.setScale(2);
+        int tailHours = 0;
+        boolean capped = false;
+        if (tailMinutes > 0) {
+            DayOfWeek tailDay = start.plusDays(fullDays).getDayOfWeek();
+            BigDecimal dayPrice = tailDay == DayOfWeek.SATURDAY || tailDay == DayOfWeek.SUNDAY ? weekend : weekday;
+            tailHours = (int) ((tailMinutes + 59) / 60);
+            BigDecimal raw = rate.hourRate().multiply(BigDecimal.valueOf(tailHours)).setScale(2, RoundingMode.HALF_UP);
+            capped = raw.compareTo(dayPrice) > 0;
+            tailAmount = capped ? dayPrice : raw;
+        }
+        int protectionDays = (int) ((totalMinutes + 1439) / 1440);
+        BigDecimal protection = plan == null ? BigDecimal.ZERO.setScale(2)
+                : plan.dailyFee().multiply(BigDecimal.valueOf(protectionDays)).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal prepFee = prep ? rate.prepFee().setScale(2, RoundingMode.HALF_UP) : BigDecimal.ZERO.setScale(2);
+        BigDecimal payable = rent.add(tailAmount).add(protection).add(prepFee).add(relocation)
+                .setScale(2, RoundingMode.HALF_UP);
+
+        List<Item> items = new ArrayList<>();
+        if (weekdayDays > 0) {
+            items.add(new Item("DAY_RENT", prep ? "工作日日租（每 24 小时）" : "续租工作日日租（每 24 小时）",
+                    String.valueOf(weekdayDays), weekday.toPlainString(),
+                    weekday.multiply(BigDecimal.valueOf(weekdayDays)).toPlainString()));
+        }
+        if (weekendDays > 0) {
+            items.add(new Item("WEEKEND_RENT", (prep ? "周末日租" : "续租周末日租")
+                    + "（系数 " + rate.weekendRate().toPlainString() + "）", String.valueOf(weekendDays),
+                    weekend.toPlainString(), weekend.multiply(BigDecimal.valueOf(weekendDays)).toPlainString()));
+        }
+        if (discount.signum() > 0) {
+            String fold = tier.rate().multiply(BigDecimal.TEN).stripTrailingZeros().toPlainString();
+            items.add(new Item("TIER_DISCOUNT", "长租优惠（满 " + tier.minDays() + " 天 " + fold + " 折）", "1",
+                    "-" + discount.toPlainString(), "-" + discount.toPlainString()));
+        }
+        if (tailMinutes > 0) {
+            if (capped) {
+                items.add(new Item("TAIL_HOURS", "尾段小时费（" + tailHours + " 小时 × "
+                        + rate.hourRate().toPlainString() + "，最高按该段日价 " + tailAmount.toPlainString() + "）",
+                        "1", tailAmount.toPlainString(), tailAmount.toPlainString()));
+            } else {
+                items.add(new Item("TAIL_HOURS", "尾段小时费（不足 24 小时按开始小时计）", String.valueOf(tailHours),
+                        rate.hourRate().toPlainString(), tailAmount.toPlainString()));
+            }
+        }
+        if (plan != null) {
+            items.add(new Item("PROTECTION", "保障 · " + plan.name(), String.valueOf(protectionDays),
+                    plan.dailyFee().toPlainString(), protection.toPlainString()));
+        }
+        if (prepFee.signum() > 0) {
+            items.add(new Item("PREP_FEE", "整备费（每单一次）", "1", prepFee.toPlainString(), prepFee.toPlainString()));
+        }
+        if (relocation.signum() > 0) {
+            items.add(new Item("RELOCATION", "异地还车费", "1", relocation.toPlainString(), relocation.toPlainString()));
+        }
+
+        String material = List.of(kind, vehicle.id(), start.toInstant().toString(), end.toInstant().toString(),
+                vehicle.dailyPrice().stripTrailingZeros().toPlainString(), rate.versionNo(), amounts,
+                tier.minDays(), tier.rate().stripTrailingZeros().toPlainString(), pickup, destination,
+                relocation.stripTrailingZeros().toPlainString(), prepFee.stripTrailingZeros().toPlainString(),
+                rate.hourRate().stripTrailingZeros().toPlainString(), rate.graceMinutes(), rate.prepMinutes(),
+                plan == null ? 0L : plan.id(), items, payable.stripTrailingZeros().toPlainString()).toString();
+        return new Quote(String.valueOf(rate.versionNo()), fingerprint(material), amounts, subtotal.toPlainString(),
+                discount.toPlainString(), payable.toPlainString(), vehicle.dailyPrice().toPlainString(),
+                tier.minDays(), tier.rate().toPlainString(), pickup, destination, relocation.toPlainString(),
+                items, payable.toPlainString(), null,
+                plan == null ? null : plan.id(), plan == null ? null : plan.name(), plan == null ? null : plan.terms());
+    }
+
+    /**
+     * 超时费：晚于约定归还时刻先扣一次宽限期，再按每开始一小时计费；每满一个 24 小时周期封顶一份成交基础日租。
+     * 由 D 在结算时按成交快照调用，B 不直接改订单或账单。
+     */
+    public static BigDecimal overdueFee(BigDecimal dailyPrice, Rate rate, Duration late) {
+        BigDecimal zero = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        if (late == null || late.isZero() || late.isNegative()) return zero;
+        long seconds = late.getSeconds() + (late.getNano() > 0 ? 1 : 0);
+        long chargeable = seconds - rate.graceMinutes() * 60L;
+        if (chargeable <= 0) return zero;
+        long hours = (chargeable + 3599) / 3600;
+        BigDecimal raw = rate.overdueHourRate().multiply(BigDecimal.valueOf(hours)).setScale(2, RoundingMode.HALF_UP);
+        long periods = (seconds + 86399) / 86400;
+        BigDecimal cap = dailyPrice.multiply(BigDecimal.valueOf(periods)).setScale(2, RoundingMode.HALF_UP);
+        return raw.min(cap).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    /** 按成交计价版本计算超时费，供 D 的还车结算直接调用。 */
+    public BigDecimal overdueFee(String ruleVersion, BigDecimal dailyPrice, OffsetDateTime agreedEnd,
+                                 OffsetDateTime actualReturn) {
+        return overdueFee(dailyPrice, rateOf(ruleVersion), Duration.between(agreedEnd, actualReturn));
+    }
+
+    /**
+     * T18/T19 押金：违章押金 500 元/单始终冻结；车辆押金 2,000 元仅在 C 的模拟免押资格生效时标记免押。
+     * 报价的 deposit 返回本次应冻结的押金合计（未免押 2,500.00，免押 500.00），押金单列不计入应付。
+     * 是否免押按租期结束日仍在有效期内判断，资格变化会同步改变报价指纹。
+     */
+    public Quote applyDeposit(Quote quote, Long userId, LocalDate throughDate) {
+        boolean vehicleWaived = false;
+        if (userId != null) {
+            vehicleWaived = licenses.eligibility(userId, throughDate, "").depositFreeEligible();
+        }
+        return withDeposit(quote, vehicleWaived);
+    }
+
+    /** 纯函数版本，便于单测与 A 使用已取得的免押标记复算。 */
+    public static Quote withDeposit(Quote base, boolean vehicleWaived) {
+        BigDecimal vehicle = vehicleWaived ? BigDecimal.ZERO.setScale(2) : VEHICLE_DEPOSIT.setScale(2);
+        BigDecimal total = TRAFFIC_DEPOSIT.add(vehicle).setScale(2, RoundingMode.HALF_UP);
+        String material = base.quoteFingerprint() + "|DEPOSIT|" + (vehicleWaived ? "WAIVED" : "FROZEN")
+                + "|" + total.toPlainString();
+        return new Quote(base.ruleVersion(), fingerprint(material), base.dailyAmounts(), base.subtotal(),
+                base.discount(), base.total(), base.dailyPrice(), base.minDays(), base.rate(),
+                base.pickupStoreId(), base.returnStoreId(), base.relocationFee(), base.items(), base.payable(),
+                total.toPlainString(), base.protectionPlanId(), base.protectionPlan(), base.protectionTerms());
+    }
+
+    private ChangeQuote result(String kind, String ruleVersion, Quote original, Quote next, BigDecimal newTotal,
+                               BigDecimal delta, List<Item> afterItems) {
+        List<Item> beforeItems = original.items() == null ? List.of() : original.items();
+        List<Item> after = afterItems == null ? List.of() : afterItems;
+        return new ChangeQuote(kind, ruleVersion, validUntil(), original, next,
+                delta.setScale(2, RoundingMode.HALF_UP).toPlainString(),
+                newTotal.setScale(2, RoundingMode.HALF_UP).toPlainString(), diffItems(beforeItems, after));
+    }
+
+    private static List<ChangeLine> diffItems(List<Item> before, List<Item> after) {
+        Map<String, BigDecimal> left = new LinkedHashMap<>();
+        Map<String, BigDecimal> right = new LinkedHashMap<>();
+        Map<String, String> labels = new LinkedHashMap<>();
+        for (Item item : before) {
+            left.merge(item.code(), new BigDecimal(item.amount()), BigDecimal::add);
+            labels.putIfAbsent(item.code(), item.label());
+        }
+        for (Item item : after) {
+            right.merge(item.code(), new BigDecimal(item.amount()), BigDecimal::add);
+            labels.put(item.code(), item.label());
+        }
+        Set<String> codes = new LinkedHashSet<>(left.keySet());
+        codes.addAll(right.keySet());
+        List<ChangeLine> lines = new ArrayList<>();
+        for (String code : codes) {
+            BigDecimal b = left.getOrDefault(code, BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+            BigDecimal a = right.getOrDefault(code, BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+            BigDecimal delta = a.subtract(b);
+            if (delta.signum() != 0) {
+                lines.add(new ChangeLine(code, labels.getOrDefault(code, code), b.toPlainString(), a.toPlainString(),
+                        delta.toPlainString()));
+            }
+        }
+        return lines;
+    }
+
+    /** 续租后的全部费用分项视图：原分项 + 增量分项按编码合并，用于展示改前/改后对比。 */
+    private static List<Item> mergedItems(List<Item> original, List<Item> increment) {
+        Map<String, BigDecimal> sums = new LinkedHashMap<>();
+        Map<String, Item> source = new LinkedHashMap<>();
+        for (Item item : original) {
+            sums.merge(item.code(), new BigDecimal(item.amount()), BigDecimal::add);
+            source.putIfAbsent(item.code(), item);
+        }
+        for (Item item : increment) {
+            sums.merge(item.code(), new BigDecimal(item.amount()), BigDecimal::add);
+            source.putIfAbsent(item.code(), item);
+        }
+        List<Item> merged = new ArrayList<>();
+        for (var entry : sums.entrySet()) {
+            Item base = source.get(entry.getKey());
+            String amount = entry.getValue().setScale(2, RoundingMode.HALF_UP).toPlainString();
+            merged.add(new Item(entry.getKey(), base.label(), "1", amount, amount));
+        }
+        return merged;
+    }
+
+    private String validUntil() {
+        return ZonedDateTime.now(clock).withZoneSameInstant(BEIJING).plusMinutes(QUOTE_TTL_MINUTES)
+                .toOffsetDateTime().format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
+    }
+
+    private static OffsetDateTime slot(OffsetDateTime value) {
+        if (value == null) throw new ResponseStatusException(BAD_REQUEST, "INVALID_DATES");
+        OffsetDateTime local = value.atZoneSameInstant(BEIJING).toOffsetDateTime();
+        if (local.getMinute() % 30 != 0 || local.getSecond() != 0 || local.getNano() != 0) {
+            throw new ResponseStatusException(BAD_REQUEST, "INVALID_DATES");
+        }
+        return local;
+    }
+
+    private static void checkDuration(OffsetDateTime start, OffsetDateTime end) {
+        Duration duration = Duration.between(start, end);
+        long minutes = duration.toMinutes();
+        if (duration.getSeconds() % 60 != 0 || duration.getNano() != 0 || minutes < 30 || minutes > MAX_MINUTES) {
+            throw new ResponseStatusException(BAD_REQUEST, "INVALID_DATES");
+        }
+    }
+
+    private void requireBusinessHours(long storeId, OffsetDateTime time) {
+        int[] hours = db.sql("SELECT open_hour,close_hour FROM store WHERE id=?").param(storeId)
+                .query((rs, n) -> new int[]{rs.getInt(1), rs.getInt(2)}).optional()
+                .orElseThrow(() -> new ResponseStatusException(BAD_REQUEST, "INVALID_STORE"));
+        LocalDateTime local = time.atZoneSameInstant(BEIJING).toLocalDateTime();
+        int minuteOfDay = local.getHour() * 60 + local.getMinute();
+        if (minuteOfDay < hours[0] * 60 || minuteOfDay >= hours[1] * 60) {
+            throw new ResponseStatusException(BAD_REQUEST, "OUTSIDE_BUSINESS_HOURS");
+        }
+    }
+
+    private Version version(int versionNo) {
+        return db.sql("""
+                SELECT id,version_no,weekend_rate,tiers,hour_rate,overdue_hour_rate,grace_minutes,prep_minutes,prep_fee
+                FROM pricing_version WHERE version_no=?
+                """).param(versionNo).query(Version.class).optional()
+                .orElseThrow(() -> new ResponseStatusException(CONFLICT, "PRICING_UNAVAILABLE"));
+    }
+
     private static String fingerprint(String material) {
         try {
             var digest = MessageDigest.getInstance("SHA-256").digest(material.getBytes(StandardCharsets.UTF_8));
@@ -293,110 +715,5 @@ public class BookingPricing {
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }
-    }
-
-    private static final ZoneId BEIJING = ZoneId.of("Asia/Shanghai");
-
-    /**
-     * T16 时分算法（参数由 B 的计价版本维护）：
-     * 每满 24 小时计一日，按该 24 小时段起点的北京星期取日价；完整日数决定长租档位，折扣仅作用于完整日租金。
-     * 尾段不足 24 小时按每开始一小时收 hourRate，最高为该段日价。保障按每开始 24 小时计一天；
-     * 整备费每个时分订单收一次；异地费只收一次。分项合计恒等于应付金额。
-     */
-    static Quote calculateTimed(Vehicle vehicle, Instant start, Instant end, Rate rate, Plan plan,
-                                long pickup, long destination, BigDecimal relocation) {
-        return timed(vehicle, start, end, rate, plan, pickup, destination, relocation, true);
-    }
-
-    private static Quote timed(Vehicle vehicle, Instant start, Instant end, Rate rate, Plan plan,
-                               long pickup, long destination, BigDecimal relocation, boolean chargePrep) {
-        long totalMinutes = Duration.between(start, end).toMinutes();
-        if (totalMinutes < 30 || totalMinutes > 90L * 24 * 60 || totalMinutes % 30 != 0) {
-            throw new ResponseStatusException(BAD_REQUEST, "INVALID_TIME_RANGE");
-        }
-        BigDecimal weekday = vehicle.dailyPrice().setScale(2, RoundingMode.HALF_UP);
-        BigDecimal weekend = weekday.multiply(rate.weekendRate()).setScale(2, RoundingMode.HALF_UP);
-        long fullDays = totalMinutes / (24 * 60);
-        long tailMinutes = totalMinutes % (24 * 60);
-
-        List<String> amounts = new ArrayList<>();
-        int weekdayDays = 0;
-        int weekendDays = 0;
-        for (long i = 0; i < fullDays; i++) {
-            ZonedDateTime blockStart = start.plus(Duration.ofDays(i)).atZone(BEIJING);
-            if (blockStart.getDayOfWeek() == DayOfWeek.SATURDAY || blockStart.getDayOfWeek() == DayOfWeek.SUNDAY) {
-                weekendDays++;
-                amounts.add(weekend.toPlainString());
-            } else {
-                weekdayDays++;
-                amounts.add(weekday.toPlainString());
-            }
-        }
-        int days = (int) fullDays;
-        Tier tier = Arrays.stream(rate.tiers()).filter(t -> t.minDays() <= days)
-                .max(Comparator.comparingInt(Tier::minDays)).orElse(new Tier(0, BigDecimal.ONE));
-        BigDecimal subtotal = weekday.multiply(BigDecimal.valueOf(weekdayDays))
-                .add(weekend.multiply(BigDecimal.valueOf(weekendDays))).setScale(2, RoundingMode.HALF_UP);
-        BigDecimal rent = subtotal.multiply(tier.rate()).setScale(2, RoundingMode.HALF_UP);
-        BigDecimal discount = subtotal.subtract(rent);
-
-        long tailHours = tailMinutes == 0 ? 0 : (tailMinutes + 59) / 60; // 每开始一小时
-        BigDecimal tailAmount = BigDecimal.ZERO.setScale(2);
-        if (tailHours > 0) {
-            ZonedDateTime tailStart = start.plus(Duration.ofDays(fullDays)).atZone(BEIJING);
-            boolean tailWeekend = tailStart.getDayOfWeek() == DayOfWeek.SATURDAY
-                    || tailStart.getDayOfWeek() == DayOfWeek.SUNDAY;
-            BigDecimal cap = tailWeekend ? weekend : weekday;
-            tailAmount = rate.hourRate().multiply(BigDecimal.valueOf(tailHours)).setScale(2, RoundingMode.HALF_UP);
-            if (tailAmount.compareTo(cap) > 0) tailAmount = cap;
-        }
-
-        // 保障按每开始 24 小时计一天：不足一日按一日，尾段存在时再加一天。
-        long protectionUnits = fullDays + (tailMinutes > 0 ? 1 : 0);
-        BigDecimal protection = plan == null ? BigDecimal.ZERO.setScale(2)
-                : plan.dailyFee().multiply(BigDecimal.valueOf(protectionUnits)).setScale(2, RoundingMode.HALF_UP);
-        BigDecimal prepFee = (chargePrep && rate.prepFee() != null ? rate.prepFee() : BigDecimal.ZERO)
-                .setScale(2, RoundingMode.HALF_UP);
-        BigDecimal payable = rent.add(tailAmount).add(protection).add(prepFee).add(relocation)
-                .setScale(2, RoundingMode.HALF_UP);
-
-        List<Item> items = new ArrayList<>();
-        if (weekdayDays > 0) {
-            items.add(new Item("DAY_RENT", "工作日日租", String.valueOf(weekdayDays), weekday.toPlainString(),
-                    weekday.multiply(BigDecimal.valueOf(weekdayDays)).toPlainString()));
-        }
-        if (weekendDays > 0) {
-            items.add(new Item("WEEKEND_RENT", "周末日租（系数 " + rate.weekendRate().toPlainString() + "）",
-                    String.valueOf(weekendDays), weekend.toPlainString(),
-                    weekend.multiply(BigDecimal.valueOf(weekendDays)).toPlainString()));
-        }
-        if (discount.signum() > 0) {
-            String fold = tier.rate().multiply(BigDecimal.TEN).stripTrailingZeros().toPlainString();
-            items.add(new Item("TIER_DISCOUNT", "长租优惠（满 " + tier.minDays() + " 天 " + fold + " 折）", "1",
-                    "-" + discount.toPlainString(), "-" + discount.toPlainString()));
-        }
-        if (tailHours > 0) {
-            items.add(new Item("TAIL_HOURS", "尾段小时费", String.valueOf(tailHours),
-                    rate.hourRate().toPlainString(), tailAmount.toPlainString()));
-        }
-        if (plan != null) {
-            items.add(new Item("PROTECTION", "保障 · " + plan.name(), String.valueOf(protectionUnits),
-                    plan.dailyFee().toPlainString(), protection.toPlainString()));
-        }
-        if (prepFee.signum() > 0) {
-            items.add(new Item("PREP_FEE", "整备费", "1", prepFee.toPlainString(), prepFee.toPlainString()));
-        }
-        if (relocation.signum() > 0) {
-            items.add(new Item("RELOCATION", "异地还车费", "1", relocation.toPlainString(), relocation.toPlainString()));
-        }
-
-        String material = List.of(vehicle.id(), start, end, vehicle.dailyPrice(), rate.versionNo(), amounts,
-                tier.minDays(), tier.rate(), pickup, destination, relocation, plan == null ? 0L : plan.id(), items,
-                payable, rate.hourRate(), rate.prepFee(), rate.prepMinutes(), rate.graceMinutes(), chargePrep).toString();
-        return new Quote(String.valueOf(rate.versionNo()), fingerprint(material), amounts, subtotal.toPlainString(),
-                discount.toPlainString(), payable.toPlainString(), vehicle.dailyPrice().toPlainString(),
-                tier.minDays(), tier.rate().toPlainString(), pickup, destination, relocation.toPlainString(),
-                items, payable.toPlainString(), null,
-                plan == null ? null : plan.id(), plan == null ? null : plan.name(), plan == null ? null : plan.terms());
     }
 }
