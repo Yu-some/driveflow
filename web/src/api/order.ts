@@ -120,6 +120,7 @@ export function orderError(error: unknown) {
     INVALID_SELF_HANDOVER: '请填写里程、车况并上传至少一张凭证照片。',
     BALANCE_UNPAID: '差额未结清，请先补款后再确认结算。',
     AFTER_RENTAL_PENDING: '存在待处理的租后事项，请先完成扣款或豁免。',
+    BILL_CHANGED: '账单号已变化，请刷新后重新确认。',
     INVALID_REASON: '请填写 1 至 300 字的原因。',
     PRICING_UNAVAILABLE: '门店尚未发布计价规则。',
   }

@@ -97,12 +97,15 @@ public class PaymentService {
             case BALANCE -> {
                 if (row.status() != OrderStatus.RETURNED && row.status() != OrderStatus.RENTING)
                     throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
+                String frozenBill = billNo(id);
+                if (input.billNo() != null && frozenBill != null && !input.billNo().equals(frozenBill))
+                    throw new ResponseStatusException(CONFLICT, "BILL_CHANGED");
                 String balanceKey = key(id, "BALANCE");
                 if (succeeded(balanceKey)) return aggregate(row);
                 BigDecimal due = due(payable(row), netPaid(id));
                 if (due.compareTo(BigDecimal.ZERO) <= 0)
                     throw new ResponseStatusException(BAD_REQUEST, "NOTHING_DUE");
-                record(id, balanceKey, "SUPPLEMENT", due, fail, null, null, null,
+                record(id, balanceKey, "SUPPLEMENT", due, fail, null, frozenBill, null,
                         fail ? "模拟补款失败" : null, operator);
                 if (!fail) notifyChange(row.id(), row.userId(), row.status().name(), operator, actor.role(),
                         "PAYMENT_SUCCESS", "订单 " + row.orderNo() + " 补款 ¥" + money(due) + " 已支付成功。");
@@ -164,7 +167,7 @@ public class PaymentService {
                     SELECT id FROM payment_entry WHERE order_id=? AND status='SUCCESS'
                        AND kind IN ('PAY','SUPPLEMENT') ORDER BY id DESC LIMIT 1
                     """).param(orderId).query(Long.class).optional().orElse(null);
-            record(orderId, key(orderId, "REFUND"), "REFUND", net, simulateFailure, source, null, null,
+            record(orderId, key(orderId, "REFUND"), "REFUND", net, simulateFailure, source, billNo(orderId), null,
                     simulateFailure ? "模拟退款失败" : null, operator);
         }
         releaseDeposit(orderId, operator, simulateFailure);
@@ -189,13 +192,14 @@ public class PaymentService {
         BigDecimal payable = payable(row);
         BigDecimal refundable = refundable(payable, net);
         if (refundable.signum() <= 0) return;
-        String refundKey = key(orderId, "OVERPAID_REFUND");
+        String billNo = billNo(orderId);
+        String refundKey = billNo != null ? orderId + ":BILL:" + billNo + ":REFUND" : key(orderId, "OVERPAID_REFUND");
         if (succeeded(refundKey)) return;
         Long source = db.sql("""
                 SELECT id FROM payment_entry WHERE order_id=? AND status='SUCCESS'
                    AND kind IN ('PAY','SUPPLEMENT') ORDER BY id DESC LIMIT 1
                 """).param(orderId).query(Long.class).optional().orElse(null);
-        record(orderId, refundKey, "REFUND", refundable, simulateFailure, source, null, null,
+        record(orderId, refundKey, "REFUND", refundable, simulateFailure, source, billNo, null,
                 simulateFailure ? "模拟退款失败" : null, operatorId);
     }
 
@@ -287,7 +291,7 @@ public class PaymentService {
                     """).params(orderId, type).query(BigDecimal.class).single();
             BigDecimal remaining = amount.subtract(deducted).setScale(2, RoundingMode.HALF_UP);
             if (remaining.signum() > 0) {
-                record(orderId, releaseKey, "RELEASE", remaining, simulateFailure, (Long) row[0], null, type,
+                record(orderId, releaseKey, "RELEASE", remaining, simulateFailure, (Long) row[0], billNo(orderId), type,
                         simulateFailure ? "模拟解押失败" : null, operatorId);
             }
         }
@@ -312,7 +316,7 @@ public class PaymentService {
                         rs.getString("failure_reason"), text(rs.getTimestamp("created_at")),
                         text(rs.getTimestamp("succeeded_at"))))
                 .list();
-        return new Ledger(Long.toString(row.id()), row.orderNo(), row.status().name(), null,
+        return new Ledger(Long.toString(row.id()), row.orderNo(), row.status().name(), billNo(row.id()),
                 money(payable), money(net), money(due(payable, net)), money(refundable(payable, net)),
                 depositStatus(row.id()), money(frozenDeposit(row.id())), deposits(row.id()), entries, clock.instant());
     }
@@ -398,5 +402,10 @@ public class PaymentService {
 
     private static String text(Timestamp timestamp) {
         return timestamp == null ? null : timestamp.toInstant().toString();
+    }
+
+    /** 订单验收归还时冻结的账单号；未验收或旧单为空。 */
+    private String billNo(long orderId) {
+        return db.sql("SELECT bill_no FROM rental_order WHERE id=?").param(orderId).query(String.class).optional().orElse(null);
     }
 }

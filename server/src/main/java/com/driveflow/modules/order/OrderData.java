@@ -69,7 +69,9 @@ public final class OrderData {
 
     public record Appointment(long id, long storeId, LocalDate appointmentDate, int startHour,
                               boolean abnormal, String note, String fee, String status, String reason) {}
-    public record Cancellation(@NotBlank String reason) {}
+    public record Cancellation(@NotBlank String reason, Boolean simulateRefundFailure) {
+        public Cancellation(String reason) { this(reason, false); }
+    }
     public enum Decision { APPROVE, REJECT }
     public record Review(@NotNull Decision decision, String reason) {}
     public record Page<T>(List<T> items, int page, int size, long total) {}

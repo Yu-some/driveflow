@@ -22,6 +22,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.web.server.ResponseStatusException;
@@ -49,6 +56,7 @@ import static org.mockito.Mockito.doReturn;
 /** D1+D2 真实收银台表联调：时分单首付/押金、交车条件、超时补收、补款与结算解押、取消退款。 */
 @EnabledIfEnvironmentVariable(named = "RUN_MYSQL_TESTS", matches = "true")
 @SpringBootTest(properties = {"DB_NAME=driveflow_test", "driveflow.demo-enabled=false"})
+@AutoConfigureMockMvc
 class TimedSettlementIntegrationTest {
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
 
@@ -60,6 +68,7 @@ class TimedSettlementIntegrationTest {
     @Autowired HandoverService handovers;
     @Autowired SettlementService settlements;
     @MockitoSpyBean DriverLicenseService licenses;
+    @Autowired MockMvc http;
     @Autowired TaskService tasks;
     @Autowired RuntimeService runtime;
     @Autowired HistoryService history;
@@ -370,5 +379,82 @@ class TimedSettlementIntegrationTest {
         // 已结算后重复结算不会重复退款。
         assertThrows(ResponseStatusException.class, () -> settlements.settle(admin, id, UUID.randomUUID()));
         assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM payment_entry WHERE order_id=? AND kind='REFUND'", Integer.class, id));
+    }
+
+    @Test
+    void settleHttpOptionsBillNoAndConcurrencyOnlyOneSettlement() throws Exception {
+        long id = approvedTimedOrder(startAt, endAt);
+        payments.pay(driver, id, new Pay("INITIAL", false));
+        makePickupWindowNow(id);
+        handovers.checkout(admin, id, UUID.randomUUID(), new HandoverInput(100, "正常", List.of()));
+        handovers.returnCar(admin, id, UUID.randomUUID(), new HandoverInput(300, "正常", List.of()));
+        String billNo = db.queryForObject("SELECT bill_no FROM rental_order WHERE id=?", String.class, id);
+        assertNotNull(billNo);
+        assertTrue(billNo.startsWith("BILL-"));
+        assertNotNull(db.queryForObject("SELECT final_bill_snapshot->>'$.receivable' FROM rental_order WHERE id=?", String.class, id));
+        db.update("UPDATE rental_order SET rent_amount=? WHERE id=?", new BigDecimal("100.00"), id);
+        var adminAuth = authentication(UsernamePasswordAuthenticationToken.authenticated(admin, null,
+                List.of(new SimpleGrantedAuthority("ROLE_ADMIN"))));
+        http.perform(post("/api/v1/admin/orders/" + id + "/settle").with(adminAuth)
+                        .header("Idempotency-Key", UUID.randomUUID().toString()).contentType("application/json")
+                        .content("{\"simulateRefundFailure\":true,\"simulateReleaseFailure\":true}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("SETTLED"));
+        long refundId = db.queryForObject("SELECT id FROM payment_entry WHERE order_id=? AND kind='REFUND' AND status='FAILED'", Long.class, id);
+        assertEquals(billNo, db.queryForObject("SELECT bill_no FROM payment_entry WHERE id=?", String.class, refundId));
+        var driverAuth = authentication(UsernamePasswordAuthenticationToken.authenticated(driver, null,
+                List.of(new SimpleGrantedAuthority("ROLE_USER"))));
+        // 普通用户无权调用结算/重试接口。
+        http.perform(post("/api/v1/admin/orders/" + id + "/settle").with(driverAuth)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())).andExpect(status().isForbidden());
+        http.perform(post("/api/v1/admin/orders/" + id + "/ledger/" + refundId + "/retry").with(driverAuth))
+                .andExpect(status().isForbidden());
+        http.perform(post("/api/v1/admin/orders/" + id + "/ledger/" + refundId + "/retry").with(adminAuth))
+                .andExpect(status().isOk());
+        http.perform(get("/api/v1/orders/" + id + "/ledger").with(driverAuth)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.billNo").value(billNo))
+                .andExpect(jsonPath("$.data.refundable").value("0.00"));
+
+        // 并发结算：同一订单只能生成一份结算单与一笔超付退款。
+        db.update("UPDATE handover SET accepted_at=? WHERE order_id=? AND kind='IN'", Timestamp.from(Instant.now().minusSeconds(3600)), id);
+        long raceId = approvedTimedOrder(startAt, endAt);
+        payments.pay(driver, raceId, new Pay("INITIAL", false));
+        makePickupWindowNow(raceId);
+        handovers.checkout(admin, raceId, UUID.randomUUID(), new HandoverInput(100, "正常", List.of()));
+        handovers.returnCar(admin, raceId, UUID.randomUUID(), new HandoverInput(300, "正常", List.of()));
+        db.update("UPDATE rental_order SET rent_amount=? WHERE id=?", new BigDecimal("100.00"), raceId);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(4);
+        var barrier = new java.util.concurrent.CyclicBarrier(4);
+        var futures = new java.util.ArrayList<java.util.concurrent.Future<Boolean>>();
+        for (int i = 0; i < 4; i++) {
+            futures.add(pool.submit(() -> {
+                barrier.await();
+                try { settlements.settle(admin, raceId, UUID.randomUUID()); return true; }
+                catch (RuntimeException e) { return false; }
+            }));
+        }
+        int ok = 0;
+        for (var f : futures) if (f.get()) ok++;
+        pool.shutdownNow();
+        assertEquals(1, ok);
+        assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM settlement WHERE order_id=?", Integer.class, raceId));
+        assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM payment_entry WHERE order_id=? AND kind='REFUND'", Integer.class, raceId));
+    }
+
+    @Test
+    void cancelRefundSimulatedFailureLeavesRetryableEntries() {
+        long id = approvedTimedOrder(startAt, endAt);
+        payments.pay(driver, id, new Pay("INITIAL", false));
+        var cancelled = orders.cancel(id, driver, false, UUID.randomUUID(), new Cancellation("演练退款失败", true));
+        assertEquals(CANCELLED, cancelled.status());
+        var failed = payments.ledger(driver, id);
+        long refundId = db.queryForObject("SELECT id FROM payment_entry WHERE order_id=? AND kind='REFUND' AND status='FAILED'", Long.class, id);
+        assertEquals(2, db.queryForObject("SELECT COUNT(*) FROM payment_entry WHERE order_id=? AND kind='RELEASE' AND status='FAILED'", Integer.class, id));
+        payments.retry(admin, id, refundId);
+        for (Long rid : db.queryForList("SELECT id FROM payment_entry WHERE order_id=? AND kind='RELEASE' AND status='FAILED'", Long.class, id)) {
+            payments.retry(admin, id, rid);
+        }
+        var done = payments.ledger(driver, id);
+        assertEquals("0.00", done.refundable());
+        assertEquals("RELEASED", done.depositStatus());
     }
 }

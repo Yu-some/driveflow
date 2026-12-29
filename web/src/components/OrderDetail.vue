@@ -202,7 +202,7 @@ async function submit() {
   error.value = ''
   try {
     const note = reason.value.trim()
-    if (mode.value === 'CANCEL') await write(path() + '/cancel', { reason: note })
+    if (mode.value === 'CANCEL') await write(path() + '/cancel', { reason: note, simulateRefundFailure: simulateRefundFailure.value })
     else if (mode.value === 'CHECKOUT' || mode.value === 'RETURN') {
       const input = {
         mileageKm: Number(mileageKm.value),

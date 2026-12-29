@@ -264,7 +264,7 @@ public class OrderService {
             if (admin) actor.requireStore(row.pickupStoreId());
             requireActive(row, CANCELLED);
             if (row.status() == PENDING) workflow.terminate(row.processId(), "CANCELLED");
-            return change(row, actor, CANCELLED, "CANCEL", reason, "已取消");
+            return change(row, actor, CANCELLED, "CANCEL", reason, "已取消", Boolean.TRUE.equals(input.simulateRefundFailure()));
         });
     }
 
@@ -282,12 +282,16 @@ public class OrderService {
     }
 
     private Order change(Row row, UserView actor, OrderStatus next, String action, String reason, String result) {
+        return change(row, actor, next, action, reason, result, false);
+    }
+
+    private Order change(Row row, UserView actor, OrderStatus next, String action, String reason, String result, boolean simulateRefundFailure) {
         if (row.couponCode() != null && (next == CANCELLED || next == EXPIRED || next == REJECTED)) {
             coupons.release(row.id());
         }
         if (next == CANCELLED || next == EXPIRED) {
             // 交车前取消或过期：调用收银台按净已付退款并解冻押金；待处理的改单/续租申请一并失效。
-            payments.refundOnClosed(row.id(), actor == null ? row.userId() : Long.parseLong(actor.id()));
+            payments.refundOnClosed(row.id(), actor == null ? row.userId() : Long.parseLong(actor.id()), simulateRefundFailure);
             db.sql("UPDATE order_change SET status='CANCELLED',decided_at=NOW(3) WHERE order_id=? AND status='PENDING'")
                     .param(row.id()).update();
         }
@@ -371,6 +375,7 @@ public class OrderService {
                 if (overdue == null || overdue.signum() < 0 || overdue.scale() > 2)
                     throw new ResponseStatusException(BAD_REQUEST, "INVALID_AMOUNT");
                 db.sql("UPDATE rental_order SET overdue_amount=? WHERE id=?").params(overdue, id).update();
+                freezeBill(id, row, overdue);
                 yield "RETURN";
             }
             case SETTLED -> "SETTLE";
@@ -396,5 +401,32 @@ public class OrderService {
             if (row.couponCode() != null) coupons.redeem(row.id());
             messages.write(row.userId(), event, "订单 " + row.orderNo() + " 已结算");
         }
+    }
+
+    /**
+     * T18：门店验收归还时冻结最终账单（只冻结一次），生成唯一账单号与应收/净已付/待补待退快照。
+     * 冻结后金额不随后续调价改变；历史已验收旧单不回填。
+     */
+    private void freezeBill(long id, Row row, BigDecimal overdue) {
+        String existing = db.sql("SELECT bill_no FROM rental_order WHERE id=?").param(id).query(String.class).optional().orElse(null);
+        if (existing != null) return;
+        BigDecimal net = payments.netPaid(id);
+        BigDecimal receivable = row.rentAmount().add(row.relocationFee()).add(overdue).setScale(2, java.math.RoundingMode.HALF_UP);
+        BigDecimal outstandingPayment = receivable.subtract(net).max(BigDecimal.ZERO).setScale(2, java.math.RoundingMode.HALF_UP);
+        BigDecimal outstandingRefund = net.subtract(receivable).max(BigDecimal.ZERO).setScale(2, java.math.RoundingMode.HALF_UP);
+        String billNo = "BILL-" + row.orderNo();
+        Map<String, Object> snapshot = new java.util.LinkedHashMap<>();
+        snapshot.put("billNo", billNo);
+        snapshot.put("rentAmount", row.rentAmount());
+        snapshot.put("relocationFee", row.relocationFee());
+        snapshot.put("overdueAmount", overdue);
+        snapshot.put("receivable", receivable);
+        snapshot.put("netPaid", net);
+        snapshot.put("outstandingPayment", outstandingPayment);
+        snapshot.put("outstandingRefund", outstandingRefund);
+        snapshot.put("pricingId", row.pricingId());
+        snapshot.put("frozenAt", availability.now().toString());
+        db.sql("UPDATE rental_order SET bill_no=?,final_bill_snapshot=?,bill_frozen_at=NOW(3) WHERE id=?")
+                .params(billNo, store.encode(snapshot), id).update();
     }
 }

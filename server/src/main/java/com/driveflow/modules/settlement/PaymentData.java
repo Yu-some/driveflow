@@ -23,5 +23,7 @@ public final class PaymentData {
                          List<Entry> entries, Instant asOf) {}
 
     /** 付款入参：INITIAL 首付租金与押金，BALANCE 归还后补款；simulateFailure 用于演练失败分支。 */
-    public record Pay(String kind, Boolean simulateFailure) {}
+    public record Pay(String kind, Boolean simulateFailure, String billNo) {
+        public Pay(String kind, Boolean simulateFailure) { this(kind, simulateFailure, null); }
+    }
 }

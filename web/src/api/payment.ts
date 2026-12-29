@@ -39,10 +39,10 @@ export function ledger(orderId: string, admin: boolean) {
   return request<Ledger>((admin ? '/admin' : '') + '/orders/' + orderId + '/ledger')
 }
 
-export function pay(orderId: string, kind: 'INITIAL' | 'BALANCE', simulateFailure = false) {
+export function pay(orderId: string, kind: 'INITIAL' | 'BALANCE', simulateFailure = false, billNo?: string | null) {
   return request<Ledger>('/orders/' + orderId + '/payments', {
     method: 'POST',
-    body: JSON.stringify({ kind, simulateFailure }),
+    body: JSON.stringify({ kind, simulateFailure, billNo }),
   })
 }
 
