@@ -30,7 +30,18 @@
 - C5 前端：新增 `web/src/api/member.ts`（收藏、积分、我的评价、订单评价、车辆评价分页及错误文案）。`MemberCenterView.vue` 挂在 `/portal/member`，含积分余额/收藏/待评价/已评价概览与「积分明细、我的收藏、订单评价、我的券包」四个页签；积分按流水列出订单与时间，待评价取自全部 `SETTLED` 订单减去本人已评价订单，已评价可回看星级、内容与订单。`AppLayout.vue` 个人菜单加入「会员中心」，`ProfileView.vue` 加入入口卡片；非 USER 角色进入会员中心只看到说明，不调用会员接口。
 - C5 收藏同步：`PortalHome.vue` 去掉 `sessionStorage` 本地收藏，改为登录后从 `GET /me/favorites` 读取、点击爱心调用 `PUT/DELETE /me/favorites/{vehicleId}` 后更新列表；跨会话/换设备以服务端记录为准，「仅看收藏」筛选沿用同一份服务端收藏。仅 USER 显示收藏操作；管理员仍可浏览车辆但不能收藏（后端本来也只有 USER 可用）。收藏失败时保留原有状态并显示错误。
 - C5 订单评价：新增 `OrderReviewPanel.vue` 并接入 `OrderDetail.vue`，仅本人、门店管理端为 false、订单为 `SETTLED` 且角色 USER 时展示。已评价显示只读星级、内容、时间；未评价显示 1～5 星选择与最多 500 字输入，提交调用 `POST /orders/{id}/review`，处理中禁用并展示 `ALREADY_REVIEWED`、`REVIEW_NOT_ALLOWED`、`INVALID_REVIEW` 等错误，成功后立即切换为已评价视图。`BookingView.vue` 增加「用户评价」公开列表，按 5 条分页展示星级、内容、时间，不展示用户编号。
-- 券包：会员中心保留「我的券包」页签，但明确提示优惠券与券包需与 B 的优惠规则、券资格接口对接，当前未开放，不展示或发放虚构优惠券；本轮不实现领券、核销与占用。
+- 券包（上一轮占位，已由下方「C5 用户券包与持券资格」补齐）：上一轮会员中心只保留「我的券包」页签并提示需与 B 的优惠规则、券资格接口对接，当时未开放，不展示或发放虚构优惠券。
 - 本轮验证：前端 `vue-tsc --noEmit` 退出 0、`eslint src --max-warnings 0` 退出 0、Vite production build 退出 0（构建产物包含 `MemberCenterView` 分包）。后端 `MultistoreAccessIntegrationTest` 定向 **6 项通过**；随后在隔离 `driveflow_test` 上跑全量 MySQL 测试（`RUN_MYSQL_TESTS=true`）：18 个测试类 **89 项通过，0 失败 0 错误 0 跳过**。未进行浏览器人工验收，券包与跨模块资格门禁仍未完成。
 - 合并 origin/main（a4e44a7，含 A 的 V8/V9 改单续租换车与 B 的 V7 车辆属性/保障报价）时，解决了实施记录、`OrderDetail.vue`、`BookingView.vue` 三处冲突：记录保留本轮最新版本；`OrderDetail.vue` 同时保留 `OrderReviewPanel` 与 `OrderChangePanel`；`BookingView.vue` 同时保留分时 payload 与本轮评价区。合并后 `vue-tsc --noEmit`、ESLint、Vite production build 再次通过；隔离 `driveflow_test` 全量 **20 个测试类 112 项通过，0 失败 0 错误 0 跳过**。
-- 未实现/待后续轮次：C2 版本化通知/续租改约提醒（需 A/D 新变更/付款接口）、C3 自助取还用户端与 D 的提交/复核对接、C5 优惠券与券包（需 B 优惠规则与券资格接口），以及资格门禁接入 A 的下单/交车和 D 的支付押金。当前完成 C1 前后端、C2 行程只读与用户操作页、C4 前后端基本流程、C5 积分/收藏/评价的前后端，不能标成全部升级任务完成。
+- 未实现/待后续轮次（上一轮记录）：C2 版本化通知/续租改约提醒（需 A/D 新变更/付款接口）、C3 自助取还用户端与 D 的提交/复核对接、A 的订单选券占用/核销/取消返还接入（C 侧用户券包和 eligibleCouponCodes 已提供，见下文），以及资格门禁接入 A 的下单/交车和 D 的支付押金。当前完成 C1 前后端、C2 行程只读与用户操作页、C4 前后端基本流程、C5 积分/收藏/评价的前后端及 C5 用户券包 C 侧，不能标成全部升级任务完成。
+
+## C5 用户券包与持券资格（C 侧，基于 main 5eb51f2）
+
+B 的 PR #50 已合入 V12 优惠规则、`GET /promotions` 与 `PromotionPricing`。按 B 的交接，C 本轮补用户券包与持券资格；A 仍需在订单事务接入 `PromotionPricing` 以及占用、核销、返还。
+
+- V14 `V14__user_coupon_wallet.sql` 新增 `user_coupon`：`user_id+coupon_rule_id` 唯一（每人每种规则限领一张）、`order_id` 唯一（一笔订单至多一张券），`status` 为 `AVAILABLE`/`HELD`/`USED`，记录 `claimed_at`/`held_at`/`used_at`。
+- 新增 `CouponWalletService`：`myCoupons`、`claim`、`eligibleCouponCodes(long userId)`/`(UserView)`、`hold(long userId, long orderId, code)`、`redeem(orderId)`、`release(orderId)`。`hold` 在同一事务内校验订单归属、`FOR UPDATE` 锁用户券并占用；同单重放幂等，其他订单占用返回 409 `COUPON_NOT_AVAILABLE`；`release` 只返还仍为 `HELD` 的券，`redeem` 后 `USED` 不返还。B 的 `PromotionPricing.apply` 继续负责门槛、有效期、套餐/长租折扣叠加及最终报价指纹。
+- 新增 `CouponController`：`GET /api/v1/me/coupons`、`POST /api/v1/me/coupons/{code}/claim`；仅角色 USER 本人，管理员调用 403；按 B 启用规则领取，重复领取 409 `ALREADY_CLAIMED`，未知规则 404，停用/过期拒绝领取。
+- 前端 `web/src/api/member.ts` 新增 `UserCoupon`、`listMyCoupons`、`claimCoupon` 和券错误文案；`MemberCenterView.vue` 的「我的券包」页签由占位改为真实功能：显示我的券包（可使用/订单占用中/已使用/已过期/已停用/未生效、门槛、有效期、关联订单）与 B 的 `GET /promotions` 可领取规则，支持领取后即时刷新；页面明确说明订单选券入口待 A 接入。
+- 交接文档 `docs/03-设计规格说明书/接口/C5-用户券包与订单用券交接.md` 记录 A 的报价、下单 hold、取消/拒绝/过期 release、结算 redeem 顺序和错误边界；同步更新接口清单与数据字典。
+- 验证：`MultistoreAccessIntegrationTest` 新增 `couponWalletClaimsAreOwnerScopedAndOrderLifecycleHoldsThenReturnsOrRedeems`，定向 **7 项通过**；在空 `driveflow_test` 库上全量测试 **144 项通过，0 失败 0 错误 0 跳过**，Flyway 从空库一次应用 V1–V14 共 14 个迁移到 v14；前端 `vue-tsc --noEmit`、`eslint src --max-warnings 0`、Vite production build 退出 0。未做浏览器人工验收；A 的订单选券/占用/核销/返还及改单续租中的券处理尚未接入，C 侧交付不能标成 C5 全链路完成。

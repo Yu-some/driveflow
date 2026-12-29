@@ -8,6 +8,7 @@ import com.driveflow.modules.order.OrderService;
 import com.driveflow.modules.settlement.SettlementService;
 import com.driveflow.modules.store.StoreController;
 import com.driveflow.modules.user.entity.Account.UserView;
+import com.driveflow.modules.user.service.CouponWalletService;
 import com.driveflow.modules.user.service.MemberService;
 import com.driveflow.modules.user.service.SessionService;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -64,6 +65,7 @@ class MultistoreAccessIntegrationTest {
     @Autowired SettlementService settlements;
     @Autowired StoreController stores;
     @Autowired MemberService members;
+    @Autowired CouponWalletService couponWallet;
     @Autowired Availability availability;
     @Autowired RuntimeService runtime;
     @Autowired HistoryService history;
@@ -169,6 +171,7 @@ class MultistoreAccessIntegrationTest {
         db.update("DELETE p FROM loyalty_point_entry p JOIN rental_order o ON o.id=p.order_id WHERE o.vehicle_id=?", car);
         db.update("DELETE v FROM order_review v JOIN rental_order o ON o.id=v.order_id WHERE o.vehicle_id=?", car);
         db.update("DELETE FROM vehicle_favorite WHERE vehicle_id=?", car);
+        db.update("DELETE FROM user_coupon WHERE user_id IN (SELECT id FROM user_account WHERE username LIKE ?)", tag + "-%");
         db.update("DELETE FROM vehicle_transfer WHERE vehicle_id=?", car);
         db.update("DELETE FROM rental_order WHERE vehicle_id=?", car);
         db.update("DELETE FROM vehicle_status_history WHERE vehicle_id=?", car);
@@ -602,5 +605,64 @@ class MultistoreAccessIntegrationTest {
                 .header("Authorization", bearer(driverToken))).andReturn().getResponse().getStatus());
         assertEquals(0, json.readTree(getWith("/api/v1/me/favorites", driverToken).getResponse()
                 .getContentAsByteArray()).at("/data").size());
+    }
+
+    @Test
+    void couponWalletClaimsAreOwnerScopedAndOrderLifecycleHoldsThenReturnsOrRedeems() throws Exception {
+        long driverId = Long.parseLong(driver.id());
+        String driverToken = token(driver), otherToken = token(other);
+        assertEquals(403, getWith("/api/v1/me/coupons", token(headquarters)).getResponse().getStatus());
+        assertEquals(0, json.readTree(getWith("/api/v1/me/coupons", driverToken).getResponse()
+                .getContentAsByteArray()).at("/data").size());
+        assertEquals(404, http.perform(post("/api/v1/me/coupons/NOT_A_RULE/claim")
+                .header("Authorization", bearer(driverToken))).andReturn().getResponse().getStatus());
+        MvcResult claimed = http.perform(post("/api/v1/me/coupons/NEW100/claim")
+                .header("Authorization", bearer(driverToken))).andReturn();
+        assertEquals(201, claimed.getResponse().getStatus(), claimed.getResponse().getContentAsString());
+        JsonNode coupon = json.readTree(claimed.getResponse().getContentAsByteArray()).get("data");
+        assertEquals("NEW100", coupon.get("code").asText());
+        assertEquals("AVAILABLE", coupon.get("displayStatus").asText());
+        assertTrue(coupon.get("eligibleNow").asBoolean());
+        assertEquals(409, http.perform(post("/api/v1/me/coupons/NEW100/claim")
+                .header("Authorization", bearer(driverToken))).andReturn().getResponse().getStatus());
+        assertEquals(0, json.readTree(getWith("/api/v1/me/coupons", otherToken).getResponse()
+                .getContentAsByteArray()).at("/data").size());
+        assertTrue(couponWallet.eligibleCouponCodes(driverId).contains("NEW100"));
+        assertFalse(couponWallet.eligibleCouponCodes(Long.parseLong(other.id())).contains("NEW100"));
+
+        long first = book(PICKUP_STORE, PICKUP_STORE);
+        var start = availability.today().plusDays(20);
+        Dates dates = new Dates(String.valueOf(car), start, start.plusDays(7), PICKUP_STORE, PICKUP_STORE);
+        var quote = orders.quote(dates);
+        long second = Long.parseLong(orders.book(driver, UUID.randomUUID(),
+                new Booking(dates.vehicleId(), start, dates.endDate(), quote.quoteFingerprint(),
+                        PICKUP_STORE, PICKUP_STORE)).id());
+
+        couponWallet.hold(driverId, first, "NEW100");
+        couponWallet.hold(driverId, first, "NEW100");
+        JsonNode held = json.readTree(getWith("/api/v1/me/coupons", driverToken).getResponse()
+                .getContentAsByteArray()).get("data").get(0);
+        assertEquals("HELD", held.get("displayStatus").asText());
+        assertEquals(first, held.get("orderId").asLong());
+        assertFalse(held.get("eligibleNow").asBoolean());
+        assertFalse(couponWallet.eligibleCouponCodes(driverId).contains("NEW100"));
+        var busy = assertThrows(ResponseStatusException.class, () -> couponWallet.hold(driverId, second, "NEW100"));
+        assertEquals("COUPON_NOT_AVAILABLE", busy.getReason());
+
+        couponWallet.release(first);
+        JsonNode released = json.readTree(getWith("/api/v1/me/coupons", driverToken).getResponse()
+                .getContentAsByteArray()).get("data").get(0);
+        assertEquals("AVAILABLE", released.get("displayStatus").asText());
+        assertTrue(released.get("orderId") == null || released.get("orderId").isNull());
+        assertTrue(couponWallet.eligibleCouponCodes(driverId).contains("NEW100"));
+
+        couponWallet.hold(driverId, second, "NEW100");
+        couponWallet.redeem(second);
+        couponWallet.release(second);
+        JsonNode used = json.readTree(getWith("/api/v1/me/coupons", driverToken).getResponse()
+                .getContentAsByteArray()).get("data").get(0);
+        assertEquals("USED", used.get("displayStatus").asText());
+        assertFalse(used.get("eligibleNow").asBoolean());
+        assertFalse(couponWallet.eligibleCouponCodes(driverId).contains("NEW100"));
     }
 }

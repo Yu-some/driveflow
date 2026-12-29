@@ -143,3 +143,11 @@ Codex 辅助复现到期单笔故障、调整调度锁顺序、补充并发和�
 PR 提示与最新 main 有三处冲突（C 实施记录、`OrderDetail.vue`、`BookingView.vue`）。AI 合并 `origin/main`（a4e44a7）时，保留本轮最新实施记录；`OrderDetail.vue` 同时保留 C5 的 `OrderReviewPanel` 与 A 的 `OrderChangePanel`；`BookingView.vue` 同时保留 A 的分时 payload 与 C5 的评价区。合并后前端类型检查、Lint 和生产构建再次通过，隔离 MySQL 全量 20 个测试类 112 项通过（0 失败/错误/跳过）。
 
 PR #47 随后被合入 main，B 的 PR #50 也合入（main 到 `2c6e389`）。检查 GitHub Actions 发现 `Test and package server` 失败：D 的 PR #49 与 B 的 PR #50 都新增了 Flyway V11，本地复现为 `Found more than one migration with version 11`；同时两个迁移都给 `store` 加 `self_return`，且分别用 `self_checkout`/`self_pickup` 表示自助取车。AI 在 `fix/main-ci-migration` 分支把 B 的门店迁移顺延为 `V13__store_map_and_self_service.sql` 并删重复列，D 的 V11 与 `SelfHandoverService`、`D3D4D5IntegrationTest` 统一使用 `self_pickup`，D 接口的 `selfCheckout` 响应字段保持不变。修复后在空库上 Flyway V1–V13 全部应用，隔离 MySQL 全量 **143 项通过，0 失败/错误/跳过**；前端 `vue-tsc --noEmit`、ESLint、Vite build 再次通过。详细原因与影响见 [主分支迁移冲突热修](../05-系统测试报告/主分支迁移冲突热修-20261229.md)。
+
+## 2026-12-29 晚 C5 用户券包与持券资格（C 侧）
+
+用户发出 B 的交接截图：B 已合入 V12 套餐与优惠券规则、叠加引擎和 `/promotions`，但「用户券包、持券资格、订单选券占用核销与取消返还」尚未闭环，需要 C5 提供 `eligibleCouponCodes`、A 在订单事务内接入 `PromotionPricing`。AI 从最新 `origin/main`（`5eb51f2`，已含 main 冲突热修）创建 `feat/c5-coupon-wallet`，只做 C 负责的用户券包与持券资格，不改 A 的订单状态机或金额入口。
+
+新增 V14 `user_coupon`、`CouponWalletService`（`myCoupons`/`claim`/`eligibleCouponCodes`/`hold`/`redeem`/`release`）和 `CouponController`（`GET /me/coupons`、`POST /me/coupons/{code}/claim`）；hold 用 `FOR UPDATE` 与条件更新占用唯一券，release 只返还 HELD，redeem 后 USED 不返还；会员中心「我的券包」页签改为真实领券/券包 UI，展示 B 的 `/promotions` 规则、门槛、有效期与券状态。交接文档记录 A 的接入步骤。按 B 交接和实际边界，当前 A 的 `OrderService` 尚未传 `couponCode`/`packageCode`，页面不声称订单已可选择优惠券。
+
+验证：新增 `couponWalletClaimsAreOwnerScopedAndOrderLifecycleHoldsThenReturnsOrRedeems` 集成测试（角色、未知/重复领取、跨账号、hold 幂等与冲突、release 返还、redeem 后不返还），定向 `MultistoreAccessIntegrationTest` 7 项通过；空 `driveflow_test` 库 Flyway V1–V14 共 14 个迁移一次应用到 v14，全量 **144 项通过，0 失败/错误/跳过**；前端 `vue-tsc --noEmit`、`eslint src --max-warnings 0`、Vite production build 通过。未进行浏览器人工验收；A 的订单选券/占用/核销/返还与改单续租券处理仍未接入，C5 全链路尚未完成。
