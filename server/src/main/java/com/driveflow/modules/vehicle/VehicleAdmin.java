@@ -34,10 +34,12 @@ public class VehicleAdmin {
 
     private final JdbcClient db;
     private final Availability availability;
+    private final VehicleLifecycle lifecycle;
 
-    public VehicleAdmin(JdbcClient db, Availability availability) {
+    public VehicleAdmin(JdbcClient db, Availability availability, VehicleLifecycle lifecycle) {
         this.db = db;
         this.availability = availability;
+        this.lifecycle = lifecycle;
     }
 
     @GetMapping
@@ -108,24 +110,12 @@ public class VehicleAdmin {
         if (input.dailyPrice() != null) { sets.add("daily_price=?"); args.add(input.dailyPrice()); }
         Status next = input.status();
         boolean advancing = next != null && VehicleStatusRules.changed(current, next);
-        if (advancing) {
-            VehicleStatusRules.requireLeavable(current, next, availability.hasActiveOrders(id));
-            sets.add("status=?");
-            args.add(next.name());
-        }
+        if (advancing) VehicleStatusRules.requireLeavable(current, next, availability.hasActiveOrders(id));
         if (!sets.isEmpty()) {
             args.add(id);
             db.sql("UPDATE vehicle SET " + String.join(",", sets) + " WHERE id=?").params(args.toArray()).update();
         }
-        if (advancing) {
-            db.sql("""
-                    UPDATE vehicle_status_history
-                    SET valid_to=GREATEST(NOW(3),valid_from + INTERVAL 1000 MICROSECOND)
-                    WHERE vehicle_id=? AND valid_to IS NULL
-                    """).param(id).update();
-            db.sql("INSERT INTO vehicle_status_history(vehicle_id,status,valid_from) VALUES (?,?,NOW(3))")
-                    .params(id, next.name()).update();
-        }
+        if (advancing) lifecycle.changeStatus(id, next);
         if (input.imageIds() != null) replaceImages(id, input.imageIds());
         return ApiResponse.ok(require(id));
     }

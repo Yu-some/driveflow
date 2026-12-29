@@ -4,6 +4,7 @@ import com.driveflow.common.ApiResponse;
 import com.driveflow.modules.order.Availability;
 import com.driveflow.modules.user.service.AdminAuditService;
 import com.driveflow.modules.pricing.BookingPricing;
+import com.driveflow.modules.vehicle.VehicleLifecycle;
 import com.driveflow.modules.user.entity.Account.UserView;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.Valid;
@@ -28,12 +29,15 @@ public class StoreController {
     private final AdminAuditService audit;
     private final BookingPricing pricing;
     private final Availability availability;
+    private final VehicleLifecycle lifecycle;
 
-    public StoreController(JdbcClient db, BookingPricing pricing, Availability availability, AdminAuditService audit) {
+    public StoreController(JdbcClient db, BookingPricing pricing, Availability availability, AdminAuditService audit,
+                           VehicleLifecycle lifecycle) {
         this.audit = audit;
         this.db = db;
         this.pricing = pricing;
         this.availability = availability;
+        this.lifecycle = lifecycle;
     }
 
     public record Location(Long id, @NotBlank @Size(max=40) String city, @NotBlank @Size(max=80) String name,
@@ -207,10 +211,9 @@ public class StoreController {
                 """).param(id).query(Route.class).optional()
                 .orElseThrow(() -> new ResponseStatusException(CONFLICT, "INVALID_STATE"));
         if (decision.approve()) {
-            checkStore(move.toStoreId());
             if (pricing.location(move.vehicleId()) != move.fromStoreId() || availability.hasActiveOrders(move.vehicleId()))
                 throw new ResponseStatusException(CONFLICT, "TRANSFER_CONFLICT");
-            db.sql("UPDATE vehicle SET current_store_id=? WHERE id=?").params(move.toStoreId(), move.vehicleId()).update();
+            lifecycle.relocate(move.vehicleId(), move.toStoreId());
         }
         db.sql("UPDATE vehicle_transfer SET reviewer_id=?,status=?,moved_at=IF(?,NOW(3),NULL) WHERE id=?")
                 .params(Long.valueOf(actor.id()), decision.approve() ? "COMPLETED" : "REJECTED", decision.approve(), id).update();
