@@ -339,4 +339,36 @@ class TimedSettlementIntegrationTest {
         assertEquals("180.00", ledger.payable());
         assertEquals("0.00", ledger.due());
     }
+
+    @Test
+    void overpaidSettlementRefundsAutomaticallyAndSimulatedFailuresCanBeRetried() {
+        long id = approvedTimedOrder(startAt, endAt);
+        payments.pay(driver, id, new Pay("INITIAL", false));
+        makePickupWindowNow(id);
+        handovers.checkout(admin, id, UUID.randomUUID(), new HandoverInput(100, "正常", List.of()));
+        handovers.returnCar(admin, id, UUID.randomUUID(), new HandoverInput(300, "正常", List.of()));
+        // 模拟最终应付低于已付：应付 100，净已付 120 → 应退 20。
+        db.update("UPDATE rental_order SET rent_amount=? WHERE id=?", new BigDecimal("100.00"), id);
+        var settled = settlements.settle(admin, id, UUID.randomUUID(), true, true);
+        assertEquals(SETTLED, settled.status());
+        var ledger = payments.ledger(driver, id);
+        assertEquals("20.00", ledger.refundable());
+        assertEquals("FROZEN", ledger.depositStatus());
+        long refundId = db.queryForObject("SELECT id FROM payment_entry WHERE order_id=? AND kind='REFUND' AND status='FAILED'", Long.class, id);
+        assertEquals("模拟退款失败", db.queryForObject("SELECT failure_reason FROM payment_entry WHERE id=?", String.class, refundId));
+        assertEquals(2, db.queryForObject("SELECT COUNT(*) FROM payment_entry WHERE order_id=? AND kind='RELEASE' AND status='FAILED'", Integer.class, id));
+        var retried = payments.retry(admin, id, refundId);
+        assertEquals("0.00", retried.refundable());
+        for (Long releaseId : db.queryForList("SELECT id FROM payment_entry WHERE order_id=? AND kind='RELEASE' AND status='FAILED'", Long.class, id)) {
+            payments.retry(admin, id, releaseId);
+        }
+        var done = payments.ledger(driver, id);
+        assertEquals("0.00", done.refundable());
+        assertEquals("100.00", done.netPaid());
+        assertEquals("RELEASED", done.depositStatus());
+        assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM payment_entry WHERE order_id=? AND kind='REFUND'", Integer.class, id));
+        // 已结算后重复结算不会重复退款。
+        assertThrows(ResponseStatusException.class, () -> settlements.settle(admin, id, UUID.randomUUID()));
+        assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM payment_entry WHERE order_id=? AND kind='REFUND'", Integer.class, id));
+    }
 }

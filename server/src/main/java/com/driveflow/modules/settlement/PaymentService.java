@@ -143,6 +143,11 @@ public class PaymentService {
      */
     @Transactional
     public void refundOnClosed(long orderId, Long operatorId) {
+        refundOnClosed(orderId, operatorId, false);
+    }
+
+    @Transactional
+    public void refundOnClosed(long orderId, Long operatorId, boolean simulateFailure) {
         var info = db.sql("SELECT user_id,order_no,status FROM rental_order WHERE id=? FOR UPDATE")
                 .param(orderId).query((rs, n) -> new Object[]{rs.getLong("user_id"), rs.getString("order_no"),
                         rs.getString("status")}).optional()
@@ -159,23 +164,50 @@ public class PaymentService {
                     SELECT id FROM payment_entry WHERE order_id=? AND status='SUCCESS'
                        AND kind IN ('PAY','SUPPLEMENT') ORDER BY id DESC LIMIT 1
                     """).param(orderId).query(Long.class).optional().orElse(null);
-            record(orderId, key(orderId, "REFUND"), "REFUND", net, false, source, null, null, null, operator);
+            record(orderId, key(orderId, "REFUND"), "REFUND", net, simulateFailure, source, null, null,
+                    simulateFailure ? "模拟退款失败" : null, operator);
         }
-        releaseDeposit(orderId, operator);
+        releaseDeposit(orderId, operator, simulateFailure);
         boolean refunded = net.compareTo(BigDecimal.ZERO) > 0 && !hadRefund;
         boolean released = frozenBefore.compareTo(BigDecimal.ZERO) > 0;
         if (refunded || released) {
             StringBuilder text = new StringBuilder("订单 " + orderNo + " 已关闭：");
-            if (refunded) text.append("模拟退款 ¥").append(money(net)).append(" 已按原支付渠道退回。");
-            if (released) text.append("冻结押金 ¥").append(money(frozenBefore)).append(" 已办理解冻。");
+            if (refunded) text.append("模拟退款 ¥").append(money(net)).append(simulateFailure ? " 失败，已留待重试。" : " 已按原支付渠道退回。");
+            if (released) text.append("冻结押金 ¥").append(money(frozenBefore)).append(simulateFailure ? " 解冻失败，已留待重试。" : " 已办理解冻。");
             notifyChange(orderId, owner, status, null, "SYSTEM", "REFUND_SUCCESS", text.toString());
         }
+    }
+
+    /**
+     * 结算时最终应付低于净已付：差额为负，由系统登记原路模拟退款。
+     * 同一业务键只登记一笔；模拟失败时保留 FAILED 流水供原流水重试，不阻塞结算单与解押。
+     */
+    @Transactional
+    public void refundOverpaid(Row row, long operatorId, boolean simulateFailure) {
+        long orderId = row.id();
+        BigDecimal net = netPaid(orderId);
+        BigDecimal payable = payable(row);
+        BigDecimal refundable = refundable(payable, net);
+        if (refundable.signum() <= 0) return;
+        String refundKey = key(orderId, "OVERPAID_REFUND");
+        if (succeeded(refundKey)) return;
+        Long source = db.sql("""
+                SELECT id FROM payment_entry WHERE order_id=? AND status='SUCCESS'
+                   AND kind IN ('PAY','SUPPLEMENT') ORDER BY id DESC LIMIT 1
+                """).param(orderId).query(Long.class).optional().orElse(null);
+        record(orderId, refundKey, "REFUND", refundable, simulateFailure, source, null, null,
+                simulateFailure ? "模拟退款失败" : null, operatorId);
     }
 
     /** 差额结清后由结算入口调用：解冻全部成功冻结的押金。 */
     @Transactional
     public void releaseOnSettled(Row row, long operatorId) {
-        releaseDeposit(row.id(), operatorId);
+        releaseOnSettled(row, operatorId, false);
+    }
+
+    @Transactional
+    public void releaseOnSettled(Row row, long operatorId, boolean simulateFailure) {
+        releaseDeposit(row.id(), operatorId, simulateFailure);
     }
 
     /** 是否走过收银台；旧单没有任何流水时仍按原口径直接结算。 */
@@ -237,7 +269,7 @@ public class PaymentService {
         }
     }
 
-    private void releaseDeposit(long orderId, long operatorId) {
+    private void releaseDeposit(long orderId, long operatorId, boolean simulateFailure) {
         var frozen = db.sql("""
                 SELECT id,deposit_type FROM payment_entry
                  WHERE order_id=? AND kind='FREEZE' AND status='SUCCESS'
@@ -255,7 +287,8 @@ public class PaymentService {
                     """).params(orderId, type).query(BigDecimal.class).single();
             BigDecimal remaining = amount.subtract(deducted).setScale(2, RoundingMode.HALF_UP);
             if (remaining.signum() > 0) {
-                record(orderId, releaseKey, "RELEASE", remaining, false, (Long) row[0], null, type, null, operatorId);
+                record(orderId, releaseKey, "RELEASE", remaining, simulateFailure, (Long) row[0], null, type,
+                        simulateFailure ? "模拟解押失败" : null, operatorId);
             }
         }
     }

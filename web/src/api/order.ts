@@ -118,6 +118,8 @@ export function orderError(error: unknown) {
     SELF_RETURN_PENDING: '已有待复核的自助还车申请，或还车复核期间暂停续租。',
     INVALID_ENERGY_LEVEL: '油量/电量请填写 0 至 100 的数字或百分比。',
     INVALID_SELF_HANDOVER: '请填写里程、车况并上传至少一张凭证照片。',
+    BALANCE_UNPAID: '差额未结清，请先补款后再确认结算。',
+    AFTER_RENTAL_PENDING: '存在待处理的租后事项，请先完成扣款或豁免。',
     INVALID_REASON: '请填写 1 至 300 字的原因。',
     PRICING_UNAVAILABLE: '门店尚未发布计价规则。',
   }

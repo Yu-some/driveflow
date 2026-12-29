@@ -58,6 +58,8 @@ function showRecord() {
 const reason = ref('')
 const mileageKm = ref<number>()
 const energyLevel = ref('')
+const simulateRefundFailure = ref(false)
+const simulateReleaseFailure = ref(false)
 const photoIds = ref<string[]>([])
 const previews = ref<{ id: string, url: string }[]>([])
 const photoError = ref('')
@@ -158,6 +160,8 @@ function choose(action:string) {
   reason.value = error.value = photoError.value = ''
   mileageKm.value = undefined
   energyLevel.value = ''
+  simulateRefundFailure.value = false
+  simulateReleaseFailure.value = false
   previews.value.forEach(p => URL.revokeObjectURL(p.url))
   photoIds.value = []
   previews.value = []
@@ -208,7 +212,7 @@ async function submit() {
       if (mode.value === 'CHECKOUT') await checkout(props.id, input)
       else await returnCar(props.id, input)
     } else if (mode.value === 'SETTLE') {
-      await settle(props.id)
+      await settle(props.id, { simulateRefundFailure: simulateRefundFailure.value, simulateReleaseFailure: simulateReleaseFailure.value })
     } else {
       await write(path() + '/decision', { decision:mode.value, reason:note || undefined })
     }
@@ -398,7 +402,11 @@ async function submit() {
           <textarea v-model="reason" rows="3" maxlength="300" :disabled="busy" :required="mode !== 'APPROVE'" />
         </label>
       </template>
-      <p v-else>核对租金与补收金额后确认入账，入账后不可重复收款。</p>
+      <template v-else>
+        <p>核对租金与补收金额后确认入账，入账后不可重复收款。最终应付低于净已付时，结算会自动登记原路退款；模拟失败会留下待重试流水。</p>
+        <label class="confirm-check"><input v-model="simulateRefundFailure" type="checkbox" :disabled="busy"> 演练：模拟退款失败（留待重试）</label>
+        <label class="confirm-check"><input v-model="simulateReleaseFailure" type="checkbox" :disabled="busy"> 演练：模拟押金解押失败（留待重试）</label>
+      </template>
       <p v-if="error" role="alert" class="error">{{ error }}</p>
       <button class="go full" :disabled="busy || disabled()">确认{{ modes[mode] }}</button>
     </form>
