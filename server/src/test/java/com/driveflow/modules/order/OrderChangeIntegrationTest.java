@@ -2,7 +2,11 @@ package com.driveflow.modules.order;
 
 import com.driveflow.modules.order.OrderData.*;
 import com.driveflow.modules.order.OrderChanges.*;
+import com.driveflow.modules.settlement.PaymentData.Pay;
+import com.driveflow.modules.settlement.PaymentService;
 import com.driveflow.modules.user.entity.Account.UserView;
+import com.driveflow.modules.user.license.DriverLicenseData.Eligibility;
+import com.driveflow.modules.user.license.DriverLicenseService;
 import org.flowable.engine.HistoryService;
 import org.flowable.engine.RuntimeService;
 import org.flowable.engine.TaskService;
@@ -13,6 +17,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDate;
@@ -22,9 +27,13 @@ import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static com.driveflow.modules.order.OrderStatus.*;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.doReturn;
 
 /** T17/A3–A5：取车前改单、在租续租（含预约释放确认）、故障换车（提议→确认）与交车前置条件。 */
 @EnabledIfEnvironmentVariable(named = "RUN_MYSQL_TESTS", matches = "true")
@@ -35,6 +44,8 @@ class OrderChangeIntegrationTest {
     @Autowired JdbcTemplate db;
     @Autowired OrderService orders;
     @Autowired OrderChanges changes;
+    @Autowired PaymentService payments;
+    @MockitoSpyBean DriverLicenseService licenses;
     @Autowired TaskService tasks;
     @Autowired RuntimeService runtime;
     @Autowired HistoryService history;
@@ -105,6 +116,8 @@ class OrderChangeIntegrationTest {
         db.update("DELETE hp FROM handover_photo hp JOIN handover h ON h.id=hp.handover_id JOIN rental_order o ON o.id=h.order_id WHERE o.vehicle_id IN (?,?)", car, spare());
         db.update("DELETE h FROM handover h JOIN rental_order o ON o.id=h.order_id WHERE o.vehicle_id IN (?,?)", car, spare());
         db.update("DELETE FROM return_appointment WHERE order_id IN (SELECT id FROM rental_order WHERE vehicle_id IN (?,?))", car, spare());
+        db.update("UPDATE payment_entry p JOIN rental_order o ON o.id=p.order_id SET p.source_entry_id=NULL WHERE o.vehicle_id IN (?,?)", car, spare());
+        db.update("DELETE p FROM payment_entry p JOIN rental_order o ON o.id=p.order_id WHERE o.vehicle_id IN (?,?)", car, spare());
         db.update("DELETE n FROM notification n JOIN order_event e ON n.event_id=e.id JOIN rental_order o ON e.order_id=o.id WHERE o.vehicle_id IN (?,?)", car, spare());
         db.update("DELETE e FROM order_event e JOIN rental_order o ON e.order_id=o.id WHERE o.vehicle_id IN (?,?)", car, spare());
         db.update("DELETE FROM rental_order WHERE vehicle_id IN (?,?)", car, spare());
@@ -125,6 +138,11 @@ class OrderChangeIntegrationTest {
     }
 
     private String reasonOf(ResponseStatusException e) { return e.getReason(); }
+
+    private void allowRenewal(LocalDate through) {
+        doReturn(new Eligibility("ELIGIBLE", true, false, "C1", through))
+                .when(licenses).eligibility(Long.parseLong(driver.id()), through, "C1");
+    }
 
     @Test
     void modifyBeforePickupSwitchesItineraryAndKeepsOnePending() {
@@ -191,6 +209,7 @@ class OrderChangeIntegrationTest {
     void extendChargesOnlyNewSegmentAndReleasesConfirmedAppointment() {
         long id = Long.parseLong(bookTimed(driver, startAt, endAt).id());
         approve(id);
+        payments.pay(driver, id, new Pay("INITIAL", false));
         db.update("UPDATE rental_order SET status='RENTING' WHERE id=?", id);
         db.update("""
                 INSERT INTO return_appointment(order_id,store_id,appointment_date,start_hour,abnormal,note,fee,status)
@@ -198,6 +217,9 @@ class OrderChangeIntegrationTest {
                 """, id, day);
         var newEnd = at(day, 17, 30);
         var target = new Target(null, newEnd, null, null, null);
+        assertEquals("RENEWAL_LICENSE_REQUIRED", assertThrows(ResponseStatusException.class,
+                () -> changes.quote(driver, id, new QuoteInput(Kind.EXTEND, target))).getReason());
+        allowRenewal(day);
         var qv = changes.quote(driver, id, new QuoteInput(Kind.EXTEND, target));
         // 15:00 → 17:30 为 2.5 小时，向上计 3 小时 × 20 = 60，不重复收整备费。
         assertEquals("60.00", qv.delta());
@@ -210,6 +232,21 @@ class OrderChangeIntegrationTest {
         assertEquals("RELEASE_CONFIRM_REQUIRED", noConfirm.getReason());
         var view = changes.submit(driver, id, UUID.randomUUID(),
                 new SubmitInput(Kind.EXTEND, target, 1, qv.proposedQuote().quoteFingerprint(), true));
+        doReturn(new Eligibility("LICENSE_EXPIRED", false, false, "C1", day.minusDays(1)))
+                .when(licenses).eligibility(Long.parseLong(driver.id()), day, "C1");
+        assertEquals("RENEWAL_LICENSE_REQUIRED", assertThrows(ResponseStatusException.class,
+                () -> changes.decide(admin, id, view.id(), UUID.randomUUID(), new OrderChanges.Review(Decision.APPROVE, null))).getReason());
+        allowRenewal(day);
+        db.update("UPDATE return_appointment SET status='CANCELLED' WHERE order_id=?", id);
+        assertEquals("CHANGE_APPOINTMENTS_CHANGED", assertThrows(ResponseStatusException.class,
+                () -> changes.decide(admin, id, view.id(), UUID.randomUUID(), new OrderChanges.Review(Decision.APPROVE, null))).getReason());
+        db.update("UPDATE return_appointment SET status='APPROVED' WHERE order_id=?", id);
+        assertEquals("CHANGE_PAYMENT_FAILED", assertThrows(ResponseStatusException.class,
+                () -> changes.decide(admin, id, view.id(), UUID.randomUUID(), new OrderChanges.Review(Decision.APPROVE, null, true))).getReason());
+        assertEquals(endAt, orders.detail(id, driver, false).endAt());
+        assertEquals("120.00", payments.ledger(driver, id).netPaid());
+        assertEquals("APPROVED", db.queryForObject("SELECT status FROM return_appointment WHERE order_id=?", String.class, id));
+        assertEquals("PENDING", changes.list(driver, id).get(0).status());
         var done = changes.decide(admin, id, view.id(), UUID.randomUUID(), new OrderChanges.Review(Decision.APPROVE, null));
         assertEquals("APPROVED", done.status());
         var detail = orders.detail(id, driver, false);
@@ -218,6 +255,50 @@ class OrderChangeIntegrationTest {
         assertEquals(2, detail.orderVersion());
         assertEquals("CANCELLED", db.queryForObject("SELECT status FROM return_appointment WHERE order_id=?", String.class, id));
         assertTrue(detail.quote().items().stream().filter(i -> i.code().equals("PREP_FEE")).count() == 1);
+        assertEquals("180.00", payments.ledger(driver, id).netPaid());
+    }
+
+    @Test
+    void renewalAndNewOrderCompeteForTheSameVehicle() throws Exception {
+        long id = Long.parseLong(bookTimed(driver, startAt, endAt).id());
+        approve(id);
+        payments.pay(driver, id, new Pay("INITIAL", false));
+        db.update("UPDATE rental_order SET status='RENTING' WHERE id=?", id);
+        allowRenewal(day);
+        var target = new Target(null, at(day, 17, 30), null, null, null);
+        var quote = changes.quote(driver, id, new QuoteInput(Kind.EXTEND, target));
+        var pending = changes.submit(driver, id, UUID.randomUUID(),
+                new SubmitInput(Kind.EXTEND, target, 1, quote.proposedQuote().quoteFingerprint(), false));
+        var gate = new CyclicBarrier(2);
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            var extend = pool.submit(() -> {
+                gate.await(10, TimeUnit.SECONDS);
+                try {
+                    changes.decide(admin, id, pending.id(), UUID.randomUUID(), new OrderChanges.Review(Decision.APPROVE, null));
+                    return true;
+                } catch (ResponseStatusException failure) {
+                    assertEquals("VEHICLE_UNAVAILABLE", failure.getReason());
+                    return false;
+                }
+            });
+            var book = pool.submit(() -> {
+                gate.await(10, TimeUnit.SECONDS);
+                try {
+                    bookTimed(other, endAt.plusMinutes(30), endAt.plusHours(1));
+                    return true;
+                } catch (ResponseStatusException failure) {
+                    assertEquals("VEHICLE_UNAVAILABLE", failure.getReason());
+                    return false;
+                }
+            });
+            boolean extended = extend.get(20, TimeUnit.SECONDS);
+            assertNotEquals(extended, book.get(20, TimeUnit.SECONDS));
+            assertEquals(extended ? target.endAt() : endAt, orders.detail(id, driver, false).endAt());
+            assertEquals(extended ? "180.00" : "120.00", payments.ledger(driver, id).netPaid());
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     @Test
@@ -226,6 +307,8 @@ class OrderChangeIntegrationTest {
         approve(id);
         long spare = vehicle(tag + "B", "S8", "300");
         spareId = spare;
+        assertTrue(changes.swapCandidates(admin, id).stream().anyMatch(candidate -> candidate.id().equals(String.valueOf(spare))));
+        assertFalse(changes.swapCandidates(admin, id).stream().anyMatch(candidate -> candidate.id().equals(carId)));
         var view = changes.proposeSwap(admin, id, UUID.randomUUID(), new SwapInput(spare, "原车故障"));
         assertEquals("PENDING", view.status());
         assertEquals("SWAP", view.kind());

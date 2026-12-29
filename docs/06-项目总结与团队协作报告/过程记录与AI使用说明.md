@@ -151,3 +151,9 @@ PR #47 随后被合入 main，B 的 PR #50 也合入（main 到 `2c6e389`）。�
 新增 V14 `user_coupon`、`CouponWalletService`（`myCoupons`/`claim`/`eligibleCouponCodes`/`hold`/`redeem`/`release`）和 `CouponController`（`GET /me/coupons`、`POST /me/coupons/{code}/claim`）；hold 用 `FOR UPDATE` 与条件更新占用唯一券，release 只返还 HELD，redeem 后 USED 不返还；会员中心「我的券包」页签改为真实领券/券包 UI，展示 B 的 `/promotions` 规则、门槛、有效期与券状态。交接文档记录 A 的接入步骤。按 B 交接和实际边界，当前 A 的 `OrderService` 尚未传 `couponCode`/`packageCode`，页面不声称订单已可选择优惠券。
 
 验证：新增 `couponWalletClaimsAreOwnerScopedAndOrderLifecycleHoldsThenReturnsOrRedeems` 集成测试（角色、未知/重复领取、跨账号、hold 幂等与冲突、release 返还、redeem 后不返还），定向 `MultistoreAccessIntegrationTest` 7 项通过；空 `driveflow_test` 库 Flyway V1–V14 共 14 个迁移一次应用到 v14，全量 **144 项通过，0 失败/错误/跳过**；前端 `vue-tsc --noEmit`、`eslint src --max-warnings 0`、Vite production build 通过。未进行浏览器人工验收；A 的订单选券/占用/核销/返还与改单续租券处理仍未接入，C5 全链路尚未完成。
+
+## 2026-12-29 A 订单功能联调
+
+Codex 以 `main e5d19c2` 为基线接入分时日历、免押报价、支付与取消并发保护、订单变更失败回滚、续租资格校验和换车候选。订单用券使用用户指定的 V16，保留成交抵扣，取消前的已占用券按状态返还，结算时核销。
+
+隔离 MySQL 8.4 空库应用 V1–V16。`mvn verify` 的 150 项测试通过，零失败、错误和跳过。前端 `npm run lint` 和 `npm run build` 通过，构建包含 TypeScript 检查。以上为本地自动验证，学生浏览器走查和非作者评审待登记。

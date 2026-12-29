@@ -11,6 +11,7 @@ interface Change {
   reason?: string | null, createdAt?: string, decidedAt?: string | null, newQuote?: Quote,
 }
 interface Appt { id: number, storeId: number, appointmentDate: string, startHour: number, status: string }
+interface SwapCandidate { id: string, model: string, category: string, dailyPrice: string }
 interface QuoteView {
   kind: string, orderVersion: number, originalPayable: string, proposedPayable: string, delta: string,
   originalQuote: Quote, proposedQuote: Quote, affectedAppointments: Appt[], releaseRequired: boolean,
@@ -41,8 +42,12 @@ const newEnd = ref('')
 const returnStoreId = ref<number>()
 const preview = ref<QuoteView>()
 const releaseConfirm = ref(false)
+const simulatePaymentFailure = ref(false)
 const reason = ref('')
 const swapVehicleId = ref('')
+const swapCandidates = ref<SwapCandidate[]>([])
+const loadingCandidates = ref(false)
+const candidateError = ref('')
 const actionError = ref('')
 
 const money = (v: string) => '¥' + Number(v).toFixed(2)
@@ -66,6 +71,7 @@ function resetForm() {
   returnStoreId.value = props.order.returnStoreId
   preview.value = undefined
   releaseConfirm.value = false
+  simulatePaymentFailure.value = false
   reason.value = ''
   swapVehicleId.value = ''
   actionError.value = ''
@@ -74,6 +80,27 @@ watch(() => [props.order.id, props.order.orderVersion, props.order.status, props
   resetForm()
   void load()
 }, { immediate: true })
+
+watch([canPropose, () => props.order.id, () => props.order.orderVersion],
+  async ([enabled, orderId], _, cleanup) => {
+    swapCandidates.value = []
+    swapVehicleId.value = ''
+    candidateError.value = ''
+    loadingCandidates.value = enabled
+    if (!enabled) return
+    const controller = new AbortController()
+    cleanup(() => controller.abort())
+    try {
+      const result = await request<SwapCandidate[]>(`/admin/orders/${orderId}/swap-candidates`, {
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]),
+      })
+      if (!controller.signal.aborted) swapCandidates.value = result
+    } catch (e) {
+      if (!controller.signal.aborted) candidateError.value = orderError(e)
+    } finally {
+      if (!controller.signal.aborted) loadingCandidates.value = false
+    }
+  }, { immediate: true })
 
 function target(k: 'MODIFY'|'EXTEND') {
   return k === 'EXTEND'
@@ -119,7 +146,8 @@ async function decide(decision: 'APPROVE'|'REJECT') {
     await request(`/admin/orders/${props.order.id}/changes/${pending.value.id}/decision`, {
       method: 'POST',
       headers: { 'Idempotency-Key': crypto.randomUUID() },
-      body: JSON.stringify({ decision, reason: reason.value }),
+      body: JSON.stringify({ decision, reason: reason.value,
+        simulatePaymentFailure: decision === 'APPROVE' && simulatePaymentFailure.value ? true : undefined }),
     })
     emit('changed')
     await load()
@@ -140,14 +168,14 @@ async function confirmSwap() {
   finally { busy.value = false }
 }
 async function proposeSwap() {
-  if (busy.value) return
+  if (busy.value || !swapVehicleId.value) return
   busy.value = true
   actionError.value = ''
   try {
     await request(`/admin/orders/${props.order.id}/changes`, {
       method: 'POST',
       headers: { 'Idempotency-Key': crypto.randomUUID() },
-      body: JSON.stringify({ vehicleId: Number(swapVehicleId.value), reason: reason.value }),
+      body: JSON.stringify({ vehicleId: swapVehicleId.value, reason: reason.value }),
     })
     emit('changed')
     await load()
@@ -178,6 +206,10 @@ async function proposeSwap() {
       <template v-if="canDecide">
         <label>审核意见（拒绝时必填）
           <textarea v-model="reason" rows="2" maxlength="300" :disabled="busy" />
+        </label>
+        <label v-if="Number(pending.delta) !== 0" class="confirm">
+          <input v-model="simulatePaymentFailure" type="checkbox" :disabled="busy">
+          模拟已付款订单的差额补退失败
         </label>
         <div class="acts">
           <button type="button" class="danger" :disabled="busy" @click="decide('REJECT')">拒绝</button>
@@ -230,12 +262,24 @@ async function proposeSwap() {
 
     <form v-if="canPropose && !canConfirm" class="trial" @submit.prevent="proposeSwap">
       <strong>故障换车（门店提议，用户确认）</strong>
-      <div class="cols">
-        <label>替代车辆编号<input v-model="swapVehicleId" inputmode="numeric" placeholder="同店同级或升级车辆" :disabled="busy" required></label>
-        <label>换车原因<input v-model="reason" maxlength="300" placeholder="如：原车故障" :disabled="busy" required></label>
-      </div>
-      <button class="soft" :disabled="busy">向用户提出换车方案</button>
-      <p class="sub">替代车辆需在本店上架、可租且日租价不低于原车；用户确认后生效。</p>
+      <p v-if="loadingCandidates" class="sub">正在查询本店剩余租期可用的替代车辆…</p>
+      <p v-else-if="candidateError" class="error" role="alert">{{ candidateError }}</p>
+      <p v-else-if="!swapCandidates.length" class="sub">本店暂时没有可用替代车辆，请联系门店人工处理。取车前也可在订单中取消。</p>
+      <template v-else>
+        <div class="cols">
+          <label>替代车辆
+            <select v-model="swapVehicleId" :disabled="busy" required>
+              <option value="" disabled>选择本店可用车辆</option>
+              <option v-for="car in swapCandidates" :key="car.id" :value="car.id">
+                {{ car.model }} · {{ car.category }} · {{ money(car.dailyPrice) }}/日 · 编号 {{ car.id }}
+              </option>
+            </select>
+          </label>
+          <label>换车原因<input v-model="reason" maxlength="300" placeholder="如：原车故障" :disabled="busy" required></label>
+        </div>
+        <button class="soft" :disabled="busy || !swapVehicleId">向用户提出换车方案</button>
+        <p class="sub">同车型类别优先显示，替代车日租价须不低于原车。用户确认后生效。</p>
+      </template>
     </form>
 
     <details v-if="list.length" class="history">

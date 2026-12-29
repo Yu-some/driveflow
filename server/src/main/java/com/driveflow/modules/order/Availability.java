@@ -178,7 +178,8 @@ public class Availability {
                  WHERE o.vehicle_id IN (:ids) AND o.start_at IS NOT NULL
                    AND (o.status='RENTING' OR (o.status IN ('PENDING','APPROVED')
                         AND :now < LEAST(DATE_ADD(o.start_at, INTERVAL 2 HOUR), o.end_at)))
-                   AND o.start_at < :end AND DATE_ADD(o.end_at, INTERVAL p.prep_minutes MINUTE) > :start
+                   AND o.start_at < :end AND (DATE_ADD(o.end_at, INTERVAL p.prep_minutes MINUTE) > :start
+                        OR o.pickup_store_id <> o.return_store_id)
                    AND (:exclude < 0 OR o.id <> :exclude)
                 """).param("ids", ids).param("now", Timestamp.from(now)).param("start", Timestamp.from(startAt))
                 .param("end", Timestamp.from(endAt)).param("exclude", exclude).query(Long.class).list());
@@ -189,7 +190,7 @@ public class Availability {
                 SELECT DISTINCT vehicle_id FROM rental_order
                  WHERE vehicle_id IN (:ids) AND start_at IS NULL
                    AND (status='RENTING' OR (status IN ('PENDING','APPROVED') AND start_date >= :today))
-                   AND start_date <= :last AND end_date > :first
+                   AND start_date <= :last AND (end_date > :first OR pickup_store_id <> return_store_id)
                    AND (:exclude < 0 OR id <> :exclude)
                 """).param("ids", ids).param("today", today()).param("first", first).param("last", last)
                 .param("exclude", exclude)
@@ -201,9 +202,10 @@ public class Availability {
                      WHERE o.vehicle_id IN (:ids) AND o.status IN ('PENDING','APPROVED')
                        AND v.current_store_id <> :dest
                        AND ((o.start_at IS NULL AND o.start_date >= :last)
-                         OR (o.start_at IS NOT NULL AND DATE(DATE_ADD(o.start_at, INTERVAL 8 HOUR)) >= :last))
+                         OR (o.start_at >= :end AND :now < LEAST(DATE_ADD(o.start_at, INTERVAL 2 HOUR), o.end_at)))
                        AND (:exclude < 0 OR o.id <> :exclude)
                     """).param("ids", ids).param("dest", destination).param("last", last)
+                    .param("end", Timestamp.from(endAt)).param("now", Timestamp.from(now))
                     .param("exclude", exclude).query(Long.class).list());
         }
         return result;

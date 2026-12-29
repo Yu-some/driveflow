@@ -13,6 +13,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -63,9 +64,9 @@ public class PaymentService {
     }
 
     /** 首付或补款。失败只留一条待处理流水，取车截止前可再次提交。 */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Ledger pay(UserView actor, long id, Pay input) {
-        Row row = orders.requireVisible(id, actor, "ADMIN".equals(actor.role()));
+        Row row = orders.lockForPayment(id, actor);
         long operator = Long.parseLong(actor.id());
         boolean fail = Boolean.TRUE.equals(input.simulateFailure());
         String kind = input.kind() == null ? "" : input.kind().trim().toUpperCase();

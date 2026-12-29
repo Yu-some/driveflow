@@ -593,7 +593,7 @@ public class BookingPricing {
     public Quote applyDeposit(Quote quote, Long userId, LocalDate throughDate) {
         boolean vehicleWaived = false;
         if (userId != null) {
-            vehicleWaived = licenses.eligibility(userId, throughDate, "").depositFreeEligible();
+            vehicleWaived = licenses.eligibility(userId, throughDate, "C1").depositFreeEligible();
         }
         return withDeposit(quote, vehicleWaived);
     }

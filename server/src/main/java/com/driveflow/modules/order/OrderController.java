@@ -40,8 +40,8 @@ public class OrderController {
     }
 
     @PostMapping("/quotes")
-    public ApiResponse<?> quote(@Valid @RequestBody Dates dates) {
-        return ApiResponse.ok(orders.quote(dates));
+    public ApiResponse<?> quote(@AuthenticationPrincipal UserView actor, @Valid @RequestBody Dates dates) {
+        return ApiResponse.ok(orders.quote(dates, actor));
     }
 
     @ExceptionHandler(OrderService.PriceChanged.class)

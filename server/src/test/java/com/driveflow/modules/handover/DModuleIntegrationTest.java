@@ -272,6 +272,10 @@ class DModuleIntegrationTest {
                 "ELIGIBLE", true, true, "C1", booking.endDate().plusYears(1)))
                 .when(licenses).eligibility(org.mockito.ArgumentMatchers.anyLong(),
                         org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString());
+        var dates = new com.driveflow.modules.order.OrderData.Dates(booking.vehicleId(), booking.startDate(), booking.endDate());
+        var quote = orders.quote(dates, driver);
+        assertEquals("500.00", quote.deposit());
+        booking = new Booking(dates.vehicleId(), dates.startDate(), dates.endDate(), quote.quoteFingerprint());
         long id = bookOnly();
         var ledger = payments.pay(driver, id, new Pay("INITIAL", false));
         assertEquals("FROZEN", ledger.depositStatus());

@@ -12,6 +12,7 @@ import com.driveflow.modules.settlement.SettlementService;
 import com.driveflow.modules.user.entity.Account.UserView;
 import com.driveflow.modules.user.license.DriverLicenseData;
 import com.driveflow.modules.user.license.DriverLicenseService;
+import com.driveflow.modules.user.service.CouponWalletService;
 import org.flowable.engine.HistoryService;
 import org.flowable.engine.RuntimeService;
 import org.flowable.engine.TaskService;
@@ -34,6 +35,9 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static com.driveflow.modules.order.OrderStatus.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -52,6 +56,7 @@ class TimedSettlementIntegrationTest {
     @Autowired OrderService orders;
     @Autowired OrderChanges changes;
     @Autowired PaymentService payments;
+    @Autowired CouponWalletService coupons;
     @Autowired HandoverService handovers;
     @Autowired SettlementService settlements;
     @MockitoSpyBean DriverLicenseService licenses;
@@ -119,6 +124,8 @@ class TimedSettlementIntegrationTest {
         db.update("DELETE FROM order_change WHERE order_id IN (SELECT id FROM rental_order WHERE vehicle_id=?)", car);
         db.update("DELETE FROM return_appointment WHERE order_id IN (SELECT id FROM rental_order WHERE vehicle_id=?)", car);
         db.update("DELETE FROM vehicle_transfer WHERE vehicle_id=?", car);
+        db.update("DELETE FROM user_coupon WHERE user_id=?", driver.id());
+        db.update("DELETE FROM coupon_rule WHERE code=?", tag);
         db.update("DELETE FROM rental_order WHERE vehicle_id=?", car);
         db.update("DELETE FROM vehicle_status_history WHERE vehicle_id=?", car);
         db.update("DELETE FROM vehicle WHERE id=?", car);
@@ -128,7 +135,7 @@ class TimedSettlementIntegrationTest {
     }
 
     private long approvedTimedOrder(OffsetDateTime from, OffsetDateTime to) {
-        var quote = orders.quote(new Dates(carId, from, to));
+        var quote = orders.quote(new Dates(carId, from, to), driver);
         var order = orders.book(driver, UUID.randomUUID(), new Booking(carId, from, to, quote.quoteFingerprint(), 1L, 1L, null));
         long id = Long.parseLong(order.id());
         orders.decide(id, admin, UUID.randomUUID(), new com.driveflow.modules.order.OrderData.Review(Decision.APPROVE, null));
@@ -206,6 +213,109 @@ class TimedSettlementIntegrationTest {
     }
 
     @Test
+    void depositWaiverMatchesTheOrderChangeAndCashier() {
+        doReturn(new DriverLicenseData.Eligibility("ELIGIBLE", true, true, "C1", day.plusYears(1)))
+                .when(licenses).eligibility(anyLong(), any(), anyString());
+        long id = approvedTimedOrder(startAt, endAt);
+        assertEquals("500.00", orders.detail(id, driver, false).quote().deposit());
+        var target = new Target(startAt, endAt.plusMinutes(30), 1L, null, null);
+        var changed = changes.quote(driver, id, new OrderChanges.QuoteInput(Kind.MODIFY, target));
+        assertEquals("500.00", changed.proposedQuote().deposit());
+        assertEquals("500.00", payments.pay(driver, id, new Pay("INITIAL", false)).depositAmount());
+    }
+
+    @Test
+    void concurrentCancellationNeverLeavesAChargeOrHeldDeposit() throws Exception {
+        long id = approvedTimedOrder(startAt, endAt);
+        var gate = new CyclicBarrier(2);
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            var payment = pool.submit(() -> {
+                gate.await(10, TimeUnit.SECONDS);
+                try {
+                    payments.pay(driver, id, new Pay("INITIAL", false));
+                    return true;
+                } catch (ResponseStatusException failure) {
+                    assertEquals("INVALID_STATE", failure.getReason());
+                    return false;
+                }
+            });
+            var cancel = pool.submit(() -> {
+                gate.await(10, TimeUnit.SECONDS);
+                return orders.cancel(id, driver, false, UUID.randomUUID(), new Cancellation("计划有变"));
+            });
+            boolean wasPaid = payment.get(20, TimeUnit.SECONDS);
+            assertEquals(CANCELLED, cancel.get(20, TimeUnit.SECONDS).status());
+            var ledger = payments.ledger(driver, id);
+            assertEquals("0.00", ledger.netPaid());
+            assertEquals("0.00", ledger.depositAmount());
+            assertEquals(wasPaid ? 1L : 0L, ledger.entries().stream().filter(e -> e.kind().equals("REFUND")).count());
+            assertEquals(wasPaid ? 2L : 0L, ledger.entries().stream().filter(e -> e.kind().equals("RELEASE")).count());
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private Booking couponBooking(OffsetDateTime from, OffsetDateTime to) {
+        var quote = orders.quote(new Dates(carId, null, null, from, to, 1L, 1L, null, tag), driver);
+        assertEquals("90.00", quote.total());
+        return new Booking(carId, null, null, from, to, quote.quoteFingerprint(), 1L, 1L, null, tag);
+    }
+
+    @Test
+    void oneCouponCannotBeBookedTwiceAndIsReturnedThenRedeemedAtSettlement() throws Exception {
+        db.update("INSERT INTO coupon_rule(code,name,kind,value,min_spend) VALUES (?,?,'AMOUNT',30,80)", tag, tag);
+        coupons.claim(driver, tag);
+        var other = account("USER", "other");
+        var days = new Dates(carId, null, null, startAt, endAt, 1L, 1L, null, tag);
+        assertEquals("COUPON_NOT_ELIGIBLE", assertThrows(ResponseStatusException.class, () -> orders.quote(days, other)).getReason());
+
+        var first = couponBooking(startAt, endAt);
+        var second = couponBooking(startAt.plusDays(1), endAt.plusDays(1));
+        var gate = new CyclicBarrier(2);
+        List<Order> booked = new java.util.ArrayList<>();
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            var futures = List.of(first, second).stream().map(input -> pool.submit(() -> {
+                gate.await(10, TimeUnit.SECONDS);
+                try {
+                    return orders.book(driver, UUID.randomUUID(), input);
+                } catch (ResponseStatusException failure) {
+                    assertTrue(List.of("COUPON_NOT_AVAILABLE", "COUPON_NOT_ELIGIBLE").contains(failure.getReason()));
+                    return null;
+                }
+            })).toList();
+            for (var future : futures) {
+                Order order = future.get(20, TimeUnit.SECONDS);
+                if (order != null) booked.add(order);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        assertEquals(1, booked.size());
+        long heldId = Long.parseLong(booked.get(0).id());
+        assertEquals("HELD", coupons.myCoupons(driver).get(0).status());
+        assertEquals(tag, orders.detail(heldId, driver, false).couponCode());
+        assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM rental_order WHERE vehicle_id=?", Integer.class, car));
+        orders.cancel(heldId, driver, false, UUID.randomUUID(), new Cancellation("重新预订"));
+        assertEquals("AVAILABLE", coupons.myCoupons(driver).get(0).status());
+
+        long id = Long.parseLong(orders.book(driver, UUID.randomUUID(), first).id());
+        orders.decide(id, admin, UUID.randomUUID(), new Review(Decision.APPROVE, null));
+        var newEnd = endAt.plusMinutes(30);
+        var target = new Target(startAt, newEnd, 1L, null, null);
+        var preview = changes.quote(driver, id, new OrderChanges.QuoteInput(Kind.MODIFY, target));
+        assertEquals("110.00", preview.proposedPayable());
+        assertEquals(1L, preview.proposedQuote().items().stream().filter(i -> i.code().equals("COUPON_DISCOUNT")).count());
+        makePickupWindowNow(id);
+        assertEquals("90.00", payments.pay(driver, id, new Pay("INITIAL", false)).netPaid());
+        handovers.checkout(admin, id, UUID.randomUUID(), new HandoverInput(100, "正常", List.of()));
+        handovers.returnCar(admin, id, UUID.randomUUID(), new HandoverInput(200, "正常", List.of()));
+        assertEquals(SETTLED, settlements.settle(admin, id, UUID.randomUUID()).status());
+        assertEquals("USED", coupons.myCoupons(driver).get(0).status());
+    }
+
+    @Test
     void modifiedPaidOrderRecordsSupplementThroughPaymentPort() {
         long id = approvedTimedOrder(startAt, endAt);
         payments.pay(driver, id, new Pay("INITIAL", false));
@@ -217,6 +327,11 @@ class TimedSettlementIntegrationTest {
         changes.submit(driver, id, UUID.randomUUID(),
                 new SubmitInput(Kind.MODIFY, target, 1, qv.proposedQuote().quoteFingerprint(), false));
         var pending = changes.list(driver, id).stream().filter(c -> c.status().equals("PENDING")).findFirst().orElseThrow();
+        assertEquals("CHANGE_PAYMENT_FAILED", assertThrows(ResponseStatusException.class,
+                () -> changes.decide(admin, id, pending.id(), UUID.randomUUID(),
+                        new OrderChanges.Review(Decision.APPROVE, null, true))).getReason());
+        assertEquals(endAt, orders.detail(id, driver, false).endAt());
+        assertEquals("120.00", payments.ledger(driver, id).netPaid());
         changes.decide(admin, id, pending.id(), UUID.randomUUID(), new OrderChanges.Review(Decision.APPROVE, null));
         var ledger = payments.ledger(driver, id);
         assertEquals("180.00", ledger.netPaid());
