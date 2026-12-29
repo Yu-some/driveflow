@@ -93,8 +93,24 @@ public class ReturnAppointments {
             throw new ResponseStatusException(CONFLICT, "NEXT_PICKUP_CONFLICT");
     }
 
-    private void log(Row row, UserView actor, String action, String reason, String message) {
-        var appointment = store.appointment(row.id());
+    private void reserveSlot(long orderId, Request input) {
+        db.sql("SELECT id FROM store WHERE id=? FOR SHARE").param(input.storeId()).query(Long.class).single();
+        int capacity = db.sql("""
+                SELECT t.capacity FROM store_time_slot t JOIN store s ON s.id=t.store_id
+                WHERE t.store_id=? AND t.start_hour=? AND t.start_hour>=s.open_hour AND t.start_hour<s.close_hour
+                FOR UPDATE OF t
+                """).params(input.storeId(), input.hour()).query(Integer.class).optional()
+                .orElseThrow(() -> new ResponseStatusException(CONFLICT, "SLOT_FULL"));
+        if (!input.date().atTime(input.hour(), 0).isAfter(availability.localTime()))
+            throw new ResponseStatusException(CONFLICT, "SLOT_FULL");
+        int occupied = db.sql("""
+                SELECT COUNT(*) FROM return_appointment WHERE store_id=? AND appointment_date=? AND start_hour=?
+                AND status IN ('PENDING','APPROVED') AND order_id<>?
+                """).params(input.storeId(), input.date(), input.hour(), orderId).query(Integer.class).single();
+        if (occupied >= capacity) throw new ResponseStatusException(CONFLICT, "SLOT_FULL");
+    }
+
+    private void log(Row row, UserView actor, String action, String reason, String message, Appointment appointment) {
         long event = events.append(row.id(), action, "RENTING", "RENTING", actor == null ? null : Long.valueOf(actor.id()),
                 actor == null ? "SYSTEM" : actor.role(), reason, store.encode(appointment));
         messages.write(row.userId(), event, "订单 " + row.orderNo() + " " + message);
@@ -104,14 +120,18 @@ public class ReturnAppointments {
         expire(orders.lock(id));
     }
 
-    private void expire(Row row) {
+    private Appointment expire(Row row) {
         var item = store.appointment(row.id());
-        if (row.status() != OrderStatus.RENTING || item == null || !ended(item, availability.localTime())) return;
+        if (row.status() != OrderStatus.RENTING || !active(item) || !ended(item, availability.localTime())) return item;
         String reason = "预约时段已结束";
-        if (db.sql("UPDATE return_appointment SET status='EXPIRED',reason=? WHERE id=? AND active_order=?")
-                .params(reason, item.id(), row.id()).update() == 1) {
-            log(row, null, "RETURN_EXPIRE", reason, "还车预约已过期，仍可在约定门店现场还车或重新预约");
-        }
+        db.sql("UPDATE return_appointment SET status='EXPIRED',reason=? WHERE id=?").params(reason, item.id()).update();
+        var expired = store.appointment(row.id());
+        log(row, null, "RETURN_EXPIRE", reason, "还车预约已过期，仍可在约定门店现场还车或重新预约", expired);
+        return expired;
+    }
+
+    private static boolean active(Appointment item) {
+        return item != null && ("PENDING".equals(item.status()) || "APPROVED".equals(item.status()));
     }
 
     @PostMapping("/orders/{id}/return-appointments")
@@ -122,28 +142,23 @@ public class ReturnAppointments {
                 key, input, Order.class, () -> {
             var row = orders.lock(id);
             requireRenting(row);
-            expire(row);
-            var old = store.appointment(id);
+            var old = expire(row);
             if (!Objects.equals(input.previousId(), old == null ? null : old.id()))
                 throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
             checkRoute(row, input.storeId());
             var fee = charge(row, input.storeId());
             if (input.fee().compareTo(fee) != 0) throw new ResponseStatusException(CONFLICT, "FEE_CHANGED");
-            db.sql("SELECT id FROM store WHERE id=? FOR SHARE").param(input.storeId()).query(Long.class).single();
-            db.sql("SELECT capacity FROM store_time_slot WHERE store_id=? AND start_hour=? FOR UPDATE")
-                    .params(input.storeId(), input.hour()).query(Integer.class).optional()
-                    .orElseThrow(() -> new ResponseStatusException(CONFLICT, "SLOT_FULL"));
-            if (slots(actor, id, input.storeId(), input.date()).data().slots().stream()
-                    .noneMatch(s -> s.hour() == input.hour() && s.remaining() > 0))
-                throw new ResponseStatusException(CONFLICT, "SLOT_FULL");
-            db.sql("UPDATE return_appointment SET status='CANCELLED' WHERE active_order=?").param(id).update();
+            reserveSlot(id, input);
+            // The locked order protects its appointment. Avoid searching a missing unique active key before inserting.
+            if (active(old)) db.sql("UPDATE return_appointment SET status='CANCELLED' WHERE id=?").param(old.id()).update();
             db.sql("""
                     INSERT INTO return_appointment(order_id,store_id,appointment_date,start_hour,abnormal,note,fee,status)
                     VALUES(?,?,?,?,?,?,?,'PENDING')
                     """).params(id, input.storeId(), input.date(), input.hour(), input.abnormal(),
                     input.note() == null ? "" : input.note().strip(), fee).update();
-            log(row, actor, "RETURN_APPLY", null, "还车预约已提交");
-            return store.view(row, true);
+            var latest = store.appointment(id);
+            log(row, actor, "RETURN_APPLY", null, "还车预约已提交", latest);
+            return store.view(row, true, latest);
         }));
     }
 
@@ -158,10 +173,11 @@ public class ReturnAppointments {
             var item = store.appointment(id);
             if (item != null && item.id() == appointmentId && ended(item, availability.localTime()))
                 throw new ResponseStatusException(CONFLICT, "SLOT_EXPIRED");
-            if (db.sql("UPDATE return_appointment SET status='CANCELLED' WHERE active_order=? AND id=?")
-                    .params(id, appointmentId).update() != 1) throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
-            log(row, actor, "RETURN_CANCEL", null, "还车时段已撤销，约定还车门店不变");
-            return store.view(row, true);
+            if (!active(item) || item.id() != appointmentId) throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
+            db.sql("UPDATE return_appointment SET status='CANCELLED' WHERE id=?").param(appointmentId).update();
+            var latest = store.appointment(id);
+            log(row, actor, "RETURN_CANCEL", null, "还车时段已撤销，约定还车门店不变", latest);
+            return store.view(row, true, latest);
         }));
     }
 
@@ -205,7 +221,7 @@ public class ReturnAppointments {
             db.sql("UPDATE return_appointment SET status=?,reason=?,reviewer_id=? WHERE id=?")
                     .params(result, reason, Long.parseLong(actor.id()), item.id()).update();
             log(row, actor, approve ? "RETURN_APPROVE" : "RETURN_REJECT", reason,
-                    approve ? "还车预约已通过" : "还车预约被拒绝，" + reason);
+                    approve ? "还车预约已通过" : "还车预约被拒绝，" + reason, store.appointment(id));
             return new IdempotencyService.Result(String.valueOf(appointmentId), result);
         }));
     }

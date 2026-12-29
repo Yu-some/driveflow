@@ -33,7 +33,9 @@ import java.util.function.IntFunction;
 
 import static com.driveflow.modules.order.OrderStatus.*;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -49,7 +51,7 @@ class OrderIntegrationTest {
     @Autowired TaskService tasks;
     @Autowired RuntimeService runtime;
     @Autowired HistoryService history;
-    @Autowired ReservationWorkflow workflow;
+    @MockitoSpyBean ReservationWorkflow workflow;
     @Autowired TransactionTemplate tx;
     @Autowired MockMvc http;
     @Autowired ObjectMapper json;
@@ -298,6 +300,55 @@ class OrderIntegrationTest {
     private org.springframework.test.web.servlet.request.RequestPostProcessor as(UserView actor) {
         return authentication(UsernamePasswordAuthenticationToken.authenticated(actor, null,
                 List.of(new SimpleGrantedAuthority("ROLE_" + actor.role()))));
+    }
+
+    @Test
+    void approvalLosesToExpiryAtTheBeijingDayBoundary() throws Exception {
+        var order = orders.book(driver, UUID.randomUUID(), booking);
+        long id = Long.parseLong(order.id());
+        var boundary = booking.startDate().plusDays(1).atStartOfDay();
+        doReturn(boundary).when(calendar).localTime();
+        doReturn(boundary.toLocalDate()).when(calendar).today();
+        assertEquals(1, race(2, i -> {
+            if (i == 1) return orders.decide(id, admin, UUID.randomUUID(), new Review(Decision.APPROVE, null));
+            expiry.scan(Long.valueOf(driver.id()), id);
+            return orders.detail(id, driver, false);
+        }, "INVALID_STATE"));
+        expiry.scan(Long.valueOf(driver.id()), id);
+        assertEquals(EXPIRED, orders.detail(id, driver, false).status());
+        assertEquals(1, count("order_event WHERE action='EXPIRE' AND order_id=?", id));
+        assertEquals(0, count("order_event WHERE action='APPROVE' AND order_id=?", id));
+        assertEquals(1, count("notification WHERE recipient_id=?", Long.parseLong(driver.id())));
+        assertEquals(0, tasks.createTaskQuery().processInstanceBusinessKey(order.orderNo()).count());
+    }
+
+    @Test
+    void expiryFailureIsRetriedWithoutBlockingTheRestOfTheBatch() {
+        var first = orders.book(driver, UUID.randomUUID(), booking);
+        var later = new Dates(booking.vehicleId(), booking.endDate(), booking.endDate().plusDays(1));
+        var quote = orders.quote(later);
+        var second = orders.book(driver, UUID.randomUUID(),
+                new Booking(later.vehicleId(), later.startDate(), later.endDate(), quote.quoteFingerprint()));
+        long firstId = Long.parseLong(first.id());
+        long secondId = Long.parseLong(second.id());
+        String instance = orders.requireVisible(firstId, admin, true).processId();
+        doThrow(new IllegalStateException("test expiry failure")).when(workflow).terminate(instance, "EXPIRED");
+        doReturn(later.endDate()).when(calendar).today();
+        doReturn(later.endDate().atStartOfDay()).when(calendar).localTime();
+
+        expiry.scan(Long.valueOf(driver.id()), null);
+        assertEquals(PENDING, orders.detail(firstId, driver, false).status());
+        assertEquals(EXPIRED, orders.detail(secondId, driver, false).status());
+        assertEquals(0, count("order_event WHERE action='EXPIRE' AND order_id=?", firstId));
+        assertEquals(1, tasks.createTaskQuery().processInstanceId(instance).count());
+
+        doCallRealMethod().when(workflow).terminate(instance, "EXPIRED");
+        expiry.scan(Long.valueOf(driver.id()), null);
+        expiry.scan(Long.valueOf(driver.id()), null);
+        assertEquals(EXPIRED, orders.detail(firstId, driver, false).status());
+        assertEquals(1, count("order_event WHERE action='EXPIRE' AND order_id=?", firstId));
+        assertEquals(1, count("order_event WHERE action='EXPIRE' AND order_id=?", secondId));
+        assertEquals(0, tasks.createTaskQuery().processInstanceId(instance).count());
     }
 
     @Test
