@@ -4,6 +4,7 @@ import type { Page } from '../../../api/order'
 import type { User } from '../../../api/session'
 import { useSession } from '../../../stores/session'
 import { listUsers, maskPhone, updateUser, userError, type AdminUserPatch } from '../../../api/user'
+import { listUserLicenseStatuses, type UserLicenseBrief } from '../../../api/license'
 
 import { request } from '../../../api/client'
 import { useStores } from '../../../api/stores'
@@ -26,6 +27,7 @@ const data = ref<Page<User>>()
 const loading = ref(false)
 const error = ref('')
 const notice = ref('')
+const licenseStatuses = ref<Record<string, UserLicenseBrief>>({})
 let latest = 0
 
 async function load(index = 1) {
@@ -36,6 +38,17 @@ async function load(index = 1) {
   try {
     const result = await listUsers({ username: username.value, status: status.value, page: index, size: 10 })
     if (token === latest) data.value = result
+    const userIds = result.items.filter(user => user.role === 'USER').map(user => user.id)
+    if (userIds.length) {
+      try {
+        const briefs = await listUserLicenseStatuses(userIds)
+        if (token === latest) licenseStatuses.value = Object.fromEntries(briefs.map(item => [String(item.userId), item]))
+      } catch {
+        if (token === latest) licenseStatuses.value = {}
+      }
+    } else if (token === latest) {
+      licenseStatuses.value = {}
+    }
   } catch (e) {
     if (token === latest) error.value = userError(e)
   } finally {
@@ -56,6 +69,29 @@ function reset() {
 }
 function roleLabel(role: string) {
   return role === 'ADMIN' ? '门店管理员' : '普通用户'
+}
+const licenseLabels: Record<string, string> = {
+  MISSING: '未提交', PENDING_REVIEW: '审核中', VERIFIED: '已认证', REJECTED: '已拒绝', EXPIRED: '已过期',
+}
+function licenseOf(userId: string) { return licenseStatuses.value[userId] }
+function licenseLabel(userId: string) {
+  const item = licenseOf(userId)
+  return item ? licenseLabels[item.status] || item.status : '…'
+}
+function licenseTone(userId: string) {
+  const status = licenseOf(userId)?.status
+  return status === 'VERIFIED' ? 'ok' : status === 'PENDING_REVIEW' ? 'wait'
+    : status === 'REJECTED' || status === 'EXPIRED' ? 'bad' : 'neutral'
+}
+function licenseHint(userId: string) {
+  const item = licenseOf(userId)
+  if (!item?.validUntil) return ''
+  if (item.status === 'EXPIRED') return '已过期 ' + item.validUntil
+  if (item.status === 'VERIFIED') {
+    const days = Math.ceil((new Date(item.validUntil + 'T23:59:59+08:00').getTime() - Date.now()) / 86400000)
+    return days <= 30 ? '即将到期 ' + item.validUntil : '有效期至 ' + item.validUntil
+  }
+  return '申请有效期至 ' + item.validUntil
 }
 function isSelf(user: User) {
   return user.id === session.user?.id
@@ -141,7 +177,7 @@ async function toggleStatus() {
     <div class="split title">
       <div>
         <h2>账号管理</h2>
-        <p class="sub">按用户名或状态查询，维护昵称、电话及启停状态。停用仅阻止登录和使用，不会删除历史订单。</p>
+        <p class="sub">按用户名或状态查询，维护昵称、电话及启停状态。停用仅阻止登录和使用，不会删除历史订单；驾驶资格列显示模拟证件状态与到期提示，材料审核见「驾驶资格审核」页。</p>
       </div>
       <button class="soft" @click="load(page)">刷新列表</button>
     </div>
@@ -168,7 +204,7 @@ async function toggleStatus() {
         <div class="scroll">
           <table>
             <thead>
-              <tr><th>用户</th><th>昵称</th><th>联系电话</th><th>角色</th><th>状态</th><th>操作</th></tr>
+              <tr><th>用户</th><th>昵称</th><th>联系电话</th><th>角色</th><th>状态</th><th>驾驶资格</th><th>操作</th></tr>
             </thead>
             <tbody>
               <tr v-for="user in data.items" :key="user.id">
@@ -182,6 +218,13 @@ async function toggleStatus() {
                 </select></td>
                 <td><span class="pill" :class="user.status === 'ACTIVE' ? 'active' : 'off'">
                   {{ user.status === 'ACTIVE' ? '正常' : '已停用' }}</span></td>
+                <td>
+                  <template v-if="user.role === 'USER'">
+                    <span class="pill" :class="licenseTone(user.id)">{{ licenseLabel(user.id) }}</span>
+                    <small v-if="licenseHint(user.id)" class="sub block">{{ licenseHint(user.id) }}</small>
+                  </template>
+                  <span v-else class="sub">—</span>
+                </td>
                 <td class="actions">
                   <button class="soft" @click="openEdit(user)">维护</button>
                   <button class="line" :disabled="isSelf(user)" @click="askToggle(user)">
@@ -254,6 +297,10 @@ async function toggleStatus() {
 .pill { display:inline-block; border-radius:20px; padding:4px 11px; font-size:13px; font-weight:700; }
 .pill.active { color:#0b7949; background:#e5f8ef; }
 .pill.off { color:#9b3a2a; background:#ffede9; }
+.pill.ok { color:#0b7949; background:#e5f8ef; }
+.pill.wait { color:#9a6400; background:#fff7e6; }
+.pill.bad { color:#9b3a2a; background:#ffede9; }
+.pill.neutral { color:#5b6b82; background:#eef3fa; }
 .actions { white-space:nowrap; }
 .actions button { padding:7px 12px; }
 .pager { margin-top:16px; }
@@ -273,7 +320,7 @@ async function toggleStatus() {
   tr { display:grid; grid-template-columns:1fr auto; gap:4px 10px; border-bottom:1px solid var(--line); padding:12px 0; }
   td { border:0; padding:3px 0; white-space:normal; }
   td:first-child { grid-column:1/-1; }
-  td:nth-child(5) { justify-self:start; }
+  td:nth-child(5), td:nth-child(6) { justify-self:start; }
   td.actions { grid-column:1/-1; display:flex; gap:8px; margin-top:6px; }
 }
 @media(max-width:500px) { .filters { grid-template-columns:1fr; } }

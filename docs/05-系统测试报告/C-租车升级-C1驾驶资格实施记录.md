@@ -45,3 +45,13 @@ B 的 PR #50 已合入 V12 优惠规则、`GET /promotions` 与 `PromotionPricin
 - 前端 `web/src/api/member.ts` 新增 `UserCoupon`、`listMyCoupons`、`claimCoupon` 和券错误文案；`MemberCenterView.vue` 的「我的券包」页签由占位改为真实功能：显示我的券包（可使用/订单占用中/已使用/已过期/已停用/未生效、门槛、有效期、关联订单）与 B 的 `GET /promotions` 可领取规则，支持领取后即时刷新；页面明确说明订单选券入口待 A 接入。
 - 交接文档 `docs/03-设计规格说明书/接口/C5-用户券包与订单用券交接.md` 记录 A 的报价、下单 hold、取消/拒绝/过期 release、结算 redeem 顺序和错误边界；同步更新接口清单与数据字典。
 - 验证：`MultistoreAccessIntegrationTest` 新增 `couponWalletClaimsAreOwnerScopedAndOrderLifecycleHoldsThenReturnsOrRedeems`，定向 **7 项通过**；在空 `driveflow_test` 库上全量测试 **144 项通过，0 失败 0 错误 0 跳过**，Flyway 从空库一次应用 V1–V14 共 14 个迁移到 v14；前端 `vue-tsc --noEmit`、`eslint src --max-warnings 0`、Vite production build 退出 0。未做浏览器人工验收；A 的订单选券/占用/核销/返还及改单续租中的券处理尚未接入，C 侧交付不能标成 C5 全链路完成。
+
+## C 收尾补齐（C1/C2/C3，2026-12-29 晚）
+
+- C1 账号列表资格摘要：新增 `GET /api/v1/admin/driver-license-statuses?userIds=...` 和 `DriverLicenseData.UserLicenseBrief`（userId、status、eligibleNow、depositFreeEligible、validUntil），仅总部 ADMIN 可读，不返回证件号码和文件；`UsersView.vue` 增加「驾驶资格」列（未提交/审核中/已认证/已拒绝/已过期、有效期和 30 天内到期提示）；`RegisterView.vue` 补充虚构测试样证提示。
+- C2 版本化到期提醒：V16 `order_reminder` 以（order_id、order_version、kind）唯一去重；`OrderReminderService.remindDue(orderId)` 在租单距约定归还不足 24 小时发 `REMINDER_DUE_SOON`，超过约定时刻发 `REMINDER_OVERDUE`，事件和站内信在同一事务内写入；`OrderReminderJob` 每 60 秒扫描 RENTING 订单（首次延迟 5 分钟，避免测试启动时插入事件）。续租/改单生效使 `order_version` 递增后按新截止重新判断，状态非 RENTING 不发。
+- C2 付款/退款提醒：`PaymentService.pay` 的首付/补款成功、`retry` 的退款/解冻重试成功、`refundOnClosed` 的退款/解冻，以及实际被 `OrderService` 调用的 `OrderPaymentPort.refundOnClosed` 都会在付款事务内写 `PAYMENT_SUCCESS` / `REFUND_SUCCESS` / `DEPOSIT_RELEASED` 事件与本人站内信；重复付款、重复取消或已处理的重试不重复产生。`OrderDetail.vue` 补充对应时间线中文标签和说明。
+- C2 行程页：`TripView.vue` 按 `timeModel` 区分时刻订单与自然日订单的截止口径（不再把时分单写成自然日单），显示还车门店地址、通用取还指引、电话，并增加第三方地图导航链接和前往订单详情办理续租/改约/还车预约的入口；续租、改约仍调用 A 的订单变更与还车预约服务。
+- C3 取还指引：`OrderAfterSalesPanel.vue` 在订单的自助服务区显示当前取车店与还车店的通用 `directions`。
+- 本轮验证：新增 `MessagePushIntegrationTest.versionedRemindersSendOncePerOrderVersionAndKind` 与 `paymentAndRefundSuccessCreateSingleInboxMessages`，`DriverLicenseIntegrationTest` 补账号资格摘要与门店账号 403 断言；定向 `MessagePushIntegrationTest` **4 项通过**、`DriverLicenseIntegrationTest` **2 项通过**。在空 `driveflow_test` 库上全量 **147 项通过，0 失败 0 错误 0 跳过**，Flyway V1–V16 共 16 个迁移一次应用到 v16；前端 `vue-tsc --noEmit`、`eslint src --max-warnings 0`、Vite production build 退出 0。未做浏览器人工验收。
+- 仍未做：A 的订单选券/占用/核销/返还及改单续租券处理（C 侧券包和 `eligibleCouponCodes` 已备）；C1 的「续租跨过驾驶证有效期重新校验」仍需 A 在 `OrderChanges` 等订单变更生效入口调用 `DriverLicenseService.eligibility`；C5 全链路验收仍需 A 的改单/续租报价接收 `packageCode`/`couponCode` 并接入 `PromotionPricing`。
