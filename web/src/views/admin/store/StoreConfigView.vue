@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref, watch } from 'vue'
 import { currentFees, saveFees, saveStore, storeConfigError } from '../../../api/storeConfig'
-import { hourText, useStores, type Store } from '../../../api/stores'
+import { hourText, storeCategories, storeCategoryLabel, useStores, type Store } from '../../../api/stores'
 
 const { stores, reload } = useStores()
 const error = ref('')
@@ -12,6 +12,8 @@ const feeBusy = ref(false)
 const emptyForm = () => ({
   id: undefined as number | undefined, city: '', name: '', address: '', phone: '',
   openHour: 9, closeHour: 18, capacities: [3, 3, 3, 3, 3, 3, 3, 3, 3],
+  category: 'CITY' as 'CITY' | 'AIRPORT' | 'RAILWAY', latitude: null as number | null,
+  longitude: null as number | null, selfPickup: false, selfReturn: false, directions: '',
 })
 const form = reactive(emptyForm())
 const editing = ref(false)
@@ -29,6 +31,8 @@ function edit(store: Store) {
     id: store.id, city: store.city, name: store.name, address: store.address, phone: store.phone,
     openHour: store.openHour, closeHour: store.closeHour,
     capacities: store.capacities.slice(0, Math.max(0, store.closeHour - store.openHour)),
+    category: store.category || 'CITY', latitude: store.latitude ?? null, longitude: store.longitude ?? null,
+    selfPickup: !!store.selfPickup, selfReturn: !!store.selfReturn, directions: store.directions || '',
   })
   editing.value = true
   error.value = ''
@@ -45,7 +49,10 @@ async function submit() {
   notice.value = ''
   try {
     const wasEditing = editing.value
-    await saveStore({ ...form })
+    const numberOrNull = (v: number | string | null) =>
+      v === null || v === '' ? null : Number(v)
+    await saveStore({ ...form, latitude: numberOrNull(form.latitude as number | string | null),
+      longitude: numberOrNull(form.longitude as number | string | null) })
     notice.value = wasEditing ? '门店已更新。' : '门店已创建。'
     reset()
     await reload()
@@ -91,7 +98,22 @@ async function submitFees() {
           <label>门店名称 <input v-model.trim="form.name" maxlength="80" required></label>
           <label>地址 <input v-model.trim="form.address" maxlength="160" required></label>
           <label>联系电话 <input v-model.trim="form.phone" maxlength="24" required></label>
+          <label>网点类型
+            <select v-model="form.category">
+              <option v-for="[code,label] in storeCategories" :key="code" :value="code">{{ label }}</option>
+            </select>
+          </label>
+          <label>纬度（虚构坐标，可留空）<input v-model.number="form.latitude" type="number" min="-90" max="90" step="0.000001" placeholder="如 39.080000"></label>
+          <label>经度（虚构坐标，可留空）<input v-model.number="form.longitude" type="number" min="-180" max="180" step="0.000001" placeholder="如 117.200000"></label>
         </div>
+        <div class="row">
+          <label><input v-model="form.selfPickup" type="checkbox"> 支持自助取车</label>
+          <label><input v-model="form.selfReturn" type="checkbox"> 支持自助还车</label>
+        </div>
+        <label>通用取还指引（公开展示，不写具体车位与订单信息）
+          <textarea v-model.trim="form.directions" maxlength="500" rows="2" placeholder="例如：到店后前往前台旁的专属停车区，按指引验车。"></textarea>
+        </label>
+        <p class="note">经纬度须成对填写；未配置坐标的门店仍可在列表中选店，只是不显示在地图上。既有门店默认人工办理。</p>
         <div class="row">
           <label>开门时间 <input v-model.number="form.openHour" type="number" min="0" max="23" required class="short"></label>
           <label>关门时间 <input v-model.number="form.closeHour" type="number" min="1" max="24" required class="short"></label>
@@ -112,16 +134,17 @@ async function submitFees() {
       <section class="box">
         <h3>门店列表（{{ stores.length }}）</h3>
         <table>
-          <thead><tr><th>编号</th><th>城市</th><th>名称</th><th>营业时段</th><th>操作</th></tr></thead>
+          <thead><tr><th>编号</th><th>城市</th><th>名称</th><th>类型 / 能力</th><th>营业时段</th><th>操作</th></tr></thead>
           <tbody>
             <tr v-for="s in stores" :key="s.id">
               <td>{{ s.id }}</td>
               <td>{{ s.city }}</td>
               <td>{{ s.name }}</td>
+              <td>{{ storeCategoryLabel(s.category) }}<small v-if="s.selfPickup || s.selfReturn" class="sub"> · {{ s.selfPickup ? '自助取' : '' }}{{ s.selfPickup && s.selfReturn ? '/' : '' }}{{ s.selfReturn ? '自助还' : '' }}</small></td>
               <td>{{ hourText(s.openHour) }}–{{ hourText(s.closeHour) }}</td>
               <td><button type="button" class="soft" @click="edit(s)">编辑</button></td>
             </tr>
-            <tr v-if="!stores.length"><td colspan="5">暂无门店</td></tr>
+            <tr v-if="!stores.length"><td colspan="6">暂无门店</td></tr>
           </tbody>
         </table>
       </section>

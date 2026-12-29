@@ -17,7 +17,10 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.*;
+import java.util.stream.Collectors;
 
 import static org.springframework.http.HttpStatus.*;
 
@@ -43,12 +46,18 @@ public class StoreController {
     public record Location(Long id, @NotBlank @Size(max=40) String city, @NotBlank @Size(max=80) String name,
                            @NotBlank @Size(max=160) String address, @NotBlank @Size(max=24) String phone,
                            @Min(0) int openHour, @Max(24) int closeHour,
-                           @NotNull List<@NotNull @Min(0) @Max(100) Integer> capacities) {}
+                           @NotNull List<@NotNull @Min(0) @Max(100) Integer> capacities,
+                           @DecimalMin("-90.0") @DecimalMax("90.0") @Digits(integer = 3, fraction = 6) BigDecimal latitude,
+                           @DecimalMin("-180.0") @DecimalMax("180.0") @Digits(integer = 3, fraction = 6) BigDecimal longitude,
+                           @Pattern(regexp = "CITY|AIRPORT|RAILWAY") String category,
+                           Boolean selfPickup, Boolean selfReturn, @Size(max = 500) String directions) {}
+    private record StoreFlags(String city, String category, boolean selfPickup, boolean selfReturn) {}
     public record Fees(@NotNull @DecimalMin("0") @Digits(integer=8,fraction=2) BigDecimal localFee,
                        @NotNull @DecimalMin("0") @Digits(integer=8,fraction=2) BigDecimal remoteFee) {}
     public record Assignment(@Positive long userId, @JsonProperty(required = true) @Positive Long storeId) {}
     public record Move(long vehicleId, long toStoreId) {}
     public record Decision(@NotNull Boolean approve) {}
+    public record StoreAvailability(long storeId, int availableCars) {}
 
     @GetMapping("/stores")
     public ApiResponse<?> stores() {
@@ -58,7 +67,42 @@ public class StoreController {
                 AND t.start_hour>=s.open_hour AND t.start_hour<s.close_hour GROUP BY s.id ORDER BY s.id
                 """).query((r,n) -> new Location(r.getLong("id"), r.getString("city"), r.getString("name"),
                 r.getString("address"), r.getString("phone"), r.getInt("open_hour"), r.getInt("close_hour"),
-                Arrays.stream(r.getString("limits_csv").split(",")).map(Integer::valueOf).toList())).list());
+                Arrays.stream(r.getString("limits_csv").split(",")).map(Integer::valueOf).toList(),
+                r.getBigDecimal("latitude"), r.getBigDecimal("longitude"), r.getString("category"),
+                r.getBoolean("self_pickup"), r.getBoolean("self_return"), r.getString("directions"))).list());
+    }
+
+    /**
+     * 地图/列表选店使用的门店当前可用车数：上架且当前在店、且不被已有时分/自然日订单占用的车辆数。
+     * 与 A 的 Availability 共用占用、整备、逾期和异地尾单判断；只返回数量，不泄露车牌或订单信息。
+     */
+    @GetMapping("/stores/availability")
+    public ApiResponse<List<StoreAvailability>> storeAvailability(
+            @RequestParam(required = false) OffsetDateTime startAt,
+            @RequestParam(required = false) OffsetDateTime endAt,
+            @RequestParam(required = false) LocalDate startDate,
+            @RequestParam(required = false) LocalDate endDate,
+            @RequestParam(required = false) Long returnStoreId) {
+        boolean timed = startAt != null || endAt != null;
+        if (timed && (startAt == null || endAt == null || startDate != null || endDate != null)) {
+            throw new ResponseStatusException(BAD_REQUEST, "INVALID_TIME_RANGE");
+        }
+        if (!timed && (startDate == null || endDate == null)) {
+            throw new ResponseStatusException(BAD_REQUEST, "INVALID_DATES");
+        }
+        if (timed) availability.validateTime(startAt, endAt);
+        else availability.validate(startDate, endDate);
+        List<Long> storeIds = db.sql("SELECT id FROM store ORDER BY id").query(Long.class).list();
+        List<long[]> vehicles = db.sql("SELECT id,current_store_id FROM vehicle WHERE status='LISTED' ORDER BY id")
+                .query((rs, n) -> new long[]{rs.getLong(1), rs.getLong(2)}).list();
+        List<Long> ids = vehicles.stream().map(row -> row[0]).toList();
+        Set<Long> blocked = timed
+                ? availability.blockedAt(ids, startAt.toInstant(), endAt.toInstant(), returnStoreId)
+                : availability.blocked(ids, startDate, endDate, returnStoreId);
+        Map<Long, Long> counts = vehicles.stream().filter(row -> !blocked.contains(row[0]))
+                .collect(Collectors.groupingBy(row -> row[1], Collectors.counting()));
+        return ApiResponse.ok(storeIds.stream()
+                .map(id -> new StoreAvailability(id, counts.getOrDefault(id, 0L).intValue())).toList());
     }
 
     @PostMapping("/admin/stores")
@@ -66,17 +110,34 @@ public class StoreController {
         var time = availability.localTime();
         if (input.openHour() >= input.closeHour() || input.capacities().size() != input.closeHour()-input.openHour())
             throw new ResponseStatusException(BAD_REQUEST, "INVALID_HOURS");
+        if ((input.latitude() == null) != (input.longitude() == null))
+            throw new ResponseStatusException(BAD_REQUEST, "INVALID_STORE_LOCATION");
+        String directions = input.directions() == null || input.directions().isBlank() ? null : input.directions().trim();
         Long id = input.id();
         if (id == null) {
-            db.sql("INSERT INTO store(city,name,address,phone,open_hour,close_hour) VALUES(?,?,?,?,?,?)")
-                    .params(input.city(), input.name(), input.address(), input.phone(), input.openHour(), input.closeHour()).update();
+            String category = input.category() == null ? "CITY" : input.category();
+            db.sql("""
+                    INSERT INTO store(city,name,address,phone,open_hour,close_hour,latitude,longitude,category,
+                      self_pickup,self_return,directions)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+                    """).params(input.city(), input.name(), input.address(), input.phone(), input.openHour(),
+                    input.closeHour(), input.latitude(), input.longitude(), category, Boolean.TRUE.equals(input.selfPickup()),
+                    Boolean.TRUE.equals(input.selfReturn()), directions).update();
             id = db.sql("SELECT LAST_INSERT_ID()").query(Long.class).single();
         } else {
-            var city = db.sql("SELECT city FROM store WHERE id=? FOR UPDATE").param(id).query(String.class)
+            var current = db.sql("SELECT city,category,self_pickup,self_return FROM store WHERE id=? FOR UPDATE").param(id)
+                    .query((r,n) -> new StoreFlags(r.getString("city"), r.getString("category"),
+                            r.getBoolean("self_pickup"), r.getBoolean("self_return")))
                     .optional().orElseThrow(() -> new ResponseStatusException(NOT_FOUND, "INVALID_STORE"));
-            if (!city.equals(input.city())) throw new ResponseStatusException(BAD_REQUEST, "INVALID_STORE");
-            db.sql("UPDATE store SET name=?,address=?,phone=?,open_hour=?,close_hour=? WHERE id=?")
-                    .params(input.name(), input.address(), input.phone(), input.openHour(), input.closeHour(), id).update();
+            if (!current.city().equals(input.city())) throw new ResponseStatusException(BAD_REQUEST, "INVALID_STORE");
+            String category = input.category() == null ? current.category() : input.category();
+            boolean selfPickup = input.selfPickup() == null ? current.selfPickup() : input.selfPickup();
+            boolean selfReturn = input.selfReturn() == null ? current.selfReturn() : input.selfReturn();
+            db.sql("""
+                    UPDATE store SET name=?,address=?,phone=?,open_hour=?,close_hour=?,latitude=?,longitude=?,
+                      category=?,self_pickup=?,self_return=?,directions=? WHERE id=?
+                    """).params(input.name(), input.address(), input.phone(), input.openHour(), input.closeHour(),
+                    input.latitude(), input.longitude(), category, selfPickup, selfReturn, directions, id).update();
         }
         for (int h = input.openHour(); h < input.closeHour(); h++) {
             int capacity = input.capacities().get(h-input.openHour());

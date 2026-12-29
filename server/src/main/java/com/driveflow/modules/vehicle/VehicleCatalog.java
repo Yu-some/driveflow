@@ -12,6 +12,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -63,13 +64,15 @@ public class VehicleCatalog {
             @RequestParam(required = false) Long pickupStoreId, @RequestParam(required = false) Long returnStoreId,
             @RequestParam(required = false) LocalDate startDate,
             @RequestParam(required = false) LocalDate endDate, @RequestParam(required = false) String category,
+            @RequestParam(required = false) OffsetDateTime startAt,
+            @RequestParam(required = false) OffsetDateTime endAt,
             @RequestParam(required = false) String model, @RequestParam(required = false) String brand,
             @RequestParam(required = false) BigDecimal minPrice, @RequestParam(required = false) BigDecimal maxPrice,
             @RequestParam(required = false) String energy, @RequestParam(required = false) String gearbox,
             @RequestParam(required = false) @Min(1) @Max(9) Integer minSeats,
             @RequestParam(required = false) @Min(0) @Max(2000) Integer minLuggage,
             @RequestParam(defaultValue = "1") @Min(1) int page, @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
-        if (!Set.of("pickupStoreId", "returnStoreId", "startDate", "endDate", "category", "model", "brand",
+        if (!Set.of("pickupStoreId", "returnStoreId", "startDate", "endDate", "startAt", "endAt", "category", "model", "brand",
                 "minPrice", "maxPrice", "energy", "gearbox", "minSeats", "minLuggage", "page", "size")
                 .containsAll(params.keySet()) || (minPrice != null && minPrice.signum() < 0)
                 || (maxPrice != null && maxPrice.signum() < 0)
@@ -78,19 +81,32 @@ public class VehicleCatalog {
                 || (gearbox != null && !GEARBOXES.contains(gearbox))) {
             throw new ResponseStatusException(BAD_REQUEST, "INVALID_FILTER");
         }
+        boolean timed = startAt != null || endAt != null;
+        boolean dated = startDate != null || endDate != null;
+        if ((timed && dated) || (timed && (startAt == null || endAt == null))) {
+            throw new ResponseStatusException(BAD_REQUEST, "INVALID_FILTER");
+        }
+        if (timed) {
+            availability.validateTime(startAt, endAt);
+            if (pickupStoreId != null) availability.validateBusinessHours(pickupStoreId, startAt);
+            if (returnStoreId != null) availability.validateBusinessHours(returnStoreId, endAt);
+        }
         var ids = bind(db.sql(IDS + FILTERS + " ORDER BY id"), pickupStoreId, category, brand, model, energy,
                 gearbox, minSeats, minLuggage, minPrice, maxPrice).query(Long.class).list();
         Map<String, Integer> models = modelCounts(pickupStoreId, category, brand, model, energy, gearbox,
                 minSeats, minLuggage, minPrice, maxPrice);
-        if (startDate != null || endDate != null) {
-            var busy = availability.blocked(ids, startDate, endDate, returnStoreId);
+        if (timed || startDate != null || endDate != null) {
+            var busy = timed ? availability.blockedAt(ids, startAt.toInstant(), endAt.toInstant(), returnStoreId)
+                    : availability.blocked(ids, startDate, endDate, returnStoreId);
             subtractBusyModels(models, busy);
             ids = ids.stream().filter(id -> !busy.contains(id)).toList();
         }
         var pageIds = ids.stream().skip((page - 1L) * size).limit(size).toList();
         var items = pageIds.isEmpty() ? List.<Car>of()
                 : cars(db.sql(SELECT + " AND v.id IN (:ids) ORDER BY v.id").param("ids", pageIds));
-        if (startDate != null && endDate != null && !items.isEmpty()) {
+        if (timed && !items.isEmpty()) {
+            items = withTotalsAt(items, startAt, endAt, pickupStoreId, returnStoreId);
+        } else if (startDate != null && endDate != null && !items.isEmpty()) {
             items = withTotals(items, startDate, endDate, pickupStoreId, returnStoreId);
         }
         var counted = items.stream().map(car -> new Car(car.id(), car.brand(), car.model(), car.category(),
@@ -151,6 +167,23 @@ public class VehicleCatalog {
             var vehicle = new BookingPricing.Vehicle(Long.parseLong(car.id()), "", car.brand(), car.model(),
                     new BigDecimal(car.dailyPrice()), "LISTED");
             String total = pricing.estimate(vehicle, start, end, from, to, relocation, card);
+            return new Car(car.id(), car.brand(), car.model(), car.category(), car.seats(), car.dailyPrice(),
+                    car.status(), car.currentStoreId(), car.energy(), car.gearbox(), car.luggageL(), total,
+                    car.sameModelCount(), car.imageIds());
+        }).toList();
+    }
+
+    /** 时分行程按页批量估价：与确认页使用同一分段算法与当前计价版本，基础保障口径与自然日列表一致。 */
+    private List<Car> withTotalsAt(List<Car> cars, OffsetDateTime startAt, OffsetDateTime endAt,
+                                    Long pickup, Long destination) {
+        var card = pricing.rateCard();
+        return cars.stream().map(car -> {
+            long from = pickup == null ? car.currentStoreId() : pickup;
+            long to = destination == null ? from : destination;
+            BigDecimal relocation = pricing.fee(from, to);
+            var vehicle = new BookingPricing.Vehicle(Long.parseLong(car.id()), "", car.brand(), car.model(),
+                    new BigDecimal(car.dailyPrice()), "LISTED");
+            String total = pricing.estimateAt(vehicle, startAt, endAt, from, to, relocation, card);
             return new Car(car.id(), car.brand(), car.model(), car.category(), car.seats(), car.dailyPrice(),
                     car.status(), car.currentStoreId(), car.energy(), car.gearbox(), car.luggageL(), total,
                     car.sameModelCount(), car.imageIds());

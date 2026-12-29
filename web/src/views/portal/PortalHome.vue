@@ -4,10 +4,12 @@ import { useRoute, useRouter } from 'vue-router'
 import { useSession } from '../../stores/session'
 import { fleet, today, plus, categories, energies, gearboxes, energyLabel, gearboxLabel, type Vehicle } from '../../api/vehicle'
 import { orderError } from '../../api/order'
+import { promotions, type PromotionCatalog } from '../../api/pricing'
 import { categoryLabels, formatDateTime, publicNews, type News } from '../../api/news'
 import { addFavorite, listFavorites, memberError, removeFavorite } from '../../api/member'
 import DriveIcon from '../../components/DriveIcon.vue'
 import CarPhoto from '../../components/CarPhoto.vue'
+import StoreMap from '../../components/StoreMap.vue'
 
 import { useStores } from '../../api/stores'
 const { stores, storeError } = useStores()
@@ -29,6 +31,12 @@ const benefits = [
 const slide = ref(0)
 const start = ref(today())
 const end = ref(plus(today(), 7))
+const mode = ref<'DAY' | 'TIME'>('DAY')
+const startTime = ref('10:00')
+const endTime = ref('10:00')
+const slots = Array.from({ length: 48 }, (_, i) => String(Math.floor(i / 2)).padStart(2, '0') + ':' + (i % 2 ? '30' : '00'))
+const startAt = computed(() => `${start.value}T${startTime.value}:00+08:00`)
+const endAt = computed(() => `${end.value}T${endTime.value}:00+08:00`)
 const category = ref('')
 const brand = ref('')
 const limit = ref(0)
@@ -73,6 +81,17 @@ const cars = ref<Vehicle[]>([])
 const loading = ref(false)
 const error = ref('')
 const latestNews = ref<News[]>([])
+const promoCatalog = ref<PromotionCatalog>({ packages: [], coupons: [] })
+const compareIds = ref<string[]>([])
+const compared = computed(() => compareIds.value
+  .map(id => cars.value.find(c => c.id === id))
+  .filter((c): c is Vehicle => !!c))
+function toggleCompare(id: string) {
+  if (compareIds.value.includes(id)) { compareIds.value = compareIds.value.filter(x => x !== id); return }
+  if (compareIds.value.length >= 3) { error.value = '最多同时对比 3 辆车，请先移除一辆。'; return }
+  compareIds.value = [...compareIds.value, id]
+}
+const foldText = (rate: number) => (rate * 10).toFixed(1).replace(/\.0$/, '')
 const results = computed(() => {
   const list = cars.value.filter(c => (!brand.value || c.brand === brand.value)
     && (!category.value || c.category === category.value) && (!limit.value || Number(c.dailyPrice) <= limit.value)
@@ -94,22 +113,36 @@ watch(() => route.fullPath, () => {
   clear()
   pickup.value = String(route.query.pickupStoreId || '1')
   destination.value = String(route.query.returnStoreId || '')
-  start.value = String(route.query.startDate || today())
-  end.value = String(route.query.endDate || plus(today(), 7))
+  const timedStart = String(route.query.startAt || '')
+  const timedEnd = String(route.query.endAt || '')
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(timedStart) && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(timedEnd)) {
+    mode.value = 'TIME'
+    start.value = timedStart.slice(0, 10)
+    end.value = timedEnd.slice(0, 10)
+    startTime.value = timedStart.slice(11, 16)
+    endTime.value = timedEnd.slice(11, 16)
+  } else {
+    mode.value = 'DAY'
+    start.value = String(route.query.startDate || today())
+    end.value = String(route.query.endDate || plus(today(), 7))
+  }
   category.value = String(route.query.category || '')
   saved.value = route.query.saved === '1'
 }, { immediate:true })
-watch([start,end,pickup,destination,energy,gearbox,minSeats,minLuggage], async ([s,e], _, invalidate) => {
+watch([start,end,mode,startTime,endTime,pickup,destination,energy,gearbox,minSeats,minLuggage], async ([s,e], _, invalidate) => {
   let current = true
   invalidate(() => { current = false })
   error.value = ''
   loading.value = true
   try {
-    const data = await fleet({
-      startDate: s, endDate: e, pickupStoreId: pickup.value, returnStoreId: destination.value || pickup.value,
+    const base = {
+      pickupStoreId: pickup.value, returnStoreId: destination.value || pickup.value,
       energy: energy.value || undefined, gearbox: gearbox.value || undefined,
       minSeats: minSeats.value || undefined, minLuggage: minLuggage.value || undefined,
-    })
+    }
+    const data = mode.value === 'TIME'
+      ? await fleet({ ...base, startAt: startAt.value, endAt: endAt.value })
+      : await fleet({ ...base, startDate: s, endDate: e })
     if (current) cars.value = data
   }
   catch (ex) { if (current) error.value = orderError(ex) }
@@ -117,14 +150,20 @@ watch([start,end,pickup,destination,energy,gearbox,minSeats,minLuggage], async (
 }, { immediate:true })
 function open(id?: string) {
   if (!start.value || !end.value || error.value || loading.value) return
-  router.push({ path: id ? '/portal/book' : '/portal/vehicles',
-    query: { vehicleId:id, pickupStoreId:pickup.value, returnStoreId:destination.value || undefined, startDate:start.value, endDate:end.value, category:category.value || undefined } })
+  if (mode.value === 'TIME' && endAt.value <= startAt.value) { error.value = '还车时刻必须晚于取车时刻。'; return }
+  const query = mode.value === 'TIME'
+    ? { vehicleId:id, pickupStoreId:pickup.value, returnStoreId:destination.value || undefined, startAt:startAt.value, endAt:endAt.value, category:category.value || undefined }
+    : { vehicleId:id, pickupStoreId:pickup.value, returnStoreId:destination.value || undefined, startDate:start.value, endDate:end.value, category:category.value || undefined }
+  router.push({ path: id ? '/portal/book' : '/portal/vehicles', query })
 }
 async function loadNews() {
   try { latestNews.value = (await publicNews(1, 3)).items }
   catch { latestNews.value = [] }
 }
-onMounted(() => { void loadNews(); void loadFavorites() })
+onMounted(() => {
+  void loadNews(); void loadFavorites()
+  promotions().then(data => { promoCatalog.value = data }).catch(() => { promoCatalog.value = { packages: [], coupons: [] } })
+})
 </script>
 <template>
   <section v-if="home" class="hero">
@@ -138,6 +177,10 @@ onMounted(() => { void loadNews(); void loadFavorites() })
   <div class="wrap">
     <div v-if="!home" class="title split"><h2>车辆租赁</h2><button class="soft" @click="router.push('/portal')">返回首页</button></div>
     <form class="searchbar" @submit.prevent="open()">
+      <div class="mode-tabs" role="tablist" aria-label="租期方式">
+        <button type="button" role="tab" :aria-selected="mode === 'DAY'" :class="{ on: mode === 'DAY' }" @click="mode = 'DAY'">自然日租</button>
+        <button type="button" role="tab" :aria-selected="mode === 'TIME'" :class="{ on: mode === 'TIME' }" @click="mode = 'TIME'">分时预约</button>
+      </div>
       <label>取车城市与门店<select v-model="pickup" required>
         <optgroup v-for="city in cities" :key="city" :label="city">
           <option v-for="s in stores.filter(x => x.city === city)" :key="s.id" :value="String(s.id)">{{ s.name }}</option>
@@ -149,12 +192,29 @@ onMounted(() => { void loadNews(); void loadFavorites() })
           <option v-for="s in stores.filter(x => x.city === city)" :key="s.id" :value="String(s.id)">{{ s.name }}</option>
         </optgroup>
       </select></label>
-      <label>取车日期<input v-model="start" type="date" :min="today()" required></label>
-      <label>还车日期<input v-model="end" type="date" :min="start || today()" required></label>
+      <label>{{ mode === 'TIME' ? '取车日期与时刻（北京时间）' : '取车日期' }}
+        <span class="date-time">
+          <input v-model="start" type="date" :min="today()" required>
+          <select v-if="mode === 'TIME'" v-model="startTime" aria-label="取车时刻"><option v-for="s in slots" :key="s" :value="s">{{ s }}</option></select>
+        </span>
+      </label>
+      <label>{{ mode === 'TIME' ? '还车日期与时刻（北京时间）' : '还车日期' }}
+        <span class="date-time">
+          <input v-model="end" type="date" :min="start || today()" required>
+          <select v-if="mode === 'TIME'" v-model="endTime" aria-label="还车时刻"><option v-for="s in slots" :key="s" :value="s">{{ s }}</option></select>
+        </span>
+      </label>
       <label>车型<select v-model="category"><option v-for="(c,i) in categories" :key="c" :value="i ? c : ''">{{ c }}</option></select></label>
       <button class="go searchbtn" :disabled="loading"><DriveIcon name="search" />查询车辆</button>
     </form>
     <p v-if="storeError" role="alert">{{ storeError }}</p>
+    <StoreMap v-if="!home" :stores="stores" :pickup="pickup" :destination="destination"
+      :start-date="start" :end-date="end" :start-at="mode === 'TIME' ? startAt : undefined" :end-at="mode === 'TIME' ? endAt : undefined"
+      @update:pickup="pickup = $event" @update:destination="destination = $event" />
+    <p v-if="!home && promoCatalog.packages.length" class="note promo-line">可选套餐：
+      <span v-for="p in promoCatalog.packages" :key="p.code" class="tag">{{ p.name }} · 满 {{ p.minDays }} 个完整日，长租折扣后租金再 {{ foldText(p.discountRate) }} 折</span>
+      <span class="sub">套餐折扣在长租优惠之后、优惠券之前叠加，逐项列入报价。</span>
+    </p>
     <div v-if="home" class="benefits">
       <div v-for="[icon,title,description] in benefits" :key="icon" class="service">
         <span class="glyph"><DriveIcon :name="icon" /></span>
@@ -195,11 +255,30 @@ onMounted(() => { void loadNews(); void loadFavorites() })
             <div><span class="price">¥{{ Number(car.dailyPrice) }}</span><small> / 天</small></div>
             <p v-if="car.totalPrice" class="sub">该行程预计总价 ¥{{ car.totalPrice }}（含基础保障）</p>
             <p v-if="car.sameModelCount" class="sub">同车型可租 {{ car.sameModelCount }} 辆</p>
-            <button class="go" @click="open(car.id)">立即租车</button>
+            <div class="row">
+              <button class="go" @click="open(car.id)">立即租车</button>
+              <button :class="compareIds.includes(car.id) ? 'on' : 'line'" @click="toggleCompare(car.id)">{{ compareIds.includes(car.id) ? '已加入对比' : '加入对比' }}</button>
+            </div>
           </article>
         </div>
       </section>
     </div>
+    <section v-if="compared.length" class="box compare">
+      <div class="split"><h3>车辆对比（{{ compared.length }}/3）</h3><button class="soft" @click="compareIds = []">清空对比</button></div>
+      <table>
+        <thead><tr><th>项目</th><th v-for="car in compared" :key="car.id">{{ car.model }}</th></tr></thead>
+        <tbody>
+          <tr><td>基础日租</td><td v-for="car in compared" :key="car.id">¥{{ Number(car.dailyPrice) }}</td></tr>
+          <tr><td>整段预计总价</td><td v-for="car in compared" :key="car.id">{{ car.totalPrice ? '¥' + car.totalPrice : '—' }}</td></tr>
+          <tr><td>能源 / 挡位</td><td v-for="car in compared" :key="car.id">{{ energyLabel(car.energy) }} / {{ gearboxLabel(car.gearbox) }}</td></tr>
+          <tr><td>座位</td><td v-for="car in compared" :key="car.id">{{ car.seats }} 座</td></tr>
+          <tr><td>行李空间</td><td v-for="car in compared" :key="car.id">{{ car.luggageL || '—' }} L</td></tr>
+          <tr><td>同车型可租</td><td v-for="car in compared" :key="car.id">{{ car.sameModelCount ?? '—' }} 辆</td></tr>
+          <tr><td>操作</td><td v-for="car in compared" :key="car.id"><button class="soft" @click="toggleCompare(car.id)">移除</button> <button class="go" @click="open(car.id)">选它</button></td></tr>
+        </tbody>
+      </table>
+      <p class="note">预计总价按当前筛选的取还时间、取还门店与基础保障计算；最终以确认页所选保障方案为准。</p>
+    </section>
     <section v-if="home && latestNews.length" class="home-news">
       <div class="split"><div><h2>最新资讯</h2><p class="sub">新闻与活动仅作展示，不自动改变车辆报价。</p></div>
         <button class="soft" @click="router.push('/portal/news')">查看全部资讯</button></div>
@@ -224,4 +303,12 @@ onMounted(() => { void loadNews(); void loadFavorites() })
 .home-news-card .preview { white-space:pre-wrap; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:3;
   -webkit-box-orient:vertical; overflow:hidden; }
 .home-news-card .soft { margin-top:auto; }
+.promo-line .tag { margin: 0 6px 4px 0; }
+.compare table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+.compare th, .compare td { padding: 6px 8px; text-align: left; border-bottom: 1px solid #eef2f7; }
+.mode-tabs { display: inline-flex; border: 1px solid #dbe3ef; border-radius: 8px; overflow: hidden; align-self: flex-end; }
+.mode-tabs button { border: 0; border-radius: 0; background: #fff; padding: 8px 12px; cursor: pointer; }
+.mode-tabs button.on { background: #1f6feb; color: #fff; }
+.date-time { display: flex; gap: 4px; align-items: center; }
+.date-time select { min-width: 76px; }
 </style>
