@@ -1,6 +1,7 @@
 package com.driveflow.modules.handover;
 
 import com.driveflow.common.ApiResponse;
+import com.driveflow.modules.order.Availability;
 import com.driveflow.modules.order.OrderChanges;
 import com.driveflow.modules.order.OrderData;
 import com.driveflow.modules.order.OrderDocuments;
@@ -57,6 +58,7 @@ class D3D4D5IntegrationTest {
     @Autowired PaymentService payments;
     @Autowired SettlementService settlements;
     @Autowired OrderDocuments documents;
+    @Autowired Availability availability;
     @MockitoSpyBean DriverLicenseService licenses;
     @Autowired RuntimeService runtime;
     @Autowired HistoryService history;
@@ -235,6 +237,63 @@ class D3D4D5IntegrationTest {
         assertEquals("RELEASED", payments.ledger(driver, id).depositStatus());
     }
 
+    @Test
+    void gapsClosedPrepDeductionLegacySelfPdfAndSimulatedFailure() {
+        // 模拟解锁失败：不出车、不落任何记录。
+        long failId = approvedPaidOrder();
+        var unlockFailed = assertThrows(ResponseStatusException.class, () -> self.selfCheckout(driver, failId, UUID.randomUUID(),
+                new SelfHandoverService.Input(100, "65%", "正常", "A1", List.of(String.valueOf(fileId)), true)));
+        assertEquals("UNLOCK_FAILED", unlockFailed.getReason());
+        assertEquals(APPROVED, orders.detail(failId, driver, false).status());
+        assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM handover WHERE order_id=?", Integer.class, failId));
+        orders.cancel(failId, driver, false, UUID.randomUUID(), new OrderData.Cancellation("释放测试车辆"));
+
+        // 自助取还→复核通过→归还后整备未完成不可租，租后事项未处理不得结算，扣款从押金扣减。
+        long id = approvedPaidOrder();
+        self.selfCheckout(driver, id, UUID.randomUUID(), new SelfHandoverService.Input(100, "65%", "正常", "A1", List.of(String.valueOf(fileId))));
+        var sub = self.selfReturn(driver, id, UUID.randomUUID(), selfInput());
+        self.decide(admin, id, sub.id(), UUID.randomUUID(), new SelfHandoverService.Review("APPROVE", null, false));
+        assertEquals(RETURNED, orders.detail(id, driver, false).status());
+        Instant now = Instant.now();
+        assertTrue(availability.blockedAt(List.of(car), now, now.plusSeconds(3600), 1L).contains(car), "整备未完成应阻止新预订");
+        db.update("UPDATE handover SET accepted_at=? WHERE order_id=? AND kind='IN'", Timestamp.from(now.minusSeconds(3600)), id);
+        assertFalse(availability.blockedAt(List.of(car), now, now.plusSeconds(3600), 1L).contains(car), "整备完成后恢复可租");
+
+        Long inHandover = db.queryForObject("SELECT id FROM handover WHERE order_id=? AND kind='IN'", Long.class, id);
+        var opened = documents.openCase(admin, id, new OrderDocuments.AfterRentalInput("DAMAGE",
+                new java.math.BigDecimal("200.00"), "右前门划痕", fileId, inHandover, null));
+        var pendingCase = assertThrows(ResponseStatusException.class, () -> settlements.settle(admin, id, UUID.randomUUID()));
+        assertEquals("AFTER_RENTAL_PENDING", pendingCase.getReason());
+        documents.decideCase(admin, id, opened.data().id(), new OrderDocuments.Decision("DEDUCT", "定损扣款 200"));
+        assertEquals("200.00", db.queryForObject("SELECT amount FROM payment_entry WHERE order_id=? AND kind='DEDUCT'", java.math.BigDecimal.class, id).toPlainString());
+        assertEquals("VEHICLE", db.queryForObject("SELECT deposit_type FROM payment_entry WHERE order_id=? AND kind='DEDUCT'", String.class, id));
+        assertEquals("2300.00", payments.ledger(driver, id).depositAmount());
+        assertEquals(SETTLED, settlements.settle(admin, id, UUID.randomUUID()).status());
+        var released = payments.ledger(driver, id);
+        assertEquals("RELEASED", released.depositStatus());
+        assertEquals("0.00", released.depositAmount());
+        assertEquals("1800.00", db.queryForObject("SELECT amount FROM payment_entry WHERE order_id=? AND kind='RELEASE' AND deposit_type='VEHICLE'", java.math.BigDecimal.class, id).toPlainString());
+        assertEquals("500.00", db.queryForObject("SELECT amount FROM payment_entry WHERE order_id=? AND kind='RELEASE' AND deposit_type='TRAFFIC'", java.math.BigDecimal.class, id).toPlainString());
+
+        // D4 PDF 文件与账单下载端口。
+        ResponseEntity<byte[]> contractPdf = documents.contractPdf(driver, id, null);
+        assertEquals("%PDF", new String(contractPdf.getBody(), 0, 4, java.nio.charset.StandardCharsets.US_ASCII));
+        ResponseEntity<byte[]> billPdf = documents.billPdf(driver, id);
+        assertEquals("%PDF", new String(billPdf.getBody(), 0, 4, java.nio.charset.StandardCharsets.US_ASCII));
+
+        // 旧自然日订单同样可以自助取还。
+        LocalDate today = LocalDate.now(ZONE);
+        var dq = orders.quote(new OrderData.Dates(carId, today, today.plusDays(1)));
+        long legacy = Long.parseLong(orders.book(driver, UUID.randomUUID(),
+                new OrderData.Booking(carId, today, today.plusDays(1), dq.quoteFingerprint())).id());
+        orders.decide(legacy, admin, UUID.randomUUID(), new OrderData.Review(OrderData.Decision.APPROVE, null));
+        self.selfCheckout(driver, legacy, UUID.randomUUID(), new SelfHandoverService.Input(120, "70%", "正常", "A2", List.of(String.valueOf(fileId))));
+        assertEquals(RENTING, orders.detail(legacy, driver, false).status());
+        var lsub = self.selfReturn(driver, legacy, UUID.randomUUID(), new SelfHandoverService.Input(200, "60%", "正常", "A2", List.of(String.valueOf(fileId))));
+        assertEquals("PENDING_REVIEW", lsub.status());
+        self.decide(admin, legacy, lsub.id(), UUID.randomUUID(), new SelfHandoverService.Review("APPROVE", null, false));
+        assertEquals(RETURNED, orders.detail(legacy, driver, false).status());
+    }
     @Test
     void contractVersionsInvoiceAndAfterRentalCasesWorkForSettledOrder() {
         long id = settledTimedOrder();

@@ -41,7 +41,11 @@ import static org.springframework.http.HttpStatus.*;
 public class SelfHandoverService {
     private static final ZoneId ZONE = Availability.ZONE;
 
-    public record Input(Integer mileageKm, String energyLevel, String condition, String parkingSpot, List<String> photoIds) {}
+    public record Input(Integer mileageKm, String energyLevel, String condition, String parkingSpot, List<String> photoIds, Boolean simulateFailure) {
+        public Input(Integer mileageKm, String energyLevel, String condition, String parkingSpot, List<String> photoIds) {
+            this(mileageKm, energyLevel, condition, parkingSpot, photoIds, null);
+        }
+    }
     public record Review(String decision, String reason, Boolean maintenance) {}
     public record View(long id, long orderId, String kind, String status, Instant submittedAt, int mileageKm,
                        String energyLevel, String conditionNote, String parkingSpot, List<String> photoIds,
@@ -56,12 +60,13 @@ public class SelfHandoverService {
     private final OrderEvents events;
     private final OrderNotifications messages;
     private final ReturnAppointments returns;
+    private final Availability availability;
     private final Clock clock;
     private final ObjectMapper json;
 
     public SelfHandoverService(JdbcClient db, OrderService orders, IdempotencyService retries,
                                FileStorageService files, OrderEvents events, OrderNotifications messages,
-                               ReturnAppointments returns, Clock clock, ObjectMapper json) {
+                               ReturnAppointments returns, Availability availability, Clock clock, ObjectMapper json) {
         this.db = db;
         this.orders = orders;
         this.retries = retries;
@@ -69,6 +74,7 @@ public class SelfHandoverService {
         this.events = events;
         this.messages = messages;
         this.returns = returns;
+        this.availability = availability;
         this.clock = clock;
         this.json = json;
     }
@@ -103,13 +109,17 @@ public class SelfHandoverService {
         long userId = Long.parseLong(owner.id());
         return retries.execute(userId, "POST /orders/" + orderId + "/self-checkout", key, input, View.class, () -> {
             Row row = orders.lockForSelfService(orderId, owner);
-            if (row.status() != OrderStatus.APPROVED || row.startAt() == null)
+            if (row.status() != OrderStatus.APPROVED)
                 throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
             requireFlag(row.pickupStoreId(), "self_checkout", "SELF_CHECKOUT_UNSUPPORTED");
             validate(input);
             Instant now = clock.instant();
-            if (now.isBefore(row.startAt()) || !now.isBefore(Availability.pickupDeadline(row.startAt(), row.endAt())))
-                throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
+            if (Boolean.TRUE.equals(input.simulateFailure()))
+                throw new ResponseStatusException(CONFLICT, "UNLOCK_FAILED");
+            boolean window = row.startAt() != null
+                    ? !now.isBefore(row.startAt()) && now.isBefore(Availability.pickupDeadline(row.startAt(), row.endAt()))
+                    : row.startDate().equals(availability.today());
+            if (!window) throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
             List<Long> photos = validatedPhotos(userId, input.photoIds());
             long handoverId = insertHandover(row, "OUT", userId, row.pickupStoreId(), input, now, photos);
             orders.fulfill(orderId, owner, OrderStatus.RENTING, null,
@@ -127,10 +137,12 @@ public class SelfHandoverService {
         long userId = Long.parseLong(owner.id());
         return retries.execute(userId, "POST /orders/" + orderId + "/self-return", key, input, View.class, () -> {
             Row row = orders.lockForSelfService(orderId, owner);
-            if (row.status() != OrderStatus.RENTING || row.startAt() == null)
+            if (row.status() != OrderStatus.RENTING)
                 throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
             requireFlag(row.returnStoreId(), "self_return", "SELF_RETURN_UNSUPPORTED");
             validate(input);
+            if (Boolean.TRUE.equals(input.simulateFailure()))
+                throw new ResponseStatusException(CONFLICT, "LOCK_FAILED");
             if (pendingReturn(orderId))
                 throw new ResponseStatusException(CONFLICT, "SELF_RETURN_PENDING");
             List<Long> photos = validatedPhotos(userId, input.photoIds());
@@ -273,10 +285,10 @@ public class SelfHandoverService {
 
     private long insertHandover(Row row, String kind, long operatorId, long storeId, Input input, Instant at, List<Long> photos) {
         db.sql("""
-                INSERT INTO handover(order_id,kind,operator_id,occurred_at,mileage_km,condition_note,model_snapshot,store_id,energy_level)
-                VALUES (?,?,?,?,?,?,?,?,?)
+                INSERT INTO handover(order_id,kind,operator_id,occurred_at,mileage_km,condition_note,model_snapshot,store_id,energy_level,accepted_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?)
                 """).params(row.id(), kind, operatorId, Timestamp.from(at), input.mileageKm(), input.condition().strip(),
-                row.model(), storeId, energy(input.energyLevel())).update();
+                row.model(), storeId, energy(input.energyLevel()), Timestamp.from(at)).update();
         long handoverId = db.sql("SELECT LAST_INSERT_ID()").query(Long.class).single();
         for (long fileId : photos) {
             db.sql("INSERT IGNORE INTO handover_photo(handover_id,file_id) VALUES (?,?)").params(handoverId, fileId).update();
@@ -286,10 +298,11 @@ public class SelfHandoverService {
 
     private long insertHandoverFromSub(Row row, long submissionId, long reviewerId, View sub) {
         db.sql("""
-                INSERT INTO handover(order_id,kind,operator_id,occurred_at,mileage_km,condition_note,model_snapshot,store_id,energy_level)
-                VALUES (?,'IN',?,?,?,?,?,?,?)
+                INSERT INTO handover(order_id,kind,operator_id,occurred_at,mileage_km,condition_note,model_snapshot,store_id,energy_level,accepted_at)
+                VALUES (?,'IN',?,?,?,?,?,?,?,?)
                 """).params(row.id(), reviewerId, Timestamp.from(sub.submittedAt()), sub.mileageKm(),
-                sub.conditionNote(), row.model(), row.returnStoreId(), energy(sub.energyLevel())).update();
+                sub.conditionNote(), row.model(), row.returnStoreId(), energy(sub.energyLevel()),
+                Timestamp.from(clock.instant())).update();
         long handoverId = db.sql("SELECT LAST_INSERT_ID()").query(Long.class).single();
         for (String raw : sub.photoIds()) {
             long fileId = files.requireHandoverPhoto(raw);

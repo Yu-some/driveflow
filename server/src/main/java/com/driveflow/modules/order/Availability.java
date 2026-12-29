@@ -165,6 +165,13 @@ public class Availability {
                 """).param("ids", ids).param("today", today()).param("now", Timestamp.from(now))
                 .param("exclude", exclude)
                 .query(Long.class).list());
+        // 已验收归还的车辆须完成整备（入库时刻 + 计价版本的整备分钟）后才恢复可租。
+        result.addAll(db.sql("""
+                SELECT DISTINCT o.vehicle_id FROM handover h JOIN rental_order o ON o.id=h.order_id
+                  JOIN pricing_version p ON p.id=o.pricing_id
+                 WHERE o.vehicle_id IN (:ids) AND h.kind='IN' AND h.accepted_at IS NOT NULL
+                   AND DATE_ADD(h.accepted_at, INTERVAL p.prep_minutes MINUTE) > :now
+                """).param("ids", ids).param("now", Timestamp.from(now)).query(Long.class).list());
         // 既有有效时分单占用 [start_at, end_at + 整备)；待审/已批准在取车截止后不再占车。
         result.addAll(db.sql("""
                 SELECT DISTINCT o.vehicle_id FROM rental_order o JOIN pricing_version p ON p.id=o.pricing_id

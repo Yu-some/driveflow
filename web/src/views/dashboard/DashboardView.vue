@@ -162,7 +162,7 @@ onBeforeUnmount(() => {
             </tfoot>
           </table>
         </div>
-        <p class="sub" style="margin-top:12px;color:#435573">口径：收入与结算单按还车门店归属，在租单按约定还车门店归属；合计行等于各分店相加，可与线下台账逐笔核对。</p>
+      <p class="sub" style="margin-top:12px;color:#435573">口径：收入与结算单按还车门店归属，在租单按约定还车门店归属；合计行等于各分店相加，可与线下台账逐笔核对。营收只计结算单一次；押金冻结/解冻、租后押金扣款与预收款均不计入营收，账单另列应收、净已付与差额。</p>
       </div>
       <p v-if="board" class="sub" style="margin-top:14px;color:#435573">数据截止：{{ new Date(board.asOf).toLocaleString('zh-CN') }}；收入仅统计已收款订单。</p>
       <p v-else-if="!loading" class="box empty">暂无统计数据。</p>

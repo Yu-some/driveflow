@@ -43,7 +43,8 @@ public class StoreController {
     public record Location(Long id, @NotBlank @Size(max=40) String city, @NotBlank @Size(max=80) String name,
                            @NotBlank @Size(max=160) String address, @NotBlank @Size(max=24) String phone,
                            @Min(0) int openHour, @Max(24) int closeHour,
-                           @NotNull List<@NotNull @Min(0) @Max(100) Integer> capacities) {}
+                           @NotNull List<@NotNull @Min(0) @Max(100) Integer> capacities,
+                           boolean selfCheckout, boolean selfReturn) {}
     public record Fees(@NotNull @DecimalMin("0") @Digits(integer=8,fraction=2) BigDecimal localFee,
                        @NotNull @DecimalMin("0") @Digits(integer=8,fraction=2) BigDecimal remoteFee) {}
     public record Assignment(@Positive long userId, @JsonProperty(required = true) @Positive Long storeId) {}
@@ -58,7 +59,8 @@ public class StoreController {
                 AND t.start_hour>=s.open_hour AND t.start_hour<s.close_hour GROUP BY s.id ORDER BY s.id
                 """).query((r,n) -> new Location(r.getLong("id"), r.getString("city"), r.getString("name"),
                 r.getString("address"), r.getString("phone"), r.getInt("open_hour"), r.getInt("close_hour"),
-                Arrays.stream(r.getString("limits_csv").split(",")).map(Integer::valueOf).toList())).list());
+                Arrays.stream(r.getString("limits_csv").split(",")).map(Integer::valueOf).toList(),
+                r.getBoolean("self_checkout"), r.getBoolean("self_return"))).list());
     }
 
     @PostMapping("/admin/stores")

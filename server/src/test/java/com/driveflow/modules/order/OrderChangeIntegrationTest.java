@@ -102,6 +102,8 @@ class OrderChangeIntegrationTest {
             }
         }
         db.update("DELETE FROM order_change WHERE order_id IN (SELECT id FROM rental_order WHERE vehicle_id IN (?,?))", car, spare());
+        db.update("DELETE hp FROM handover_photo hp JOIN handover h ON h.id=hp.handover_id JOIN rental_order o ON o.id=h.order_id WHERE o.vehicle_id IN (?,?)", car, spare());
+        db.update("DELETE h FROM handover h JOIN rental_order o ON o.id=h.order_id WHERE o.vehicle_id IN (?,?)", car, spare());
         db.update("DELETE FROM return_appointment WHERE order_id IN (SELECT id FROM rental_order WHERE vehicle_id IN (?,?))", car, spare());
         db.update("DELETE n FROM notification n JOIN order_event e ON n.event_id=e.id JOIN rental_order o ON e.order_id=o.id WHERE o.vehicle_id IN (?,?)", car, spare());
         db.update("DELETE e FROM order_event e JOIN rental_order o ON e.order_id=o.id WHERE o.vehicle_id IN (?,?)", car, spare());

@@ -64,7 +64,8 @@ public final class OrderData {
     public record Review(@NotNull Decision decision, String reason) {}
     public record Page<T>(List<T> items, int page, int size, long total) {}
     public record Settlement(String receiptNo, Instant paidAt, String paidAmount) {}
-    public record Receipt(String kind, Instant occurredAt, int mileageKm, String condition, List<String> photoIds) {}
+    public record Receipt(String kind, Instant occurredAt, int mileageKm, String condition, String energyLevel,
+                          List<String> photoIds) {}
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Order(String id, String orderNo, String vehicleId, String model, LocalDate startDate,

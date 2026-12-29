@@ -289,7 +289,8 @@ public class OrderService {
                             JOIN handover h ON h.order_id=o.id AND h.kind='IN'
                             JOIN pricing_version p ON p.id=o.pricing_id
                            WHERE o.vehicle_id=? AND o.id<>? AND o.status IN ('RETURNED','SETTLED')
-                             AND DATE_ADD(h.occurred_at, INTERVAL p.prep_minutes MINUTE) > ?)
+                             AND h.accepted_at IS NOT NULL
+                             AND DATE_ADD(h.accepted_at, INTERVAL p.prep_minutes MINUTE) > ?)
                         """).params(row.vehicleId(), row.id(), java.sql.Timestamp.from(now)).query(Boolean.class).single() == false;
                 if (pricing.location(row.vehicleId()) != row.pickupStoreId()
                         || !"LISTED".equals(pricing.lockVehicle(row.vehicleId()).status())

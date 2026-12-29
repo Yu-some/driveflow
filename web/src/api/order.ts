@@ -1,4 +1,4 @@
-import { ApiError, request } from './client'
+import { ApiError, request, sessionToken } from './client'
 
 export const labels = {
   PENDING: '待审核', APPROVED: '待取车', REJECTED: '已拒绝', CANCELLED: '已取消',
@@ -24,7 +24,14 @@ export interface Quote {
   protectionPlan?: string | null
   protectionTerms?: string | null
 }
-export interface Receipt { kind: string, occurredAt: string, mileageKm: number, condition: string, photoIds: string[] }
+export interface Receipt { kind: string, occurredAt: string, mileageKm: number, condition: string, energyLevel?: string | null, photoIds: string[] }
+export async function contractPdf(orderId: string, version?: number) {
+  const res = await fetch(`/api/v1/orders/${orderId}/contract.pdf${version ? '?version=' + version : ''}`, {
+    headers: { Authorization: 'Bearer ' + sessionToken() },
+  })
+  if (!res.ok) throw new Error('合同下载失败')
+  return await res.blob()
+}
 export interface Order {
   pickupStoreId: number
   returnStoreId: number

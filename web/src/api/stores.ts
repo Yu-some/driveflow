@@ -10,6 +10,8 @@ export interface Store {
   openHour: number
   closeHour: number
   capacities: number[]
+  selfCheckout?: boolean
+  selfReturn?: boolean
 }
 export interface Appointment {
   id: number

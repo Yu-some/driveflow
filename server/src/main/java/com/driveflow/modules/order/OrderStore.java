@@ -125,6 +125,7 @@ public class OrderStore {
                         WHERE handover_id=h.id) AS photos FROM handover h WHERE order_id=? ORDER BY occurred_at,id
                     """).param(row.id()).query((rs, n) -> new Receipt(rs.getString("kind"),
                     rs.getTimestamp("occurred_at").toInstant(), rs.getInt("mileage_km"), rs.getString("condition_note"),
+                    rs.getString("energy_level"),
                     rs.getString("photos") == null ? List.of() : List.of(rs.getString("photos").split(",")))).list();
             reason = db.sql("""
                     SELECT reason FROM order_event WHERE order_id=? AND after_status IN ('REJECTED','CANCELLED')
