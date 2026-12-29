@@ -5,6 +5,7 @@ import { useSession } from '../../stores/session'
 import { fleet, today, plus, categories, energies, gearboxes, energyLabel, gearboxLabel, type Vehicle } from '../../api/vehicle'
 import { orderError } from '../../api/order'
 import { categoryLabels, formatDateTime, publicNews, type News } from '../../api/news'
+import { addFavorite, listFavorites, memberError, removeFavorite } from '../../api/member'
 import DriveIcon from '../../components/DriveIcon.vue'
 import CarPhoto from '../../components/CarPhoto.vue'
 
@@ -37,12 +38,36 @@ const gearbox = ref('')
 const minSeats = ref(0)
 const minLuggage = ref(0)
 const saved = ref(false)
-const savedKey = 'saved-cars-' + useSession().user?.id
-const favorites = ref(new Set<string>(JSON.parse(sessionStorage.getItem(savedKey) || '[]')))
-function favorite(id: string) {
-  if (favorites.value.has(id)) favorites.value.delete(id)
-  else favorites.value.add(id)
-  sessionStorage.setItem(savedKey, JSON.stringify([...favorites.value]))
+const session = useSession()
+const canFavorite = computed(() => session.user?.role === 'USER')
+const favorites = ref(new Set<string>())
+const favLoading = ref(false)
+const favError = ref('')
+const favBusy = ref('')
+async function loadFavorites() {
+  favError.value = ''
+  if (!canFavorite.value) { favorites.value = new Set(); return }
+  favLoading.value = true
+  try {
+    const items = await listFavorites()
+    favorites.value = new Set(items.map(item => String(item.vehicleId)))
+  } catch (e) { favError.value = memberError(e) }
+  finally { favLoading.value = false }
+}
+async function favorite(id: string) {
+  if (!canFavorite.value || favBusy.value) return
+  favBusy.value = id
+  favError.value = ''
+  const had = favorites.value.has(id)
+  try {
+    if (had) await removeFavorite(id)
+    else await addFavorite(id)
+    const next = new Set(favorites.value)
+    if (had) next.delete(id)
+    else next.add(id)
+    favorites.value = next
+  } catch (e) { favError.value = memberError(e) }
+  finally { favBusy.value = '' }
 }
 const cars = ref<Vehicle[]>([])
 const loading = ref(false)
@@ -99,7 +124,7 @@ async function loadNews() {
   try { latestNews.value = (await publicNews(1, 3)).items }
   catch { latestNews.value = [] }
 }
-onMounted(() => void loadNews())
+onMounted(() => { void loadNews(); void loadFavorites() })
 </script>
 <template>
   <section v-if="home" class="hero">
@@ -143,7 +168,7 @@ onMounted(() => void loadNews())
       <label>座位<select v-model.number="minSeats"><option :value="0">不限</option><option :value="5">5 座及以上</option><option :value="7">7 座及以上</option></select></label>
       <label>行李空间<select v-model.number="minLuggage"><option :value="0">不限</option><option :value="300">300 L 以上</option><option :value="500">500 L 以上</option></select></label>
       <label>基础日租上限<select v-model="limit"><option :value="0">不限</option><option v-for="n in [200,300,400]" :key="n" :value="n">¥{{ n }}</option></select></label>
-      <button :class="saved ? 'on' : 'line'" @click="saved = !saved">仅看收藏</button><button class="soft" @click="clear">清除筛选</button>
+      <button v-if="canFavorite" :class="saved ? 'on' : 'line'" @click="saved = !saved">仅看收藏</button><button class="soft" @click="clear">清除筛选</button>
     </div>
     <div class="layout">
       <aside class="side">
@@ -156,13 +181,15 @@ onMounted(() => void loadNews())
           <div class="sort"><button v-for="(s,i) in ['综合排序','日租从低到高','日租从高到低','预计总价从低到高','预计总价从高到低']" :key="s" :class="{active:sort === i}" @click="sort = i">{{ s }}</button></div>
         </div>
         <p v-if="error" role="alert" class="note warning">{{ error }}</p>
-        <p v-else-if="loading" class="box empty">正在查询车辆…</p>
-        <div v-else-if="!results.length" class="box empty">暂无可租车辆，请调整日期或筛选条件。<button class="soft" @click="clear">清除筛选</button></div>
-        <div v-else class="fleet">
+        <p v-if="favError" role="alert" class="note warning">{{ favError }}</p>
+        <p v-if="loading || favLoading" class="box empty">正在查询车辆…</p>
+        <div v-else-if="!error && !results.length" class="box empty">暂无可租车辆，请调整日期或筛选条件。<button class="soft" @click="clear">清除筛选</button></div>
+        <div v-else-if="!error" class="fleet">
           <article v-for="car in results" :key="car.id" class="vehicle">
             <CarPhoto :model="car.model" card @click="open(car.id)" />
             <div class="split"><h3>{{ car.model }}</h3>
-              <button class="heart" :aria-pressed="favorites.has(car.id)" :aria-label="'收藏' + car.model" @click="favorite(car.id)"><DriveIcon name="heart" /></button>
+              <button v-if="canFavorite" class="heart" :aria-pressed="favorites.has(car.id)" :aria-label="'收藏' + car.model"
+                :disabled="favBusy === car.id" @click="favorite(car.id)"><DriveIcon name="heart" /></button>
             </div>
             <p>{{ car.category }} · {{ car.seats }}座 · {{ energyLabel(car.energy) }} · {{ gearboxLabel(car.gearbox) }} · 行李 {{ car.luggageL || '—' }} L</p>
             <div><span class="price">¥{{ Number(car.dailyPrice) }}</span><small> / 天</small></div>

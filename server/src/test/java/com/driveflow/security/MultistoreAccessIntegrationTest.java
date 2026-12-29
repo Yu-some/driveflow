@@ -8,6 +8,7 @@ import com.driveflow.modules.order.OrderService;
 import com.driveflow.modules.settlement.SettlementService;
 import com.driveflow.modules.store.StoreController;
 import com.driveflow.modules.user.entity.Account.UserView;
+import com.driveflow.modules.user.service.MemberService;
 import com.driveflow.modules.user.service.SessionService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -62,6 +63,7 @@ class MultistoreAccessIntegrationTest {
     @Autowired HandoverService handovers;
     @Autowired SettlementService settlements;
     @Autowired StoreController stores;
+    @Autowired MemberService members;
     @Autowired Availability availability;
     @Autowired RuntimeService runtime;
     @Autowired HistoryService history;
@@ -164,6 +166,9 @@ class MultistoreAccessIntegrationTest {
                 DELETE r FROM service_request r JOIN rental_order o ON o.id=r.order_id WHERE o.vehicle_id=?
                 """, car);
         db.update("DELETE r FROM return_appointment r JOIN rental_order o ON r.order_id=o.id WHERE o.vehicle_id=?", car);
+        db.update("DELETE p FROM loyalty_point_entry p JOIN rental_order o ON o.id=p.order_id WHERE o.vehicle_id=?", car);
+        db.update("DELETE v FROM order_review v JOIN rental_order o ON o.id=v.order_id WHERE o.vehicle_id=?", car);
+        db.update("DELETE FROM vehicle_favorite WHERE vehicle_id=?", car);
         db.update("DELETE FROM vehicle_transfer WHERE vehicle_id=?", car);
         db.update("DELETE FROM rental_order WHERE vehicle_id=?", car);
         db.update("DELETE FROM vehicle_status_history WHERE vehicle_id=?", car);
@@ -539,5 +544,63 @@ class MultistoreAccessIntegrationTest {
         assertEquals("CLOSED", tripData.at("/serviceRequests/0/status").asText());
         assertEquals(404, getWith("/api/v1/orders/" + id + "/trip", otherToken).getResponse().getStatus());
         assertEquals(404, getWith("/api/v1/orders/" + id + "/trip", pickupToken).getResponse().getStatus());
+    }
+
+    @Test
+    void favoritesReviewsAndPointsStayOwnerScopedAndIdempotent() throws Exception {
+        long id = book(PICKUP_STORE, RETURN_STORE);
+        String pickupToken = token(pickup), receiverToken = token(receiver);
+        String driverToken = token(driver), otherToken = token(other);
+        assertEquals(200, postJson("/api/v1/admin/orders/" + id + "/decision", pickupToken,
+                "{\"decision\":\"APPROVE\"}", true).getResponse().getStatus());
+        assertEquals(200, postJson("/api/v1/admin/orders/" + id + "/checkout", pickupToken,
+                "{\"mileageKm\":12000,\"condition\":\"正常\",\"photoIds\":[]}", true).getResponse().getStatus());
+        assertEquals(409, postJson("/api/v1/orders/" + id + "/review", driverToken,
+                "{\"rating\":5,\"content\":\"租期内不能提前评价\"}", false).getResponse().getStatus());
+        assertEquals(200, postJson("/api/v1/admin/orders/" + id + "/return", receiverToken,
+                "{\"mileageKm\":12300,\"condition\":\"正常\",\"photoIds\":[]}", true).getResponse().getStatus());
+        MvcResult settled = postJson("/api/v1/admin/orders/" + id + "/settle", receiverToken, "{}", true);
+        assertEquals(200, settled.getResponse().getStatus());
+        String paid = json.readTree(settled.getResponse().getContentAsByteArray()).at("/data/paidAmount").asText();
+        int expectedPoints = new java.math.BigDecimal(paid).setScale(0, java.math.RoundingMode.FLOOR).intValue();
+
+        assertEquals(200, http.perform(put("/api/v1/me/favorites/" + car).header("Authorization", bearer(driverToken)))
+                .andReturn().getResponse().getStatus());
+        assertEquals(200, http.perform(put("/api/v1/me/favorites/" + car).header("Authorization", bearer(driverToken)))
+                .andReturn().getResponse().getStatus());
+        assertEquals(1, json.readTree(getWith("/api/v1/me/favorites", driverToken).getResponse()
+                .getContentAsByteArray()).at("/data").size());
+        assertEquals(0, json.readTree(getWith("/api/v1/me/favorites", otherToken).getResponse()
+                .getContentAsByteArray()).at("/data").size());
+        assertEquals(404, postJson("/api/v1/orders/" + id + "/review", otherToken,
+                "{\"rating\":1,\"content\":\"他人不能评价\"}", false).getResponse().getStatus());
+        MvcResult reviewed = postJson("/api/v1/orders/" + id + "/review", driverToken,
+                "{\"rating\":5,\"content\":\"车辆干净，取还方便\"}", false);
+        assertEquals(201, reviewed.getResponse().getStatus(), reviewed.getResponse().getContentAsString());
+        assertEquals(5, json.readTree(reviewed.getResponse().getContentAsByteArray()).at("/data/rating").asInt());
+        assertEquals(409, postJson("/api/v1/orders/" + id + "/review", driverToken,
+                "{\"rating\":4,\"content\":\"重复评价\"}", false).getResponse().getStatus());
+        assertEquals(1, json.readTree(getWith("/api/v1/vehicles/" + car + "/reviews", otherToken).getResponse()
+                .getContentAsByteArray()).at("/data/total").asInt());
+        JsonNode points = json.readTree(getWith("/api/v1/me/points", driverToken).getResponse()
+                .getContentAsByteArray()).get("data");
+        assertEquals(expectedPoints, points.get("total").asInt());
+        members.awardSettlement(headquarters, Long.parseLong(driver.id()), id, new java.math.BigDecimal(paid));
+        JsonNode after = json.readTree(getWith("/api/v1/me/points", driverToken).getResponse()
+                .getContentAsByteArray()).get("data");
+        assertEquals(expectedPoints, after.get("total").asInt());
+        assertEquals(1, after.get("entries").size());
+        JsonNode myReviews = json.readTree(getWith("/api/v1/me/reviews", driverToken).getResponse()
+                .getContentAsByteArray()).get("data");
+        assertEquals(1, myReviews.size());
+        assertEquals(id, myReviews.get(0).get("orderId").asLong());
+        assertEquals("车辆干净，取还方便", myReviews.get(0).get("content").asText());
+        assertEquals(0, json.readTree(getWith("/api/v1/me/reviews", otherToken).getResponse()
+                .getContentAsByteArray()).get("data").size());
+        assertEquals(403, getWith("/api/v1/me/reviews", pickupToken).getResponse().getStatus());
+        assertEquals(200, http.perform(delete("/api/v1/me/favorites/" + car)
+                .header("Authorization", bearer(driverToken))).andReturn().getResponse().getStatus());
+        assertEquals(0, json.readTree(getWith("/api/v1/me/favorites", driverToken).getResponse()
+                .getContentAsByteArray()).at("/data").size());
     }
 }

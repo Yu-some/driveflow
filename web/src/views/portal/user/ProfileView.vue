@@ -80,6 +80,13 @@ async function save() {
         </div>
       </form>
       <DriverLicensePanel />
+      <section v-if="session.user?.role === 'USER'" class="box member-entry">
+        <div class="split">
+          <h3><DriveIcon name="coins" />会员中心</h3>
+          <button class="soft" type="button" @click="router.push('/portal/member')">查看积分与评价</button>
+        </div>
+        <p class="sub">查看积分明细、收藏车辆、订单评价与券包。已结算订单评价成功后，按订单实收每满 1 元积 1 分。</p>
+      </section>
     </div>
   </div>
 </template>
@@ -104,5 +111,6 @@ async function save() {
 .success { color:#087443; font-weight:600; }
 .pill { border-radius:20px; padding:4px 11px; font-size:13px; font-weight:700; }
 .pill.active { color:#0b7949; background:#e5f8ef; }
+.member-entry { grid-column:1/-1; }
 @media(max-width:800px) { .profile-grid { grid-template-columns:1fr; } }
 </style>
