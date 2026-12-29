@@ -16,6 +16,9 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -53,10 +56,44 @@ public class OrderService {
         PriceChanged(Quote quote) { this.quote = quote; }
     }
 
+    /** 新单二选一：只能传一对日期或一对带偏移的时刻，混传、缺项均返回 400。 */
+    private static void requireOneForm(LocalDate startDate, LocalDate endDate,
+                                       OffsetDateTime startAt, OffsetDateTime endAt) {
+        boolean anyTime = startAt != null || endAt != null;
+        boolean anyDate = startDate != null || endDate != null;
+        if (anyTime == anyDate) {
+            throw new ResponseStatusException(BAD_REQUEST, anyTime ? "INVALID_TIME_RANGE" : "INVALID_DATES");
+        }
+        if (anyTime && (startAt == null || endAt == null)) {
+            throw new ResponseStatusException(BAD_REQUEST, "INVALID_TIME_RANGE");
+        }
+        if (!anyTime && (startDate == null || endDate == null)) {
+            throw new ResponseStatusException(BAD_REQUEST, "INVALID_DATES");
+        }
+    }
+
+    private BookingPricing.Priced price(BookingPricing.Vehicle vehicle,
+                                        LocalDate startDate, LocalDate endDate,
+                                        OffsetDateTime startAt, OffsetDateTime endAt,
+                                        Long pickupStoreId, Long returnStoreId, Long protectionPlanId) {
+        requireOneForm(startDate, endDate, startAt, endAt);
+        if (startAt != null) {
+            long current = pricing.location(vehicle.id());
+            long pickup = pickupStoreId == null ? current : pickupStoreId;
+            long destination = returnStoreId == null ? current : returnStoreId;
+            availability.validateTime(startAt, endAt);
+            availability.validateBusinessHours(pickup, startAt);
+            availability.validateBusinessHours(destination, endAt);
+            return pricing.routeAt(vehicle, startAt, endAt, pickup, destination, protectionPlanId);
+        }
+        availability.validate(startDate, endDate);
+        return pricing.route(vehicle, startDate, endDate, pickupStoreId, returnStoreId, protectionPlanId);
+    }
+
     public Quote quote(Dates input) {
-        availability.validate(input.startDate(), input.endDate());
         var vehicle = pricing.lockVehicle(Long.parseLong(input.vehicleId()));
-        return pricing.route(vehicle, input.startDate(), input.endDate(), input.pickupStoreId(), input.returnStoreId()).quote();
+        return price(vehicle, input.startDate(), input.endDate(), input.startAt(), input.endAt(),
+                input.pickupStoreId(), input.returnStoreId(), input.protectionPlanId()).quote();
     }
 
     public Order book(UserView actor, UUID key, Booking input) {
@@ -64,15 +101,34 @@ public class OrderService {
         long userId = Long.parseLong(actor.id());
         return retries.execute(userId, "POST /orders", key, input, Order.class, () -> {
             var vehicle = pricing.lockVehicle(Long.parseLong(input.vehicleId()));
-            if (!availability.blocked(List.of(vehicle.id()), input.startDate(), input.endDate(), input.returnStoreId()).isEmpty()) {
+            requireOneForm(input.startDate(), input.endDate(), input.startAt(), input.endAt());
+            boolean timed = input.startAt() != null;
+            long current = pricing.location(vehicle.id());
+            Long destination = input.returnStoreId() == null ? (timed ? current : null) : input.returnStoreId();
+            if (timed) {
+                Instant startAt = input.startAt().toInstant(), endAt = input.endAt().toInstant();
+                if (!availability.blockedAt(List.of(vehicle.id()), startAt, endAt, destination).isEmpty()) {
+                    throw new ResponseStatusException(CONFLICT, "VEHICLE_UNAVAILABLE");
+                }
+            } else if (!availability.blocked(List.of(vehicle.id()), input.startDate(), input.endDate(), destination).isEmpty()) {
                 throw new ResponseStatusException(CONFLICT, "VEHICLE_UNAVAILABLE");
             }
-            var priced = pricing.route(vehicle, input.startDate(), input.endDate(), input.pickupStoreId(), input.returnStoreId());
+            var priced = price(vehicle, input.startDate(), input.endDate(), input.startAt(), input.endAt(),
+                    input.pickupStoreId(), input.returnStoreId(), input.protectionPlanId());
             if (!priced.quote().quoteFingerprint().equals(input.quoteFingerprint())) {
                 throw new PriceChanged(priced.quote());
             }
             String number = UUID.randomUUID().toString().replace("-", "");
-            var row = store.insert(number, userId, vehicle, input, priced, workflow.start(number));
+            LocalDate startDate = input.startDate();
+            LocalDate endDate = input.endDate();
+            Instant startAt = null, endAt = null;
+            if (timed) {
+                startAt = input.startAt().toInstant();
+                endAt = input.endAt().toInstant();
+                startDate = startAt.atZone(Availability.ZONE).toLocalDate();
+                endDate = endAt.atZone(Availability.ZONE).toLocalDate();
+            }
+            var row = store.insert(number, userId, vehicle, startDate, endDate, startAt, endAt, priced, workflow.start(number));
             events.append(row.id(), "SUBMIT", null, PENDING.name(), userId, actor.role(), null,
                     store.encode(Map.of("orderNo", number, "quote", priced.quote(), "model", vehicle.model())));
             return store.view(row, false);
@@ -146,6 +202,12 @@ public class OrderService {
 
     private void requireActive(Row row, OrderStatus next) {
         row.status().requireNext(next);
+        if (row.startAt() != null) {
+            if (!availability.now().isBefore(Availability.pickupDeadline(row.startAt(), row.endAt()))) {
+                throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
+            }
+            return;
+        }
         if (row.startDate().isBefore(availability.today())) {
             throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
         }
@@ -164,7 +226,11 @@ public class OrderService {
 
     public void expire(long id) {
         var row = lock(id);
-        if ((row.status() != PENDING && row.status() != APPROVED) || !row.startDate().isBefore(availability.today())) return;
+        if (row.status() != PENDING && row.status() != APPROVED) return;
+        boolean due = row.startAt() != null
+                ? !availability.now().isBefore(Availability.pickupDeadline(row.startAt(), row.endAt()))
+                : row.startDate().isBefore(availability.today());
+        if (!due) return;
         if (row.status() == PENDING) workflow.terminate(row.processId(), "EXPIRED");
         change(row, null, EXPIRED, "EXPIRE", null, "已过期");
     }
@@ -184,9 +250,21 @@ public class OrderService {
         row.status().requireNext(next);
         String action = switch (next) {
             case RENTING -> {
+                Instant now = availability.now();
+                boolean pickupWindow = row.startAt() != null
+                        ? !now.isBefore(row.startAt()) && now.isBefore(Availability.pickupDeadline(row.startAt(), row.endAt()))
+                        : row.startDate().equals(availability.today());
+                boolean previousSettledInPrep = row.startAt() == null || db.sql("""
+                        SELECT EXISTS(
+                          SELECT 1 FROM rental_order o
+                            JOIN handover h ON h.order_id=o.id AND h.kind='IN'
+                            JOIN pricing_version p ON p.id=o.pricing_id
+                           WHERE o.vehicle_id=? AND o.id<>? AND o.status IN ('RETURNED','SETTLED')
+                             AND DATE_ADD(h.occurred_at, INTERVAL p.prep_minutes MINUTE) > ?)
+                        """).params(row.vehicleId(), row.id(), java.sql.Timestamp.from(now)).query(Boolean.class).single() == false;
                 if (pricing.location(row.vehicleId()) != row.pickupStoreId()
                         || !"LISTED".equals(pricing.lockVehicle(row.vehicleId()).status())
-                        || !row.startDate().equals(availability.today()) || !db.sql("""
+                        || !pickupWindow || !previousSettledInPrep || !db.sql("""
                         SELECT id FROM rental_order WHERE vehicle_id=? AND status='RENTING' FOR UPDATE
                         """).param(row.vehicleId()).query(Long.class).list().isEmpty()) {
                     throw new ResponseStatusException(CONFLICT, "INVALID_STATE");

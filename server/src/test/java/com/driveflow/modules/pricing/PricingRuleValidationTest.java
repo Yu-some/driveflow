@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Arrays;
 import java.util.List;
@@ -165,5 +166,64 @@ class PricingRuleValidationTest {
         var quote = BookingPricing.calculate(car("180.00"), saturday, saturday.plusDays(3),
                 rate("1.20"), null, 1, 1, new BigDecimal("0.00"));
         assertEquals(List.of("216.00", "216.00", "180.00"), quote.dailyAmounts());
+    }
+
+    @Test
+    void timedQuoteMatchesBusinessSample() {
+        // 周一 10:00 天津取 → 周四 12:30 北京还：3 完整日 900 − 45 + 尾段 3h×20 + 保障 4×30 + 整备 20 + 跨城 200
+        var start = Instant.parse("2026-06-01T02:00:00Z");
+        var end = Instant.parse("2026-06-04T04:30:00Z");
+        var quote = BookingPricing.calculateTimed(car("300.00"), start, end,
+                rate("1.20", tier(3, "0.95")), plan("30.00"), 1, 4, new BigDecimal("200.00"));
+        assertEquals("900.00", quote.subtotal());
+        assertEquals("45.00", quote.discount());
+        assertEquals("1255.00", quote.total());
+        assertEquals("1255.00", quote.payable());
+        assertEquals(3, quote.items().stream().filter(i -> i.code().equals("TAIL_HOURS")).mapToInt(i -> Integer.parseInt(i.quantity())).sum());
+        assertEquals("60.00", quote.items().stream().filter(i -> i.code().equals("TAIL_HOURS")).findFirst().orElseThrow().amount());
+        assertEquals("120.00", quote.items().stream().filter(i -> i.code().equals("PROTECTION")).findFirst().orElseThrow().amount());
+        assertEquals("20.00", quote.items().stream().filter(i -> i.code().equals("PREP_FEE")).findFirst().orElseThrow().amount());
+        assertEquals("200.00", quote.items().stream().filter(i -> i.code().equals("RELOCATION")).findFirst().orElseThrow().amount());
+        assertEquals(sum(quote).toPlainString(), quote.payable());
+        assertEquals(9L, quote.protectionPlanId());
+    }
+
+    @Test
+    void timedQuoteUnderOneDayChargesStartedHoursPlusPrep() {
+        // 周六 10:00–15:00：完整日 0，5 个开始小时 × 20 = 100（未超周六日价 360），保障 30，整备 20
+        var start = Instant.parse("2026-06-06T02:00:00Z");
+        var end = Instant.parse("2026-06-06T07:00:00Z");
+        var quote = BookingPricing.calculateTimed(car("300.00"), start, end,
+                rate("1.20", tier(3, "0.95")), plan("30.00"), 1, 1, new BigDecimal("0.00"));
+        assertEquals("0.00", quote.subtotal());
+        assertEquals("150.00", quote.total());
+        assertEquals(sum(quote).toPlainString(), quote.payable());
+    }
+
+    @Test
+    void timedTailIsCappedAtThatSegmentsDayPrice() {
+        // 周六 10:00 → 次日 05:00：19 个开始小时 × 20 = 380，超过周六日价 360，按 360 封顶
+        var start = Instant.parse("2026-06-06T02:00:00Z");
+        var end = Instant.parse("2026-06-06T21:00:00Z");
+        var quote = BookingPricing.calculateTimed(car("300.00"), start, end,
+                rate("1.20", tier(3, "0.95")), null, 1, 1, new BigDecimal("0.00"));
+        assertEquals("360.00", quote.items().stream().filter(i -> i.code().equals("TAIL_HOURS")).findFirst().orElseThrow().amount());
+        // 尾段封顶 360 + 一次性整备 20 = 380。
+        assertEquals("380.00", quote.total());
+        assertEquals(sum(quote).toPlainString(), quote.payable());
+    }
+
+    @Test
+    void timedQuoteUsesEach24HourBlockStartWeekday() {
+        // 周五 10:00 → 周一 10:00：3 完整日，起点依次周五(工作日)、周六、周日
+        var start = Instant.parse("2026-06-05T02:00:00Z");
+        var end = Instant.parse("2026-06-08T02:00:00Z");
+        var quote = BookingPricing.calculateTimed(car("300.00"), start, end,
+                rate("1.20", tier(3, "0.95")), null, 1, 1, new BigDecimal("0.00"));
+        assertEquals(List.of("300.00", "360.00", "360.00"), quote.dailyAmounts());
+        assertEquals("1020.00", quote.subtotal());
+        // 时分订单另有一次性整备费 20：969 + 20 = 989。
+        assertEquals("989.00", quote.total());
+        assertEquals(sum(quote).toPlainString(), quote.payable());
     }
 }
