@@ -114,6 +114,12 @@
 
 用户随后要求将补丁推送，分支已提交 `7700785` 并合入 `origin/main` 的 `cd18c21`（PR #21）。D 的交接反馈指出：`HandoverService` 实现已对齐 main，但 `tests/perf/handover.mjs` 的 `uploadHandoverPhoto` 错把 `FileController.upload` 响应当作直返 `FileData.Uploaded`；实际控制器返回 `ApiResponse<FileData.Result>`，`data` 只有字符串 `id`。AI 核对 `FileController.java` 与 `FileData.Result(String id)` 属实，在新本地分支 `fix/handover-upload-result`（基于 `cd18c21`，未提交、未推送）把三处断言改为检查 `result.data.id` 为正整数字符串后直接返回，不再读取 `data.scope`/`data.mimeType`；控制器契约不改，既有 Java 跨模块测试仍按字符串读取 id。`node --check` 通过，本轮未由 C 重跑五场景。D 反馈其在仅改这三处断言的本地副本上按真实上传口径重跑：checkout 50并发平均132.44/P90 181 ms/TPS 271.74，return 50并发122.74/171/282.49，settle 50并发112.72/159/297.62，统计50并发112.56/114/438.60，时间轴100并发91.17/117/787.40，错误率均0%；落库0在租、0待结算、50已结算、50结算单、出/还车事件各50、凭证关联50，`uploaded photo links=[50,50]`。该组为 D 反馈数据，已注明来源写入 M01 与 C 报告补丁段，不当作 C 本轮亲测；仍需 D 将原始报告/结果归档、学生人工复核与评审。
 
+### 2026-12-29 多门店授权、通知与独立会话（AI 自检）
+
+用户给出下一轮四人分工截图并要求 C 按仓库新要求推进。AI 拉取 `origin/main` 至 `c3f1c5f`（含 PR #26 多门店 V1→V2 迁移、PR #27 分工/事务契约、NFR26–NFR40），创建本地 `feat/1-c-multistore-next`，只做本地的代码、回归与脚本，未提交、未推送、未勾选 Issue。审查发现门店 ADMIN 上传的 HANDOVER 文件一旦被 HQ 关联到其他门店订单，原上传者仍能读取；已收紧 `FileStorageService.download` 为未关联时允许上传者预览、关联后仅按订单取车店/约定还车店范围或总部读取。`StoreController.assign/review` 增加业务层总部身份守卫（HTTP 路由原本已限总部），避免直接调用绕过角色/门店范围。
+
+新增 `MultistoreAccessIntegrationTest` 3 项真实 JWT 回归（分配门店→旧 USER 令牌401；调店/解绑旧令牌401、新令牌403/仅本店；缺 storeId400、改总部409；四类身份订单/事件/流程/列表/审批/交车/还车/结算/私有凭证边界；无关店上传者关联后404；门店 token 审批调度403、总部审批成功）。扩展 `MessagePushIntegrationTest` 1 项取车店审批测试：通过/拒绝分别计时、拒绝原因可见、同键重试无重复事件/消息/提示、断线期间拒绝落库且重连补读3条无重复。最终全量68项通过，0失败/错误/跳过；JaCoCo 1,499/1,679=89.3%，user.*278/298=93.3%，message101/127=79.5%，store46/89=51.7%。最新全量日志的本地通知观测：通过54 ms、拒绝61 ms（多次运行分别39～67、44～99 ms，均<10s，不能当作跨机前端时延）。新增 `c-common.openIndependentSessions` 与 `c-session-pool.mjs`，在升级到V2的A快照上实测200/200普通用户独立会话、唯一用户ID/令牌哈希、200/200本人订单探测；汇总归档 `C-多门店证据-20261229/`。未运行P08/P10完整业务负载，未重跑P06 LAN；这些待A/D/B与人工复核完成。详细报告见 `docs/05-系统测试报告/C-多门店权限消息与独立会话验收.md`。
+
 ## 前三章评审后的多门店补充
 
 Codex 依据课程指导书和组内多门店草稿，补齐了授权解除与会话、按路线查可用日历、还车预约到期、组件依赖、升级恢复和验收安排。采用隔离副本验证，保留已有车辆分页检索实现。

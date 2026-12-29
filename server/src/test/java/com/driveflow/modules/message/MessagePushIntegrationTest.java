@@ -232,6 +232,97 @@ class MessagePushIntegrationTest {
         assertNull(reconnected.poll(200));
     }
 
+    @Test
+    void storeApprovalAndRejectionAreTimedWithReasonAndDeduplicatedAfterReconnect() throws Exception {
+        prepareData();
+        String branchName = tag + "-pickup";
+        db.update("""
+                INSERT INTO user_account(username,password_hash,nickname,role,status,store_id)
+                VALUES (?,?,?,?,'ACTIVE',1)
+                """, branchName, passwords.encode(password), branchName, "ADMIN");
+        UserView pickup = sessions.login(branchName, password).user();
+        assertEquals("ADMIN", pickup.role());
+        assertEquals(1L, pickup.storeId());
+        String driverToken = token();
+        InboxSocket live = connect();
+        live.send(json.writeValueAsString(java.util.Map.of("type", "AUTH", "token", driverToken)));
+        assertEquals("{\"type\":\"READY\"}", live.next(5000));
+        LocalDate start = availability.today().with(TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY));
+
+        Order first = orders.book(driver, UUID.randomUUID(), booking(start));
+        long firstId = Long.parseLong(first.id());
+        UUID approveKey = UUID.randomUUID();
+        long approveStart = System.nanoTime();
+        Order approved = orders.decide(firstId, pickup, approveKey, new Review(Decision.APPROVE, null));
+        long approveCallMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - approveStart);
+        assertEquals(OrderStatus.APPROVED, approved.status());
+        assertEquals("{\"type\":\"INBOX_CHANGED\"}", live.next(10_000));
+        long approveVisibleMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - approveStart);
+        assertTrue(approveVisibleMs < 10_000, "取车店审批通过后应 10 秒内可见，实际 " + approveVisibleMs + "ms");
+        JsonNode one = api("/messages?unread=true&size=5", driverToken);
+        assertEquals(1, one.at("/data/total").asInt());
+        assertTrue(one.at("/data/items/0/content").asText().contains(first.orderNo()));
+        assertTrue(one.at("/data/items/0/content").asText().contains("已通过"));
+
+        // 同一审批键同内容重试返回原结果，不新增事件、消息或刷新提示。
+        Order approveReplay = orders.decide(firstId, pickup, approveKey, new Review(Decision.APPROVE, null));
+        assertEquals(first.id(), approveReplay.id());
+        assertNull(live.poll(500), "重试审批不得重复推送");
+        assertEquals(1, db.queryForObject("""
+                SELECT COUNT(*) FROM notification n JOIN order_event e ON e.id=n.event_id
+                WHERE e.order_id=? AND e.action='APPROVE'
+                """, Integer.class, firstId));
+        assertEquals(1, api("/messages?unread=true&size=5", driverToken).at("/data/total").asInt());
+
+        Order second = orders.book(driver, UUID.randomUUID(), booking(start.plusDays(7)));
+        long secondId = Long.parseLong(second.id());
+        UUID rejectKey = UUID.randomUUID();
+        long rejectStart = System.nanoTime();
+        Order rejected = orders.decide(secondId, pickup, rejectKey,
+                new Review(Decision.REJECT, "驾驶证已过期"));
+        long rejectCallMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - rejectStart);
+        assertEquals(OrderStatus.REJECTED, rejected.status());
+        assertEquals("{\"type\":\"INBOX_CHANGED\"}", live.next(10_000));
+        long rejectVisibleMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - rejectStart);
+        assertTrue(rejectVisibleMs < 10_000, "取车店拒绝后应 10 秒内可见，实际 " + rejectVisibleMs + "ms");
+        JsonNode two = api("/messages?unread=true&size=5", driverToken);
+        assertEquals(2, two.at("/data/total").asInt());
+        String rejectedMessage = two.at("/data/items/0/content").asText();
+        assertTrue(rejectedMessage.contains(second.orderNo()));
+        assertTrue(rejectedMessage.contains("已拒绝"));
+        assertTrue(rejectedMessage.contains("驾驶证已过期"));
+        orders.decide(secondId, pickup, rejectKey, new Review(Decision.REJECT, "驾驶证已过期"));
+        assertNull(live.poll(500), "拒绝重试不得重复推送");
+        assertEquals(1, db.queryForObject("""
+                SELECT COUNT(*) FROM notification n JOIN order_event e ON e.id=n.event_id
+                WHERE e.order_id=? AND e.action='REJECT'
+                """, Integer.class, secondId));
+
+        // 断线期间的拒绝仍落库；重连 READY 后 HTTP 补读应恰好看到全部三条，无重复。
+        live.close();
+        Order third = orders.book(driver, UUID.randomUUID(), booking(start.plusDays(14)));
+        long thirdId = Long.parseLong(third.id());
+        orders.decide(thirdId, pickup, UUID.randomUUID(), new Review(Decision.REJECT, "车辆资料不完整"));
+        JsonNode offline = api("/messages?unread=true&size=10", driverToken);
+        assertEquals(3, offline.at("/data/total").asInt());
+        String offlineMessage = offline.at("/data/items/0/content").asText();
+        assertTrue(offlineMessage.contains(third.orderNo()));
+        assertTrue(offlineMessage.contains("车辆资料不完整"));
+        String freshToken = token();
+        InboxSocket reconnected = connect();
+        reconnected.send(json.writeValueAsString(java.util.Map.of("type", "AUTH", "token", freshToken)));
+        assertEquals("{\"type\":\"READY\"}", reconnected.next(5000));
+        JsonNode catchUp = api("/messages?unread=true&size=10", freshToken);
+        assertEquals(3, catchUp.at("/data/total").asInt());
+        assertEquals(3, catchUp.at("/data/items").size());
+        assertEquals(1, db.queryForObject("""
+                SELECT COUNT(*) FROM notification n JOIN order_event e ON e.id=n.event_id
+                WHERE e.order_id=? AND e.action='REJECT'
+                """, Integer.class, thirdId));
+        System.out.printf("[T06] pickup approval notify=%dms (service %dms); rejection notify=%dms (service %dms)%n",
+                approveVisibleMs, approveCallMs, rejectVisibleMs, rejectCallMs);
+    }
+
     private int count(String query, Object... args) {
         return db.queryForObject("SELECT COUNT(*) FROM " + query, Integer.class, args);
     }

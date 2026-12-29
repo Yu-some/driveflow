@@ -109,9 +109,16 @@ public class StoreController {
             throw new ResponseStatusException(BAD_REQUEST, "INVALID_STORE");
     }
 
+    private static void requireHeadquarters(UserView actor) {
+        if (actor == null || !"ADMIN".equals(actor.role()) || actor.storeId() != null) {
+            throw new ResponseStatusException(FORBIDDEN, "FORBIDDEN");
+        }
+    }
+
     // 总部仅能为普通用户或既有门店管理员分配范围。解绑恢复普通用户，禁止通过此入口产生总部账号。
     @PostMapping("/admin/store-managers")
     public ApiResponse<?> assign(@AuthenticationPrincipal UserView actor, @Valid @RequestBody Assignment input) {
+        requireHeadquarters(actor);
         if (input.storeId() != null) checkStore(input.storeId());
         if (db.sql("""
                 UPDATE user_account SET role=?,store_id=?,token_version=token_version+1
@@ -187,6 +194,7 @@ public class StoreController {
     @PostMapping("/admin/transfers/{id}/decision")
     public ApiResponse<?> review(@AuthenticationPrincipal UserView actor, @PathVariable long id,
                                  @Valid @RequestBody Decision decision) {
+        requireHeadquarters(actor);
         record Route(long vehicleId, long fromStoreId, long toStoreId) {}
         var move = db.sql("""
                 SELECT vehicle_id,from_store_id,to_store_id FROM vehicle_transfer

@@ -1,0 +1,56 @@
+{
+  "date": "2026-12-29",
+  "scope": "C 多门店授权、令牌失效、通知补读与独立会话",
+  "branch": "feat/1-c-multistore-next",
+  "baseline": "c3f1c5f",
+  "environment": {
+    "os": "Windows 11",
+    "cpu": "AMD Ryzen 7 7730U 8C/16T",
+    "memory": "约 32 GB",
+    "jdk": "21.0.13 (target 17)",
+    "springBoot": "3.5.16",
+    "mysql": "8.0.46 isolated driveflow_test (Flyway V2)",
+    "node": "24.22.3"
+  },
+  "regression": {
+    "command": "mvnw -o -q test jacoco:report (RUN_MYSQL_TESTS=true)",
+    "testsRun": 68,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "lineCovered": 1499,
+    "lineMissed": 180,
+    "lineTotal": 1679,
+    "linePercent": 89.3,
+    "packageLines": {
+      "common": "102/111=91.9%",
+      "modules.user.*": "278/298=93.3%",
+      "modules.message": "101/127=79.5%",
+      "modules.store": "46/89=51.7%"
+    }
+  },
+  "notificationTiming": {
+    "environment": "same JVM integration test, pickup-store ADMIN(storeId=1), real WebSocket after commit",
+    "approvalNotifyMs": 54,
+    "rejectionNotifyMs": 61,
+    "limitMs": 10000,
+    "note": "Latest full run stdout; wall-clock timing varies by run (other runs observed approval 39-67 ms, rejection 44-99 ms). Service-call to client receipt includes only local test overhead."
+  },
+  "sessionPool": {
+    "file": "session-pool-summary.json",
+    "dataset": "driveflow_perf_a after Flyway V2",
+    "requested": 200,
+    "established": 200,
+    "uniqueUserIds": 200,
+    "uniqueTokenHashes": 200,
+    "probeSuccess": 200,
+    "loginMs": 2135.22,
+    "probeMs": 920.01,
+    "tokensPersisted": false
+  },
+  "limits": [
+    "未运行 P08/P10 完整业务负载与库存断言（A 牵头）",
+    "P06 固定局域网独立客户端仍未复跑；本次没有宣称正式 P06 通过",
+    "AI 自动实测，不代表学生人工复核、非作者评审或最终发布验收"
+  ]
+}

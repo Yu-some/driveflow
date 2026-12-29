@@ -1,0 +1,19 @@
+{
+  "purpose": "P08/P10 独立普通用户会话池",
+  "apiBase": "http://127.0.0.1:18239/api/v1",
+  "database": "driveflow_perf_a",
+  "startedAt": "2026-12-29T00:41:07.665Z",
+  "endedAt": "2026-12-29T00:41:10.724Z",
+  "requested": 200,
+  "established": 200,
+  "uniqueUserIds": 200,
+  "uniqueTokenHashes": 200,
+  "allRoleUser": true,
+  "allHeadquartersScope": true,
+  "loginMs": 2135.22,
+  "loginConcurrency": 20,
+  "probePath": "GET /orders?size=1&page=1",
+  "probeSuccess": 200,
+  "probeMs": 920.01,
+  "note": "每个账号仅登录一次；令牌未落盘。该脚本只证明独立会话可用，不代替 P08/P10 业务负载与库存断言。"
+}
