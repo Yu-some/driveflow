@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PhotoPicker from './PhotoPicker.vue'
 import { computed, ref, watch } from 'vue'
 import { request, sessionToken } from '../api/client'
 import { orderError, pickupGuide as getPickupGuide, savePickupGuide, type Order, type PickupGuide } from '../api/order'
@@ -289,9 +290,8 @@ defineExpose({ pendingCases })
         <label>车况 / 异常说明<input v-model="condition" maxlength="500" :disabled="busy" required></label>
       </div>
       <label>外观与仪表照片（PNG/JPEG，≤5MiB）
-        <input type="file" accept="image/jpeg,image/png" multiple :disabled="busy || photoBusy" @change="pickPhoto">
+        <PhotoPicker :count="photoIds.length" :disabled="busy" :uploading="photoBusy" @pick="pickPhoto" />
       </label>
-      <p class="sub">已上传 {{ photoIds.length }} 张</p>
       <p v-if="photoError" class="error">{{ photoError }}</p>
       <label class="confirm-check"><input v-model="simulateFailure" type="checkbox" :disabled="busy">
         演练模拟解锁/锁车失败（失败不产生记录、不出车；可转人工）</label>

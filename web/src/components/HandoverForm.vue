@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import PhotoPicker from './PhotoPicker.vue'
 defineProps<{
-  mode: string, busy: boolean, photoBusy: boolean, photoError: string,
+  mode: string, photoCount: number, busy: boolean, photoBusy: boolean, photoError: string,
   previews: { id: string, url: string }[],
 }>()
 const emit = defineEmits<{ pick: [event: Event], remove: [id: string] }>()
@@ -24,11 +25,12 @@ const maintenance = defineModel<boolean>('maintenance', { default: false })
     <textarea v-model="reason" rows="3" maxlength="500" :disabled="busy" required />
   </label>
   <label>车况照片（{{ mode === 'SWAP' ? '必填' : '可选' }}，PNG / JPEG，不超过 5 MiB）
-    <input type="file" accept="image/jpeg,image/png" multiple :disabled="busy || photoBusy" @change="emit('pick', $event)" />
+    <PhotoPicker :count="photoCount" :disabled="busy" :uploading="photoBusy" @pick="emit('pick', $event)" />
   </label>
   <div v-if="previews.length" class="thumbs">
     <span v-for="p in previews" :key="p.id" class="thumb">
-      <img :src="p.url" alt="交接凭证" />
+      <img v-if="p.url" :src="p.url" alt="交接凭证" />
+      <span v-else class="sub">预览不可用</span>
       <button type="button" aria-label="删除照片" @click="emit('remove', p.id)">×</button>
     </span>
   </div>

@@ -175,6 +175,10 @@ async function refresh() {
   price.value = undefined
   try {
     car.value = await vehicle(id)
+    if (!start.value || !end.value || endAt.value <= startAt.value) {
+      error.value = '还车时刻必须晚于取车时刻。'
+      return
+    }
     timeAvailable.value = (await timedCalendar(id, startAt.value, endAt.value, trip)).available
     if (!timeAvailable.value) {
       error.value = '该时段不可预约，请更换时刻或车辆。'
@@ -243,9 +247,9 @@ async function submit() {
         </div>
         <div class="split">{{ car.brand }}　{{ car.category }}　{{ car.seats }} 座<strong>基础日租 ¥{{ Number(car.dailyPrice) }}</strong></div>
         <template v-if="!confirming">
-        <h3>可用日历</h3>
+        <h3>所选时段</h3>
         <div class="cal" aria-live="polite">
-          <p v-if="timeAvailable === undefined" class="sub">更新行程可查询所选时段的库存。</p>
+          <p v-if="timeAvailable === undefined" class="sub">点击“更新时刻与报价”查询车辆是否可租。</p>
           <span v-else :class="{ taken: !timeAvailable, sel: timeAvailable }">
             {{ start }} {{ startTime }} 至 {{ end }} {{ endTime }} · {{ timeAvailable ? '可租' : '不可租' }}
           </span>
