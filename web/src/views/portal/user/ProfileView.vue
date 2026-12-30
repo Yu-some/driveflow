@@ -13,6 +13,7 @@ const bookingReturn = computed(() => {
   const value = route.query.return
   return typeof value === 'string' && value.startsWith('/portal/book') ? value : ''
 })
+const licenseUpdate = computed(() => route.query.licenseUpdate === '1')
 const form = reactive({
   nickname: session.user?.nickname ?? '',
   phone: session.user?.phone ?? '',
@@ -96,7 +97,7 @@ function backToBooking() {
           <button class="soft" type="button" @click="router.push('/portal')">返回首页</button>
         </div>
       </form>
-      <DriverLicensePanel />
+      <DriverLicensePanel :allow-update="!!bookingReturn && licenseUpdate" />
       <section v-if="session.user?.role === 'USER'" class="box member-entry">
         <div class="split">
           <h3><DriveIcon name="coins" />会员中心</h3>
