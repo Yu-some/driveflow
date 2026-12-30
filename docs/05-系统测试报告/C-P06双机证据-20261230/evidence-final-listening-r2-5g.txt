@@ -1,0 +1,33 @@
+P06 A-SIDE / ROUND-2 / FINAL LISTENER + AUTH EVIDENCE
+Captured: 2026-12-30 10:53:49 +08:00
+Host: LAPTOP-7CU0HLUJ   Source revision: 57da49a
+
+== A Wi-Fi / IPv4 (OPPO Reno12 5 GHz) ==
+Interface: WLAN | Realtek RTL8852BE WiFi 6 802.11ax PCIe Adapter
+SSID: OPPO Reno12 | 5 GHz | channel 157 | 802.11ac | WPA3-Personal
+A IPv4: 10.140.185.98/24 | gateway: 10.140.185.187
+Negotiated: LinkSpeed=866.7 Mbps | RX=866.7 Mbps | TX=866.7 Mbps
+
+== docker ps ==
+NAMES                         IMAGE                       STATUS                    PORTS
+driveflow_p06lanr2-server-1   driveflow_p06lanr2-server   Up 11 minutes             0.0.0.0:18106->8080/tcp
+driveflow_p06lanr2-db-1       mysql:8.4                   Up 11 minutes (healthy)   127.0.0.1:13309->3306/tcp
+
+== Windows TCP listeners ==
+
+LocalAddress LocalPort   PID Process
+------------ ---------   --- -------
+127.0.0.1        13309  9388 com.docker.backend
+0.0.0.0          18106  9388 com.docker.backend
+127.0.0.1        18106 15152 wslrelay
+
+== selected non-secret server config ==
+DEMO_ENABLED=true
+FILE_STORAGE_DIR=/app/data/files
+SERVER_ADDRESS=0.0.0.0
+
+== health check (A-side) ==
+GET http://10.140.185.98:18106/api/v1/health -> HTTP 200 | code=OK | status=UP
+
+== admin login (A-side, password not shown) ==
+POST http://10.140.185.98:18106/api/v1/auth/login -> HTTP 200 | code=OK | username=admin | role=ADMIN
