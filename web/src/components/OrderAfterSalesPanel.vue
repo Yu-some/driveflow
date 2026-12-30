@@ -233,11 +233,17 @@ async function decideSelf(submissionId: number, decision: 'APPROVE' | 'REJECT', 
     emit('changed'); await load()
   } catch (e) { error.value = orderError(e) } finally { busy.value = false }
 }
+const pendingCases = computed(() => cases.value.filter(item => ['OPEN','DUE'].includes(item.status)).length)
+defineExpose({ pendingCases })
 </script>
 
 <template>
   <section class="panel after-sales">
     <h3>单据与自助服务</h3>
+    <p v-if="!admin && !error && !pickupGuideInfo && !pickupStore?.directions && !returnStore?.directions
+      && !canSelfCheckout && !canSelfReturn && !pendingSub && order.status !== 'SETTLED' && !invoices.length && !cases.length" class="sub">
+      当前没有需要办理的事项。如需取还车帮助，请联系门店。
+    </p>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <div v-if="pickupGuideInfo || canEditGuide" class="block">
       <h4>订单取车指引</h4>

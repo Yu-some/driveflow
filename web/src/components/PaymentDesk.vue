@@ -135,6 +135,7 @@ async function again(entryId: number) {
 }
 onMounted(() => { ticker = window.setInterval(() => { clock.value = Date.now() }, 1000) })
 onBeforeUnmount(() => window.clearInterval(ticker))
+defineExpose({ canInitial, canBalance, data })
 </script>
 
 <template>
