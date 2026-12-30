@@ -7,6 +7,7 @@ import { useStores, appointmentLabels, hourText } from '../api/stores'
 
 const props = defineProps<{ order: Order, admin: boolean }>()
 const emit = defineEmits<{ updated: [] }>()
+type SlotOptions = { fee: string, slots: { hour: number, remaining: number, estimatedOverdue: string }[] }
 const { stores, name, storeError } = useStores()
 const item = computed(() => props.order.appointment)
 const active = computed(() => ['APPROVED', 'PENDING'].includes(item.value?.status || ''))
@@ -18,7 +19,7 @@ const note = ref(item.value?.note || '')
 const editing = ref(false)
 const busy = ref(false)
 const error = ref('')
-const options = ref<{ fee: string, slots: { hour: number, remaining: number, estimatedOverdue: string }[] }>()
+const options = ref<SlotOptions>()
 const store = computed(() => stores.value.find(s => s.id === storeId.value))
 const path = '/orders/' + props.order.id
 const write = orderWriter()
@@ -30,9 +31,13 @@ watch([storeId, date, editing], async (_, __, invalidate) => {
   options.value = undefined
   if (!editing.value || !date.value) return
   try {
-    const data = await request<NonNullable<typeof options.value>>(
+    const data = await request<SlotOptions>(
       path + '/return-slots?storeId=' + storeId.value + '&date=' + date.value)
-    if (current) options.value = data
+    if (current) {
+      options.value = data
+      const available = data.slots.filter(slot => slot.remaining > 0)
+      if (available.length === 1) hour.value = available[0].hour
+    }
   } catch (e) { if (current) error.value = orderError(e) }
 })
 async function save(cancel = false) {
@@ -74,6 +79,7 @@ async function save(cancel = false) {
             <small v-if="Number(slot.estimatedOverdue) > 0"> · 预计逾期费 ¥{{ slot.estimatedOverdue }}</small>
           </button>
         </div>
+        <p v-if="options.slots.length && hour == null" class="sub">请先点击上方一个有余量的时段，再提交预约。</p>
         <p v-if="!options.slots.length">当天无可选时段，请换一天。</p>
         <label>车辆情况<select v-model="abnormal"><option :value="false">正常</option><option :value="true">存在异常</option></select></label>
         <label>补充说明<textarea v-model="note" maxlength="300" rows="2" placeholder="可填写损伤、故障或到店说明" /></label>
