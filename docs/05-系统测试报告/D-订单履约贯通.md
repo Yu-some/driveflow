@@ -40,16 +40,37 @@
 | 付款失败重试不新开流水 | 同一 `businessKey` 重试会原地更新为 `SUCCESS`，重试后 `FAILED` 记录清零 |
 | 报价不占库存 | 在租车辆仍可报价，占用在下单环节才拦，错误码 `VEHICLE_UNAVAILABLE` |
 
-## 四、未覆盖与待补
+## 四、补测：改单续租、自助还车复核、差额补款
 
-| 项 | 状态 | 原因 |
-| --- | --- | --- |
-| 改单续租（`EXTEND`） | 未跑 | 需按 `change-quotes → changes → confirm` 三段串起来，本次未纳入 |
-| 自助还车复核 | 未跑 | 需门店开启自助服务并走 `self-return → admin 决策` |
-| 赔偿补款（`BALANCE` 付款） | 未跑 | 需先有损伤赔偿或逾期费用形成差额 |
+第一轮把主链跑通后，按分工把剩下三项补在同一个夹具车上，脚本 `tests/perf/d-fulfillment-extra.mjs`，一次运行 13 步全过。
 
-这三项接着在同一个夹具车上补，结果追加到本文档。
+| 序 | 环节 | 接口 | 实测结果 |
+| --- | --- | --- | --- |
+| 1 | 分时单取车 | `POST /admin/orders/{id}/checkout` | 订单 `RENTING`，租期 `2026-12-30 07:00 → 2027-01-01 09:00` |
+| 2 | 续租报价 | `POST /orders/{id}/change-quotes`（`kind=EXTEND`） | `originalPayable 820.00 → proposedPayable 1120.00`，`delta 300.00`，指纹取 `proposedQuote.quoteFingerprint` |
+| 3 | 续租提交 | `POST /orders/{id}/changes` | `PENDING`，落 `EXTEND_SUBMIT` 一条事件 |
+| 4 | 门店审批 | `POST /admin/orders/{id}/changes/{changeId}/decision` | `APPROVED`；审批后 `end_at` 由 `2027-01-01 09:00` 推到 `2027-01-02 09:00`，租金 `620.00 → 920.00`，事件补 `EXTEND`，`orderVersion 1 → 2` |
+| 5 | 自助服务开关 | `PATCH /admin/stores/5/self-service` | 总部下放 `self_return=true`，`GET /stores/5/self-service` 读到同一状态 |
+| 6 | 自助还车提交 | `POST /orders/{id}/self-return` | `PENDING_REVIEW`，照片走 `POST /me/files`（scope `HANDOVER`），车不释放 |
+| 7 | 待复核列表 | `GET /admin/self-returns` | 归还店 5 看到 1 条，`orderId` 对得上 |
+| 8 | 门店复核 | `POST /admin/orders/{id}/self-returns/{submissionId}/decision` | `APPROVED`，订单 `RETURNED`，车落店 5 且回到 `LISTED`，`handover` 入库 1 条 |
+| 9 | 逾期还车 | `POST /admin/orders/{id}/return` | 约定还车日前移一天后还车，账单冻结：租金 `600.00` + 异地费 `200.00` + 逾期 `300.00` |
+| 10 | 差额补款 | `POST /orders/{id}/payments`（`kind=BALANCE`） | `SUPPLEMENT:SUCCESS:300.00`，`netPaid 800.00 → 1,100.00`，`due 0.00` |
+| 11 | 逾期单结算 | `POST /admin/orders/{id}/settle` | `SETTLED`，应收 1,100.00 = 净付 1,100.00，`balance_amount 0.00` |
+
+这一轮确认的口径：
+
+| 现象 | 结论 |
+| --- | --- |
+| 续租提交后状态停在 `PENDING`，用户侧 `confirm` 报 409 | 续租/改单由**取车门店**审批（`/admin/orders/{id}/changes/{changeId}/decision`），`confirm` 只给换车用 |
+| 续租报价 200 但取不到指纹 | 指纹在 `proposedQuote.quoteFingerprint`，不是顶层字段 |
+| 改单只对分时单生效 | `MODIFY/EXTEND` 只支持 `startAt/endAt` 的分时单，且要求订单已 `RENTING`、当前时刻早于 `end_at` |
+| 逾期费不计入首付、只在还车冻结 | 应付 = 租金 + 异地费 + 逾期费，差额由 `BALANCE` 补款收口 |
+| 自助还车的照片上传 | 用户侧只能走 `/me/files`（`HANDOVER`/`SERVICE_REQUEST`），用门店账号打 `/files` 会 403 |
+
+仍未覆盖一项，如实记在这里：**损伤赔偿金额目前没有单独入账的接口**，车辆损伤走维保工单（`service_request`），不进 `payable`。所以“赔偿补款”这一项是以逾期费作为差额来源验证 `SUPPLEMENT` 通道的；若后续要给损伤单独计费，需要新接口，不在 D 的改动范围内。
 
 ## 五、证据
 
-`server/target/perf-d/fulfill-1798617219063/fulfillment.json`：包含 14 步的接口结果与库表核对数字。
+- `server/target/perf-d/fulfill-1798617219063/fulfillment.json`：主链 14 步的接口结果与库表核对数字。
+- `server/target/perf-d/extra-1798620463241/extra.json`：补测 13 步（续租、自助还车、差额补款）的接口结果与库表核对数字。
