@@ -166,9 +166,10 @@ public class DriverLicenseService {
                 .param(userId).query(Long.class).optional().map(id -> view(find(id, false))).orElse(null);
         LicenseView current = current(userId);
         boolean valid = current != null && !current.validUntil().isBefore(today());
+        boolean effective = valid && !current.validFrom().isAfter(today());
         String status = valid ? "VERIFIED" : current != null ? "EXPIRED"
                 : latest == null ? "MISSING" : latest.status();
-        boolean eligible = valid && CLASSES.contains(current.licenseClass());
+        boolean eligible = effective && CLASSES.contains(current.licenseClass());
         return new Status(status, eligible, eligible && current.depositFreeEligible(), current, latest);
     }
 
@@ -184,13 +185,25 @@ public class DriverLicenseService {
                 rs.getTimestamp("verified_at").toInstant())).optional().orElse(null);
     }
 
-    /** 向 A/D 提供：租期结束日仍有效、准驾车型相符才算有资格；C2 可租自动挡小型车，C1 范围更大。 */
+    /** 兼容旧调用：从当天起算到租期结束日，要求驾驶资格在租期内持续有效。 */
     public Eligibility eligibility(long userId, LocalDate throughDate, String requiredClass) {
+        return eligibility(userId, null, throughDate, requiredClass);
+    }
+
+    /**
+     * 向 A/B/D 提供：从租期开始日到结束日（含首尾）都必须落在驾驶证有效期内，
+     * 且准驾车型相符；C2 可租自动挡小型车，C1 范围更大。
+     */
+    public Eligibility eligibility(long userId, LocalDate fromDate, LocalDate throughDate, String requiredClass) {
         LicenseView current = current(userId);
         if (current == null) return new Eligibility("LICENSE_REQUIRED", false, false, null, null);
+        LocalDate from = fromDate == null ? today() : fromDate;
         LocalDate through = throughDate == null ? today() : throughDate;
         if (current.validUntil().isBefore(today()) || current.validUntil().isBefore(through)) {
             return new Eligibility("LICENSE_EXPIRED", false, false, current.licenseClass(), current.validUntil());
+        }
+        if (current.validFrom().isAfter(from)) {
+            return new Eligibility("LICENSE_NOT_YET_VALID", false, false, current.licenseClass(), current.validUntil());
         }
         String needed = normalize(requiredClass);
         boolean covers = needed.isBlank() || "C2".equals(needed) || "AUTO".equals(needed)
@@ -207,7 +220,11 @@ public class DriverLicenseService {
     }
 
     public Eligibility requireEligible(long userId, LocalDate throughDate, String requiredClass) {
-        Eligibility value = eligibility(userId, throughDate, requiredClass);
+        return requireEligible(userId, null, throughDate, requiredClass);
+    }
+
+    public Eligibility requireEligible(long userId, LocalDate fromDate, LocalDate throughDate, String requiredClass) {
+        Eligibility value = eligibility(userId, fromDate, throughDate, requiredClass);
         if (!value.eligible()) throw new ResponseStatusException(CONFLICT, value.status());
         return value;
     }
@@ -294,9 +311,10 @@ public class DriverLicenseService {
                     .param(userId).query(Long.class).optional().map(id -> view(find(id, false))).orElse(null);
             LicenseView current = current(userId);
             boolean valid = current != null && !current.validUntil().isBefore(today());
+            boolean effective = valid && !current.validFrom().isAfter(today());
             String status = valid ? "VERIFIED" : current != null ? "EXPIRED"
                     : latest == null ? "MISSING" : latest.status();
-            boolean eligible = valid && CLASSES.contains(current.licenseClass());
+            boolean eligible = effective && CLASSES.contains(current.licenseClass());
             LocalDate until = current != null ? current.validUntil() : latest == null ? null : latest.validUntil();
             return new UserLicenseBrief(userId, status, eligible, eligible && current.depositFreeEligible(), until);
         }).toList();

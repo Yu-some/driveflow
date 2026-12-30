@@ -98,7 +98,7 @@ class MessagePushIntegrationTest {
         org.mockito.Mockito.doReturn(new com.driveflow.modules.user.license.DriverLicenseData.Eligibility(
                 "ELIGIBLE", true, false, "C1", LocalDate.now().plusYears(1)))
                 .when(licenses).eligibility(org.mockito.ArgumentMatchers.anyLong(),
-                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString());
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString());
         db.update("""
                 INSERT INTO vehicle(plate_no,brand,model,category,seats,daily_price,status)
                 VALUES (?, '测试品牌', '测试车型', 'SUV', 5, 300, 'LISTED')

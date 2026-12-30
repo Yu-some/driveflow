@@ -127,12 +127,15 @@ public class OrderService {
             requireOneForm(input.startDate(), input.endDate(), input.startAt(), input.endAt());
             boolean timed = input.startAt() != null;
             // UC02：提交预约前即校验本人驾驶资格，有效期覆盖新单全租期，准驾车型按车辆挡位判定。
+            LocalDate licenseFrom = timed
+                    ? input.startAt().atZoneSameInstant(Availability.ZONE).toLocalDate()
+                    : input.startDate();
             LocalDate licenseThrough = timed
                     ? input.endAt().atZoneSameInstant(Availability.ZONE).toLocalDate()
                     : input.endDate();
             String gearbox = db.sql("SELECT gearbox FROM vehicle WHERE id=?")
                     .param(vehicle.id()).query(String.class).single();
-            licenses.requireEligible(userId, licenseThrough, DriverLicenseService.requiredClass(gearbox));
+            licenses.requireEligible(userId, licenseFrom, licenseThrough, DriverLicenseService.requiredClass(gearbox));
             long current = pricing.location(vehicle.id());
             Long destination = input.returnStoreId() == null ? (timed ? current : null) : input.returnStoreId();
             if (timed) {
@@ -377,17 +380,19 @@ public class OrderService {
                         """).param(row.vehicleId()).query(Long.class).list().isEmpty()) {
                     throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
                 }
-                // T17/T18 新流程：时分单交车前必须驾驶资格有效、已付首款且车辆押金已冻结或免押。旧自然日单沿用原流程。
-                if (row.startAt() != null) {
-                    var through = row.endAt().atZone(Availability.ZONE).toLocalDate();
-                    String gearbox = db.sql("SELECT gearbox FROM vehicle WHERE id=?")
-                            .param(row.vehicleId()).query(String.class).single();
-                    if (!licenses.eligibility(row.userId(), through, DriverLicenseService.requiredClass(gearbox)).eligible()) {
-                        throw new ResponseStatusException(CONFLICT, "LICENSE_REQUIRED");
-                    }
-                    if (!payments.paidAndDeposited(row.id())) {
-                        throw new ResponseStatusException(CONFLICT, "PAYMENT_REQUIRED");
-                    }
+                // 交车前重新核对完整租期内的驾驶资格；时分单还要满足已付首款及押金条件。
+                LocalDate licenseFrom = row.startAt() != null
+                        ? row.startAt().atZone(Availability.ZONE).toLocalDate() : row.startDate();
+                LocalDate licenseThrough = row.endAt() != null
+                        ? row.endAt().atZone(Availability.ZONE).toLocalDate() : row.endDate();
+                String gearbox = db.sql("SELECT gearbox FROM vehicle WHERE id=?")
+                        .param(row.vehicleId()).query(String.class).single();
+                if (!licenses.eligibility(row.userId(), licenseFrom, licenseThrough,
+                        DriverLicenseService.requiredClass(gearbox)).eligible()) {
+                    throw new ResponseStatusException(CONFLICT, "LICENSE_REQUIRED");
+                }
+                if (row.startAt() != null && !payments.paidAndDeposited(row.id())) {
+                    throw new ResponseStatusException(CONFLICT, "PAYMENT_REQUIRED");
                 }
                 yield "CHECKOUT";
             }

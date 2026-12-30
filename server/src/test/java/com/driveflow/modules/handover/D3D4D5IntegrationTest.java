@@ -101,7 +101,7 @@ class D3D4D5IntegrationTest {
         startAt = day.atTime(10, 0).atZone(ZONE).toOffsetDateTime();
         endAt = day.atTime(15, 0).atZone(ZONE).toOffsetDateTime();
         doReturn(new DriverLicenseData.Eligibility("ELIGIBLE", true, false, "C1", day.plusYears(1)))
-                .when(licenses).eligibility(anyLong(), any(), anyString());
+                .when(licenses).eligibility(anyLong(), any(), any(), anyString());
         storageKey = "selftest-" + tag + ".png";
         Path dir = Path.of("data", "files");
         Files.createDirectories(dir);

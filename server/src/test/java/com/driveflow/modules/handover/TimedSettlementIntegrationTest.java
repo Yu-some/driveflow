@@ -117,7 +117,7 @@ class TimedSettlementIntegrationTest {
         endAt = day.atTime(15, 0).atZone(ZONE).toOffsetDateTime();
         // 驾驶资格：模拟已通过 C1 认证、不享受免押（车辆押金 2000 + 违章押金 500 均冻结）。
         doReturn(new DriverLicenseData.Eligibility("ELIGIBLE", true, false, "C1", day.plusYears(1)))
-                .when(licenses).eligibility(anyLong(), any(), anyString());
+                .when(licenses).eligibility(anyLong(), any(), any(), anyString());
     }
 
     @AfterEach
@@ -176,12 +176,12 @@ class TimedSettlementIntegrationTest {
         long driverId = Long.parseLong(driver.id());
         clearInvocations(licenses);
         var autoQuote = orders.quote(new Dates(carId, startAt, endAt), driverId);
-        verify(licenses, atLeastOnce()).eligibility(anyLong(), any(), eq("C2"));
+        verify(licenses, atLeastOnce()).eligibility(anyLong(), any(), any(), eq("C2"));
 
         db.update("UPDATE vehicle SET gearbox='MANUAL' WHERE id=?", car);
         clearInvocations(licenses);
         orders.quote(new Dates(carId, startAt, endAt), driverId);
-        verify(licenses, atLeastOnce()).eligibility(anyLong(), any(), eq("C1"));
+        verify(licenses, atLeastOnce()).eligibility(anyLong(), any(), any(), eq("C1"));
         db.update("UPDATE vehicle SET gearbox='AUTO' WHERE id=?", car);
 
         long id = Long.parseLong(orders.book(driver, UUID.randomUUID(),
@@ -191,10 +191,10 @@ class TimedSettlementIntegrationTest {
         makePickupWindowNow(id);
         clearInvocations(licenses);
         payments.pay(driver, id, new Pay("INITIAL", false));
-        verify(licenses, atLeastOnce()).eligibility(anyLong(), any(), eq("C2"));
+        verify(licenses, atLeastOnce()).eligibility(anyLong(), any(), any(), eq("C2"));
         clearInvocations(licenses);
         handovers.checkout(admin, id, UUID.randomUUID(), new HandoverInput(100, "正常", List.of()));
-        verify(licenses, atLeastOnce()).eligibility(anyLong(), any(), eq("C2"));
+        verify(licenses, atLeastOnce()).eligibility(anyLong(), any(), any(), eq("C2"));
     }
 
     @Test
@@ -305,7 +305,7 @@ class TimedSettlementIntegrationTest {
     @Test
     void depositWaiverMatchesTheOrderChangeAndCashier() {
         doReturn(new DriverLicenseData.Eligibility("ELIGIBLE", true, true, "C1", day.plusYears(1)))
-                .when(licenses).eligibility(anyLong(), any(), anyString());
+                .when(licenses).eligibility(anyLong(), any(), any(), anyString());
         long id = approvedTimedOrder(startAt, endAt);
         assertEquals("500.00", orders.detail(id, driver, false).quote().deposit());
         var target = new Target(startAt, endAt.plusMinutes(30), 1L, null, null);

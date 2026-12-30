@@ -101,7 +101,7 @@ class OrderTimeSlotIntegrationTest {
         org.mockito.Mockito.doReturn(new com.driveflow.modules.user.license.DriverLicenseData.Eligibility(
                 "ELIGIBLE", true, false, "C1", day.plusYears(1)))
                 .when(licenses).eligibility(org.mockito.ArgumentMatchers.anyLong(),
-                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString());
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString());
     }
 
     @AfterEach

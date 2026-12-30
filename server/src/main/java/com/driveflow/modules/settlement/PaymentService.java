@@ -272,7 +272,8 @@ public class PaymentService {
     private void freezeDeposit(Row row, long operatorId) {
         String gearbox = db.sql("SELECT gearbox FROM vehicle WHERE id=?")
                 .param(row.vehicleId()).query(String.class).single();
-        if (licenses.eligibility(row.userId(), row.endDate(), DriverLicenseService.requiredClass(gearbox)).depositFreeEligible()) {
+        if (licenses.eligibility(row.userId(), row.startDate(), row.endDate(),
+                DriverLicenseService.requiredClass(gearbox)).depositFreeEligible()) {
             record(row.id(), key(row.id(), "WAIVE:" + VEHICLE), "WAIVE", DEMO_DEPOSIT, false,
                     null, null, VEHICLE, null, operatorId);
         } else {

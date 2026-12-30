@@ -256,6 +256,19 @@ class DriverLicenseIntegrationTest {
         ResponseStatusException denied = assertThrows(ResponseStatusException.class,
                 () -> licenses.requireEligible(Long.parseLong(driver.id()), through.plusDays(1), "C2"));
         assertEquals("LICENSE_EXPIRED", denied.getReason());
+        long driverId = Long.parseLong(driver.id());
+        // 起止日期含首尾：恰好覆盖租期通过，晚一天生效或提前一天到期均拦截。
+        db.update("UPDATE driver_license SET valid_from=?, valid_until=? WHERE user_id=?", today, through, driverId);
+        assertTrue(licenses.eligibility(driverId, today, through, "C2").eligible());
+        db.update("UPDATE driver_license SET valid_from=? WHERE user_id=?", today.plusDays(1), driverId);
+        assertEquals("LICENSE_NOT_YET_VALID", licenses.eligibility(driverId, today, through, "C2").status());
+        assertEquals("LICENSE_NOT_YET_VALID", assertThrows(ResponseStatusException.class,
+                () -> licenses.requireEligible(driverId, today, through, "C2")).getReason());
+        assertFalse(licenses.status(driver).eligibleNow());
+        assertTrue(licenses.eligibility(driverId, today.plusDays(1), through, "C2").eligible());
+        db.update("UPDATE driver_license SET valid_from=?, valid_until=? WHERE user_id=?",
+                today, through.minusDays(1), driverId);
+        assertEquals("LICENSE_EXPIRED", licenses.eligibility(driverId, today, through, "C2").status());
     }
 
     @Test

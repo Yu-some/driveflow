@@ -142,7 +142,7 @@ class MultistoreAccessIntegrationTest {
         org.mockito.Mockito.doReturn(new com.driveflow.modules.user.license.DriverLicenseData.Eligibility(
                 "ELIGIBLE", true, false, "C1", availability.today().plusYears(1)))
                 .when(licenses).eligibility(org.mockito.ArgumentMatchers.anyLong(),
-                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString());
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString());
     }
 
     @AfterEach
@@ -224,7 +224,7 @@ class MultistoreAccessIntegrationTest {
         org.mockito.Mockito.doReturn(new com.driveflow.modules.user.license.DriverLicenseData.Eligibility(
                 "LICENSE_REQUIRED", false, false, null, null))
                 .when(licenses).eligibility(org.mockito.ArgumentMatchers.anyLong(),
-                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString());
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString());
         var denied = assertThrows(ResponseStatusException.class,
                 () -> orders.book(driver, UUID.randomUUID(), booking));
         assertEquals(409, denied.getStatusCode().value());
@@ -233,7 +233,7 @@ class MultistoreAccessIntegrationTest {
         org.mockito.Mockito.doReturn(new com.driveflow.modules.user.license.DriverLicenseData.Eligibility(
                 "ELIGIBLE", true, false, "C1", dates.endDate()))
                 .when(licenses).eligibility(org.mockito.ArgumentMatchers.anyLong(),
-                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString());
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString());
         var created = orders.book(driver, UUID.randomUUID(), booking);
         assertEquals(com.driveflow.modules.order.OrderStatus.PENDING, created.status());
         assertEquals(before + 1, db.queryForObject("SELECT COUNT(*) FROM rental_order WHERE vehicle_id=?", Integer.class, car));

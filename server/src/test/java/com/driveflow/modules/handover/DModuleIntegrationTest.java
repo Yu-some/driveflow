@@ -141,7 +141,7 @@ class DModuleIntegrationTest {
         doReturn(new com.driveflow.modules.user.license.DriverLicenseData.Eligibility(
                 "ELIGIBLE", true, false, "C1", LocalDate.now().plusYears(1)))
                 .when(licenses).eligibility(org.mockito.ArgumentMatchers.anyLong(),
-                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString());
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString());
         booking = new Booking(dates.vehicleId(), start, dates.endDate(), quote.quoteFingerprint());
     }
 
@@ -280,7 +280,7 @@ class DModuleIntegrationTest {
         doReturn(new com.driveflow.modules.user.license.DriverLicenseData.Eligibility(
                 "ELIGIBLE", true, true, "C1", booking.endDate().plusYears(1)))
                 .when(licenses).eligibility(org.mockito.ArgumentMatchers.anyLong(),
-                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString());
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString());
         var dates = new Dates(booking.vehicleId(), booking.startDate(), booking.endDate());
         var quote = orders.quote(dates, Long.valueOf(driver.id()));
         assertEquals("500.00", quote.deposit());
