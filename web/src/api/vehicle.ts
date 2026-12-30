@@ -119,3 +119,6 @@ export function vehicleError(error: unknown) {
   }
   return messages[error.code] || error.message
 }
+
+// 图片按从左到右、从上到下排列，每行四款。
+export const catalogModels = ["晨露 A1", "轻舟 A2", "柠夏 A3", "云雀 A4", "深蓝 C1", "流金 C2", "白昼 C3", "暮影 C4", "林野 S1", "赤峰 S2", "星河 S3", "雪原 S4", "夜航 M1", "云帆 M2", "银湾 M3", "红杉 M4", "海盐 E1", "紫藤 E2", "墨石 E3", "冰川 E4"]
