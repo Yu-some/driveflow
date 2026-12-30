@@ -260,7 +260,7 @@ async function submit() {
         </strong>
       </section>
 
-      <section class="panel">
+      <section class="panel process-panel">
         <div class="split">
           <h3><DriveIcon name="layers" />租赁流程</h3>
           <button v-if="process" class="trace" @click="flowDialog?.showModal()">审批轨迹 <span aria-hidden="true">›</span></button>
