@@ -185,7 +185,7 @@ defineExpose({ canInitial, canBalance, data })
           <b>{{ channelLabel[session.channel] ?? session.channel }} · {{ session.kind === 'INITIAL' ? '首付' : '补款' }}</b>
           <span class="qr-pill">十分钟有效</span>
         </div>
-        <PaymentQr :payload="session.qrPayload" :channel="session.channel" />
+        <PaymentQr :payload="session.qrPayload" />
         <div class="qr-amount">{{ money(session.amount) }}</div>
         <p class="sub">请使用{{ channelLabel[session.channel] ?? session.channel }}扫码（模拟二维码，不会真实扣款）。</p>
         <p v-if="expired" class="error" role="alert">二维码已过期，请刷新二维码后重新扫码。</p>
