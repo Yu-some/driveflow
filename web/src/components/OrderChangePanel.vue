@@ -282,6 +282,7 @@ async function closeSwap(withdraw: boolean) {
   } catch (e) { actionError.value = orderError(e) }
   finally { busy.value = false }
 }
+defineExpose({ canConfirm })
 </script>
 
 <template>

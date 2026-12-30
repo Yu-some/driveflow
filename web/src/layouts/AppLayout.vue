@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { HomeFilled, DataAnalysis, Tickets, Checked, Location, Service, Van, OfficeBuilding,
+  PriceTag, User, Postcard, Reading, Picture, Fold, Expand, Menu } from '@element-plus/icons-vue'
+import { tasks } from '../api/workflow'
+import { listServiceRequests } from '../api/trip'
+import { listLicenseSubmissions } from '../api/license'
 import BrandMark from '../components/BrandMark.vue'
 import DriveIcon from '../components/DriveIcon.vue'
 import ServiceStatus from '../components/ServiceStatus.vue'
@@ -16,15 +21,40 @@ const unread = ref(false)
 const busy = ref(false)
 const links = [
   ['首页', '/portal'], ['车辆租赁', '/portal/vehicles'], ['优惠活动', '/portal/offers'],
-  ['新闻资讯', '/portal/news'], ['帮助中心', '/portal/help'],
+  ['新闻资讯', '/portal/news'], ['帮助中心', '/portal/help'], ['我的订单', '/portal/orders'],
 ]
 const visibleLinks = computed(() => session.user ? links : [['新闻资讯', '/portal/news']])
-const adminLinks = computed(() => [
-  ['工作台', '/admin'], ['门店与还车', '/admin/stores'], ['服务工单', '/admin/service-requests'], ['审批任务', '/admin/tasks'], ['订单管理', '/admin/orders'],
-  ['车辆管理', '/admin/vehicles'], ['门店配置', '/admin/store-config'], ['计价规则', '/admin/pricing'],
-  ['账号管理', '/admin/users'], ['驾驶资格审核', '/admin/licenses'], ['资讯管理', '/admin/news'], ['图片上传', '/admin/files'],
-  ['经营大屏', '/admin/dashboard'],
-].filter(([,path]) => !session.user?.storeId || router.resolve(path).meta.branch))
+const collapsed = ref(false)
+const drawer = ref<HTMLDialogElement>()
+const groups = [
+  { title:'工作概览', items:[['工作台','/admin',HomeFilled], ['经营大屏','/admin/dashboard',DataAnalysis]] },
+  { title:'业务办理', items:[['订单管理','/admin/orders',Tickets], ['审批任务','/admin/tasks',Checked],
+    ['门店与还车','/admin/stores',Location], ['服务工单','/admin/service-requests',Service]] },
+  { title:'资源管理', items:[['车辆管理','/admin/vehicles',Van], ['门店配置','/admin/store-config',OfficeBuilding],
+    ['计价规则','/admin/pricing',PriceTag]] },
+  { title:'用户管理', items:[['账号管理','/admin/users',User], ['驾驶资格审核','/admin/licenses',Postcard]] },
+  { title:'内容管理', items:[['资讯管理','/admin/news',Reading], ['图片上传','/admin/files',Picture]] },
+] as const
+const adminGroups = computed(() => groups.map(group => ({
+  title: group.title,
+  items: group.items.filter(([,path]) => !session.user?.storeId || router.resolve(path).meta.branch),
+})).filter(group => group.items.length))
+const counts = ref<Record<string,number>>({})
+let revision = 0
+async function refreshCounts() {
+  const current = ++revision
+  if (!route.meta.admin || !session.user) { counts.value = {}; return }
+  const pending = Promise.all((['RESERVATION','MODIFY','EXTEND'] as const)
+    .map(kind => tasks('PENDING',1,kind))).then(pages => pages.reduce((sum,p) => sum + p.total,0))
+  const requests: [string, Promise<number>][] = [
+    ['/admin/tasks',pending],
+    ['/admin/service-requests',listServiceRequests('SUBMITTED',1,1).then(page => page.total)],
+  ]
+  if (!session.user.storeId) requests.push(['/admin/licenses',listLicenseSubmissions('PENDING_REVIEW',1,1).then(page => page.total)])
+  const results = await Promise.all(requests.map(async ([path,total]) => [path,await total.catch(() => 0)] as const))
+  if (current === revision) counts.value = Object.fromEntries(results)
+}
+watch(() => [route.path, session.user?.id], () => { counts.value = {}; void refreshCounts() }, { immediate:true })
 function isActive(path: string) {
   return route.path === path || (path !== '/admin' && route.path.startsWith(path + '/'))
     || (route.path === '/portal/book' && path === '/portal/vehicles')
@@ -67,27 +97,32 @@ function syncInbox() {
   }
 }
 watch(() => [route.fullPath, route.meta.admin, session.user?.id], () => {
+  drawer.value?.close()
   if (menu.value) menu.value.open = false
   void checkInbox()
   syncInbox()
 }, { immediate: true })
+const countTimer = window.setInterval(() => { if (route.meta.admin && !document.hidden) void refreshCounts() }, 60000)
 const timer = window.setInterval(checkInbox, 5000)
 onUnmounted(() => {
+  clearInterval(countTimer)
   clearInterval(timer)
   inboxSocket?.close()
 })
 </script>
 
 <template>
+  <div :class="{ workspace: route.meta.admin, compact: collapsed }">
   <header>
     <nav class="wrap">
       <button class="brand" @click="router.push(route.meta.admin ? '/admin' : '/portal')"><BrandMark /></button>
-      <div class="navlinks">
-        <button v-for="[name, path] in route.meta.admin ? adminLinks : visibleLinks" :key="path"
+      <div v-if="!route.meta.admin" class="navlinks">
+        <button v-for="[name, path] in visibleLinks" :key="path"
           :class="{ active: isActive(path) }"
           @click="router.push(path)">{{ name }}</button>
       </div>
       <div v-if="route.meta.admin" class="userbar">
+        <button class="mobile-menu" aria-label="打开管理导航" @click="drawer?.showModal()"><Menu /></button>
         <button class="line" @click="router.push('/portal')">切换至用户端</button>
         <button :disabled="busy" @click="exit">退出</button>
       </div>
@@ -116,6 +151,26 @@ onUnmounted(() => {
       </div>
     </nav>
   </header>
+  <template v-if="route.meta.admin">
+    <component :is="mobile ? 'dialog' : 'aside'" v-for="mobile in [false,true]" :key="String(mobile)"
+      :ref="(el: unknown) => { if (mobile) drawer = el as HTMLDialogElement }"
+      class="rail" aria-label="管理导航">
+      <div class="rail-heading">
+        <b>管理导航</b>
+        <button v-if="mobile" aria-label="关闭导航" @click="drawer?.close()">×</button>
+        <button v-else :aria-label="collapsed ? '展开导航' : '收起导航'" @click="collapsed = !collapsed">
+          <component :is="collapsed ? Expand : Fold" />
+        </button>
+      </div>
+      <div v-for="group in adminGroups" :key="group.title" class="rail-group">
+        <small>{{ group.title }}</small>
+        <RouterLink v-for="[name,path,icon] in group.items" :key="path" :to="path" :title="name"
+          :aria-label="name" :class="{chosen:isActive(path)}" @click="drawer?.close()">
+          <component :is="icon" /><span>{{ name }}</span><i v-if="counts[path]">{{ counts[path] }}</i>
+        </RouterLink>
+      </div>
+    </component>
+  </template>
   <main>
     <p v-if="error" class="wrap error" role="alert">{{ error }}</p>
     <RouterView />
@@ -127,6 +182,7 @@ onUnmounted(() => {
       <ServiceStatus :key="route.path" :admin="!!route.meta.admin && !session.user?.storeId" />
     </div>
   </footer>
+  </div>
 </template>
 <style scoped>
 .menu p { padding: 8px 16px; }
@@ -135,5 +191,35 @@ onUnmounted(() => {
   .brand { font-size: 17px; }
   .userbar { gap: 3px; }
   .userbar button { padding: 6px; }
+}
+.navlinks { overflow-x:auto; min-width:0 }
+.workspace { --rail:220px; padding-right:var(--rail) }
+.compact { --rail:68px }
+.rail { position:fixed; inset:0 0 0 auto; z-index:6; margin:0; width:var(--rail); max-height:none;
+  height:100dvh; padding:12px; overflow-y:auto; border:0; border-left:1px solid var(--line); background:white; color:#172b4d }
+.rail-heading,.rail a,.rail button { display:flex; align-items:center; justify-content:center; gap:12px }
+.rail-heading { justify-content:space-between; padding:0 6px; height:40px }
+.rail svg,.mobile-menu svg { width:18px; height:18px; flex:none }
+.rail-heading button { padding:6px; font-size:20px }
+.rail-group { padding:7px 0 }
+.rail-group + .rail-group { border-top:1px solid var(--line) }
+.rail small { display:block; font-size:12px; color:#62748d; padding:4px 12px }
+.rail a { justify-content:flex-start; height:40px; padding:0 12px; border-radius:8px; font-size:14px; color:#344054; text-decoration:none }
+.rail a i { margin-left:auto; color:#075ecc; background:#e7f1ff; padding:1px 6px; font:12px/18px Arial; border-radius:12px }
+.compact aside i { display:none }
+.rail a:hover { background:#f4f8ff }
+.rail a.chosen { background:#e7f1ff; color:#075ecc; font-weight:700 }
+.compact aside :is(b,small,span),.mobile-menu { display:none }
+.compact aside .rail-heading,.compact aside a { justify-content:center; padding:0 }
+dialog.rail { width:230px }
+dialog.rail::backdrop { background:#13264455 }
+@media(max-width:1100px) {
+  .workspace { padding-right:0 }
+  aside.rail { display:none }
+  .mobile-menu { display:inline-flex }
+}
+@media(max-width:1050px) {
+  nav { flex-wrap:wrap; height:auto; padding-block:8px }
+  .navlinks { order:3; width:100%; justify-content:space-between }
 }
 </style>
