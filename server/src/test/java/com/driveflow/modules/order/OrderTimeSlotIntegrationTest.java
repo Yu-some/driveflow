@@ -78,6 +78,10 @@ class OrderTimeSlotIntegrationTest {
 
     @BeforeEach
     void setup() {
+        org.mockito.Mockito.doReturn(new com.driveflow.modules.user.license.DriverLicenseData.Eligibility(
+                "ELIGIBLE", true, false, "C1", LocalDate.now().plusYears(1)))
+                .when(licenses).eligibility(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString());
         assertEquals("driveflow_test", db.queryForObject("SELECT DATABASE()", String.class));
         admin = account("ADMIN", "admin");
         driver = account("USER", "driver");

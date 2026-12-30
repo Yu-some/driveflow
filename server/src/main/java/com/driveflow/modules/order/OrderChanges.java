@@ -74,7 +74,7 @@ public class OrderChanges {
     }
     public record SwapInput(Long vehicleId, String reason, SwapEvidence evidence) {}
     public record SwapClosure(String reason) {}
-    public record SwapCandidate(String id, String model, String category, String dailyPrice) {}
+    public record SwapCandidate(String id, String model, String category, String dailyPrice, String gearbox) {}
     public record Review(Decision decision, String reason,
                          @JsonInclude(JsonInclude.Include.NON_NULL) Boolean simulatePaymentFailure) {
         public Review(Decision decision, String reason) {
@@ -297,7 +297,7 @@ public class OrderChanges {
         Instant now = availability.now();
         requireSwappable(row, now);
         var candidates = db.sql("""
-                SELECT CAST(v.id AS CHAR) AS id,v.model,v.category,CAST(v.daily_price AS CHAR) AS daily_price
+                SELECT CAST(v.id AS CHAR) AS id,v.model,v.category,CAST(v.daily_price AS CHAR) AS daily_price,v.gearbox
                   FROM vehicle v JOIN vehicle original ON original.id=?
                  WHERE v.id<>original.id AND v.current_store_id=? AND v.status='LISTED' AND v.daily_price>=?
                  ORDER BY (v.category=original.category) DESC,v.daily_price,v.id
@@ -306,7 +306,10 @@ public class OrderChanges {
         Instant from = row.status() == OrderStatus.RENTING ? now : row.startAt();
         var blocked = availability.blockedAt(candidates.stream().map(c -> Long.valueOf(c.id())).toList(),
                 from, row.endAt(), row.returnStoreId());
-        return candidates.stream().filter(c -> !blocked.contains(Long.valueOf(c.id()))).toList();
+        Map<String,Boolean> eligible = new java.util.HashMap<>();
+        return candidates.stream().filter(c -> eligible.computeIfAbsent(c.gearbox(),
+                        gear -> orders.eligibleDriver(row.userId(), gear, row.endDate())))
+                .filter(c -> !blocked.contains(Long.valueOf(c.id()))).toList();
     }
 
     public ChangeView proposeSwap(UserView actor, long id, UUID key, SwapInput input) {
@@ -322,7 +325,7 @@ public class OrderChanges {
                     long actorId = Long.parseLong(actor.id());
                     SwapEvidence evidence = requireEvidence(row, input.evidence(), actorId);
                     checkAvailability(row, p);
-                    String text = "订单 " + row.orderNo() + " 因车辆故障提供替代车辆，请确认是否接受";
+                    String text = "订单 " + row.orderNo() + " 因车辆故障提供替代车辆，保持原合同价格，请确认是否接受";
                     expirePending(id);
                     return insertPending(row, p, Kind.SWAP, actorId, actor.role(),
                             "SWAP_PROPOSE", text, List.of(), false, reason, null, evidence);
@@ -491,7 +494,8 @@ public class OrderChanges {
                 store.encode(vehicle), affected);
     }
 
-    private static void requireSwappable(Row row, Instant now) {
+    private void requireSwappable(Row row, Instant now) {
+        orders.requireNoPendingReturn(row.id());
         if (row.startAt() == null) throw new ResponseStatusException(BAD_REQUEST, "ONLY_TIMED_ORDER");
         if ((row.status() != OrderStatus.APPROVED && row.status() != OrderStatus.RENTING)
                 || !now.isBefore(row.status() == OrderStatus.APPROVED ? Availability.pickupDeadline(row) : row.endAt())) {
@@ -507,6 +511,7 @@ public class OrderChanges {
             throw new ResponseStatusException(BAD_REQUEST, "INVALID_TARGET");
         }
         var nv = pricing.lockVehicle(t.vehicleId());
+        orders.requireDriver(row.userId(), nv.id(), row.endDate());
         if (!"LISTED".equals(nv.status()) || pricing.location(nv.id()) != row.pickupStoreId()) {
             throw new ResponseStatusException(CONFLICT, "VEHICLE_UNAVAILABLE");
         }
@@ -515,18 +520,11 @@ public class OrderChanges {
         if (nv.dailyPrice().compareTo(new BigDecimal(old.dailyPrice())) < 0) {
             throw new ResponseStatusException(BAD_REQUEST, "VEHICLE_DOWNGRADE");
         }
-        OffsetDateTime startAt = OffsetDateTime.ofInstant(row.startAt(), ZONE);
-        OffsetDateTime endAt = OffsetDateTime.ofInstant(row.endAt(), ZONE);
-        Priced priced = pricing.routeAt(nv, startAt, endAt, row.pickupStoreId(), row.returnStoreId(),
-                old.protectionPlanId(), row.userId());
-        Quote nq = promotions.retainPromotions(old, priced.quote(), row.couponCode());
-        BigDecimal oldPayable = row.rentAmount().add(row.relocationFee());
-        BigDecimal total = new BigDecimal(nq.total()).setScale(2, RoundingMode.HALF_UP);
-        BigDecimal delta = total.subtract(oldPayable).setScale(2, RoundingMode.HALF_UP);
-        BigDecimal rent = total.subtract(new BigDecimal(nq.relocationFee())).setScale(2, RoundingMode.HALF_UP);
-        return new Proposal(Kind.SWAP, row.startAt(), row.endAt(), row.returnStoreId(), t.vehicleId(),
-                old.protectionPlanId(), priced.pricingId(), old, nq, delta, rent, new BigDecimal(nq.relocationFee()),
-                store.encode(nv), List.of());
+        // 故障替换只变更实车和交接凭证，保留合同计价版本、优惠和当前异地费。
+        Quote retained = withCurrentReturn(row, old);
+        return new Proposal(Kind.SWAP, row.startAt(), row.endAt(), row.returnStoreId(), nv.id(),
+                old.protectionPlanId(), row.pricingId(), old, retained, BigDecimal.ZERO.setScale(2),
+                row.rentAmount(), row.relocationFee(), store.encode(nv), List.of());
     }
 
     private void checkAvailability(Row row, Proposal p) {
@@ -642,6 +640,7 @@ public class OrderChanges {
                         store.encode(p.newQuote()), row.id(), row.orderVersion()).update();
                 if (updated == 1) {
                     lifecycle.enterMaintenance(row.vehicleId());
+                    orders.notifyMaintenance(row, actor);
                     recordSwapHandover(row, ch, p);
                 }
             }

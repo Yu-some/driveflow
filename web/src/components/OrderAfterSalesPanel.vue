@@ -6,10 +6,10 @@ import { uploadUserImage, loadAuthorizedPreview } from '../api/file'
 import { useStores } from '../api/stores'
 
 interface Invoice { id: number, title: string, taxNo?: string, amount: string, status: string, reason?: string }
-interface AfterRental { id: number, type: string, status: string, amount: string, reason: string, evidenceFileId?: number, handoverId?: number, serviceRequestId?: number }
+interface AfterRental { outstanding: string, operatorId: number, reviewerId?: number, responseNote?: string, decisionNote?: string, respondedAt?: string, decidedAt?: string, id: number, type: string, status: string, amount: string, reason: string, evidenceFileId?: number, handoverId?: number, serviceRequestId?: number }
 interface SelfSub { id: number, kind: string, status: string, submittedAt: string, mileageKm: number, energyLevel?: string, conditionNote: string, parkingSpot?: string, rejectReason?: string, handoverId?: number, photoIds: string[] }
 interface Cap { selfCheckout: boolean, selfReturn: boolean }
-interface HandoverOption { id: number, kind: string, occurredAt: string, mileageKm: number, condition: string }
+interface HandoverOption { photoIds: number[], id: number, kind: string, occurredAt: string, mileageKm: number, condition: string }
 interface ServiceRequestOption { id: number, type: string, status: string, description: string, createdAt: string }
 interface AfterRentalTargets { handovers: HandoverOption[], serviceRequests: ServiceRequestOption[] }
 
@@ -59,7 +59,7 @@ const money = (v: string) => '¥' + Number(v).toFixed(2)
 const kindLabels: Record<string, string> = { CHECKOUT: '自助取车', RETURN: '自助还车' }
 const statusLabels: Record<string, string> = { PENDING_REVIEW: '待复核', APPROVED: '已通过', REJECTED: '已退回', CANCELLED: '已失效' }
 const caseTypeLabels: Record<string, string> = { DAMAGE: '车损', VIOLATION: '违章', OTHER: '其他' }
-const caseStatusLabels: Record<string, string> = { OPEN: '待处理', DEDUCTED: '已扣款', WAIVED: '已豁免' }
+const caseStatusLabels: Record<string, string> = { OPEN: '待用户确认', CONFIRMED: '待核定', DISPUTED: '待总部复核', DUE: '待补款', PAID: '补款完成', DEDUCTED: '已扣款', WAIVED: '已豁免' }
 const invoiceStatusLabels: Record<string, string> = { PENDING: '待开具', ISSUED: '已开具', REJECTED: '已拒绝' }
 const serviceRequestTypeLabels: Record<string, string> = { FAULT: '故障', ACCIDENT: '事故', RESCUE: '模拟救援', SUPPORT: '客服' }
 const serviceRequestStatusLabels: Record<string, string> = { SUBMITTED: '待受理', ACCEPTED: '处理中', CLOSED: '已办结' }
@@ -156,6 +156,19 @@ async function openCase() {
     emit('changed'); await load()
   } catch (e) { error.value = orderError(e) } finally { busy.value = false }
 }
+const appeals = ref<Record<number, string>>({})
+async function respondCase(id: number, decision: 'CONFIRM' | 'DISPUTE' | 'PAY') {
+  if (busy.value) return
+  busy.value = true
+  error.value = ''
+  try {
+    await request(`/orders/${props.order.id}/after-rental-cases/${id}/response`, {
+      method: 'POST', body: JSON.stringify({ decision, reason: decision === 'DISPUTE' ? appeals.value[id] : undefined }),
+    })
+    emit('changed')
+    await load()
+  } catch (e) { error.value = orderError(e) } finally { busy.value = false }
+}
 async function decideCase(id: number, decision: 'DEDUCT' | 'WAIVE') {
   if (busy.value) return
   busy.value = true; error.value = ''
@@ -199,7 +212,7 @@ async function submitSelf(kind: 'CHECKOUT' | 'RETURN') {
   try {
     await request(`/orders/${props.order.id}/${kind === 'CHECKOUT' ? 'self-checkout' : 'self-return'}`, {
       method: 'POST', headers: { 'Idempotency-Key': crypto.randomUUID() },
-      body: JSON.stringify({ mileageKm: Number(mileageKm.value), energyLevel: energyLevel.value || undefined,
+      body: JSON.stringify({ vehicleId: props.order.vehicleId, orderVersion: props.order.orderVersion, mileageKm: Number(mileageKm.value), energyLevel: energyLevel.value || undefined,
         condition: condition.value, parkingSpot: parkingSpot.value || undefined, photoIds: photoIds.value,
         simulateFailure: simulateFailure.value }),
     })
@@ -335,12 +348,23 @@ async function decideSelf(submissionId: number, decision: 'APPROVE' | 'REJECT', 
       <h4>租后事项（车损 / 违章）</h4>
       <div v-for="c in cases" :key="c.id" class="case-line">
         <p><strong>#{{ c.id }} {{ caseTypeLabels[c.type] || c.type }}</strong> · {{ caseStatusLabels[c.status] || c.status }} · {{ money(c.amount) }} · {{ c.reason }}
-          <span class="sub">（经办人编号 {{ c.id ? '见记录' : '' }}<template v-if="c.evidenceFileId"> · 证据文件 {{ c.evidenceFileId }}</template><template v-if="c.handoverId"> · 交接 #{{ c.handoverId }}</template><template v-if="c.serviceRequestId"> · 工单 #{{ c.serviceRequestId }}</template>）</span></p>
+          <span class="sub">（经办人编号 {{ c.operatorId }}<template v-if="c.evidenceFileId"> · 证据文件 {{ c.evidenceFileId }}</template><template v-if="c.handoverId"> · 交接 #{{ c.handoverId }}</template><template v-if="c.serviceRequestId"> · 工单 #{{ c.serviceRequestId }}</template>）</span></p>
         <div v-if="c.evidenceFileId && previews[String(c.evidenceFileId)]" class="evidence"><img :src="previews[String(c.evidenceFileId)]" alt="租后事项证据"></div>
-        <div v-if="admin && c.status === 'OPEN'" class="row-actions">
-          <input v-model="adminReason" maxlength="300" :disabled="busy" placeholder="处理备注（选填）">
+        <p v-if="c.respondedAt" class="sub">用户反馈 · {{ c.respondedAt }}　{{ c.responseNote || '已确认' }}</p>
+        <p v-if="c.reviewerId" class="sub">复核人 #{{ c.reviewerId }} · {{ c.decidedAt }}　{{ c.decisionNote }}</p>
+        <div v-if="!admin && c.status === 'OPEN'" class="row-actions">
+          <button type="button" class="go" :disabled="busy" @click="respondCase(c.id, 'CONFIRM')">确认金额并同意抵扣</button>
+          <input v-model="appeals[c.id]" maxlength="300" placeholder="如有异议，请填写申诉原因">
+          <button type="button" class="soft" :disabled="busy || !appeals[c.id]?.trim()" @click="respondCase(c.id, 'DISPUTE')">提交申诉</button>
+        </div>
+        <div v-if="c.status === 'DUE'" class="row-actions">
+          <strong>剩余待付 {{ money(c.outstanding) }}</strong>
+          <button v-if="!admin" type="button" class="go" :disabled="busy" @click="respondCase(c.id, 'PAY')">模拟支付剩余金额</button>
+        </div>
+        <div v-if="canCase && (['OPEN', 'CONFIRMED'].includes(c.status) || (!branch && c.status === 'DISPUTED'))" class="row-actions">
+          <input v-model="adminReason" maxlength="300" :disabled="busy" placeholder="复核意见（处理申诉必填）">
           <button type="button" class="danger" :disabled="busy" @click="decideCase(c.id, 'WAIVE')">豁免</button>
-          <button type="button" class="go" :disabled="busy" @click="decideCase(c.id, 'DEDUCT')">确认模拟扣款</button>
+          <button v-if="c.status !== 'OPEN'" type="button" class="go" :disabled="busy || (c.status === 'DISPUTED' && !adminReason.trim())" @click="decideCase(c.id, 'DEDUCT')">核定赔偿并抵扣可用押金</button>
         </div>
       </div>
       <template v-if="canCase">
@@ -351,7 +375,14 @@ async function decideSelf(submissionId: number, decision: 'APPROVE' | 'REJECT', 
             </select>
           </label>
           <label>模拟扣款金额<input v-model.number="caseAmount" type="number" min="0" step="0.01" :disabled="busy"></label>
-          <label>证据文件编号（选填）<input v-model.number="caseEvidence" type="number" min="1" :disabled="busy"></label>
+          <label>本单交接照片（车损必选）
+            <select v-model="caseEvidence" :disabled="busy">
+              <option :value="undefined">选择凭证</option>
+              <optgroup v-for="entry in handoverOptions" :key="entry.id" :label="'交接 #' + entry.id + ' · ' + entry.condition">
+                <option v-for="photo in entry.photoIds" :key="photo" :value="photo">照片 #{{ photo }}</option>
+              </optgroup>
+            </select>
+          </label>
         </div>
         <div class="cols">
           <label>关联交接凭证（选填）
@@ -372,7 +403,7 @@ async function decideSelf(submissionId: number, decision: 'APPROVE' | 'REJECT', 
           </label>
         </div>
         <label>原因<textarea v-model="caseReason" rows="2" maxlength="300" :disabled="busy" placeholder="如：右后门划痕；违章 1 次 200 元"></textarea></label>
-        <button type="button" class="soft" :disabled="busy || !caseReason.trim()" @click="openCase">登记租后事项</button>
+        <button type="button" class="soft" :disabled="busy || !caseReason.trim() || (caseType === 'DAMAGE' && !caseEvidence)" @click="openCase">登记租后事项</button>
         <p class="sub">租后扣款单独记账，保留原因、证据编号与经办人；无异常时押金已在结算时按约全额释放。</p>
       </template>
     </div>

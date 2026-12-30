@@ -295,7 +295,8 @@ async function closeSwap(withdraw: boolean) {
         <span v-if="pending.kind === 'MODIFY'">新行程 {{ pending.newStartAt?.slice(5,16).replace('T',' ') }} → {{ pending.newEndAt?.slice(5,16).replace('T',' ') }}</span>
         <span v-else-if="pending.kind === 'EXTEND'">续至 {{ pending.newEndAt?.slice(5,16).replace('T',' ') }}</span>
         <span v-else>替代车辆编号 {{ pending.newVehicleId }}</span>
-        <span>　差价 {{ money(pending.delta) }}（{{ Number(pending.delta) >= 0 ? '补款' : '退款' }}）</span>
+        <span v-if="pending.kind === 'SWAP'">　故障换车，原合同价格不变</span>
+        <span v-else>　差价 {{ money(pending.delta) }}（{{ Number(pending.delta) >= 0 ? '补款' : '退款' }}）</span>
       </p>
       <p v-if="pending.validUntil" class="sub">报价有效至 {{ expiryText(pending.validUntil) }}（北京时间）</p>
       <p v-if="pending.reason" class="sub">说明：{{ pending.reason }}</p>
@@ -382,7 +383,7 @@ async function closeSwap(withdraw: boolean) {
     </div>
 
     <form v-if="canPropose && !canConfirm" class="trial" @submit.prevent="proposeSwap">
-      <strong>故障换车（门店提议，用户确认）</strong>
+      <strong>故障换车（保留合同价格，无需补差价）</strong>
       <p v-if="loadingCandidates" class="sub">正在查询本店剩余租期可用的替代车辆…</p>
       <p v-else-if="candidateError" class="error" role="alert">{{ candidateError }}</p>
       <p v-else-if="!swapCandidates.length" class="sub">本店暂时没有可用替代车辆，请联系门店人工处理。取车前也可在订单中取消。</p>

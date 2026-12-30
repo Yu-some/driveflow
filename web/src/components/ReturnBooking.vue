@@ -18,7 +18,7 @@ const note = ref(item.value?.note || '')
 const editing = ref(false)
 const busy = ref(false)
 const error = ref('')
-const options = ref<{ fee: string, slots: { hour: number, remaining: number }[] }>()
+const options = ref<{ fee: string, slots: { hour: number, remaining: number, estimatedOverdue: string }[] }>()
 const store = computed(() => stores.value.find(s => s.id === storeId.value))
 const path = '/orders/' + props.order.id
 const write = orderWriter()
@@ -71,13 +71,14 @@ async function save(cancel = false) {
           <button v-for="slot in options.slots" :key="slot.hour" type="button"
             :class="hour === slot.hour ? 'go' : 'soft'" :disabled="slot.remaining < 1" @click="hour = slot.hour">
             {{ hourText(slot.hour) }}–{{ hourText(slot.hour + 1) }} · {{ slot.remaining ? '余 ' + slot.remaining : '已满' }}
+            <small v-if="Number(slot.estimatedOverdue) > 0"> · 预计逾期费 ¥{{ slot.estimatedOverdue }}</small>
           </button>
         </div>
         <p v-if="!options.slots.length">当天无可选时段，请换一天。</p>
         <label>车辆情况<select v-model="abnormal"><option :value="false">正常</option><option :value="true">存在异常</option></select></label>
         <label>补充说明<textarea v-model="note" maxlength="300" rows="2" placeholder="可填写损伤、故障或到店说明" /></label>
-        <p>异地服务费 ¥{{ order.relocationFee }} → ¥{{ options.fee }}，审核通过后生效。提交改约将释放原时段。</p>
-        <p :class="{ warning: date > order.endDate }">预约不延长租期。提前还车不退租金，晚于 {{ order.endDate }} 按原基础日租补收。</p>
+        <p>异地服务费 ¥{{ order.relocationFee }} → ¥{{ options.fee }}，审核通过后生效。改约审核期间保留已批准的原时段，通过后才释放。</p>
+        <p :class="{ warning: date > order.endDate }">合同截止 {{ order.endAt ? new Date(order.endAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' }) : order.endDate }}。预约不延长租期，延期请先续租。已逾期请尽快还车，费用按有效归还时间计算。</p>
       </template>
       <div class="split">
         <button type="button" class="soft" :disabled="busy" @click="editing = false">返回</button>

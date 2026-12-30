@@ -387,6 +387,8 @@ class OrderIntegrationTest {
         var input = new Booking(dates.vehicleId(), today, dates.endDate(), quote.quoteFingerprint());
         long id = Long.parseLong(orders.book(driver, UUID.randomUUID(), input).id());
         orders.decide(id, admin, UUID.randomUUID(), new Review(Decision.APPROVE, null));
+        // 历史订单回放，固定原流程事件数量。
+        db.update("UPDATE rental_order SET legacy_cashier=TRUE,license_check_exempt=TRUE WHERE id=?", id);
         tx.executeWithoutResult(status -> {
             assertEquals(APPROVED, orders.lockForHandover(id, admin).status());
             orders.fulfill(id, admin, RENTING, null, Map.of("handoverId", "example-out"));

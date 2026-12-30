@@ -355,6 +355,7 @@ class DModuleIntegrationTest {
         var input = new Booking(booking.vehicleId(), booking.startDate(), booking.endDate(), q.quoteFingerprint(), pickup, target);
         var id = Long.parseLong(orders.book(driver, UUID.randomUUID(), input).id());
         orders.decide(id, admin, UUID.randomUUID(), new Review(Decision.APPROVE, null));
+        payments.pay(driver, id, new Pay("INITIAL", false));
         handovers.checkout(admin, id, UUID.randomUUID(), new HandoverInput(100, "正常", List.of()));
         return id;
     }
@@ -439,7 +440,7 @@ class DModuleIntegrationTest {
                 WHERE e.order_id=? AND e.action='RETURN_EXPIRE'
                 """, Integer.class, id));
         var next = returns.submit(driver, id, UUID.randomUUID(),
-                new Request(2, day.plusDays(1), 10, false, "", new BigDecimal("50"), item.id()));
+                new Request(2, day, 15, false, "", new BigDecimal("50"), item.id()));
         assertEquals("PENDING", next.data().appointment().status());
     }
 
@@ -466,6 +467,7 @@ class DModuleIntegrationTest {
         assertEquals(1, db.queryForObject("SELECT current_store_id FROM vehicle WHERE id=?", Integer.class, car));
         var returned = handovers.returnCar(branch, id, UUID.randomUUID(), new HandoverInput(150, "正常", List.of()));
         assertEquals("COMPLETED", returned.appointment().status());
+        assertEquals("150.00", payments.ledger(driver, id).refundable());
         assertEquals("2048.00", settlements.settle(branch, id, UUID.randomUUID()).paidAmount());
         assertEquals(2, db.queryForObject("SELECT current_store_id FROM vehicle WHERE id=?", Integer.class, car));
         assertEquals(1, count("vehicle_transfer WHERE vehicle_id=?", car));
@@ -677,6 +679,7 @@ class DModuleIntegrationTest {
         orders.decide(id, admin, UUID.randomUUID(), new Review(Decision.APPROVE, null));
 
         long photoId = uploadPhoto("HANDOVER");
+        payments.pay(driver, id, new Pay("INITIAL", false));
         var out = handovers.checkout(admin, id, UUID.randomUUID(),
                 new HandoverInput(12580, "出车车况良好", List.of(String.valueOf(photoId), String.valueOf(photoId))));
         assertEquals(RENTING, out.status());
@@ -695,6 +698,7 @@ class DModuleIntegrationTest {
         assertEquals(RETURNED, back.status());
         assertEquals("600.00", back.overdueAmount());
 
+        payments.pay(driver, id, new Pay("BALANCE", false));
         var paid = settlements.settle(admin, id, UUID.randomUUID());
         assertEquals(SETTLED, paid.status());
         assertNotNull(paid.settlement());
@@ -752,6 +756,7 @@ class DModuleIntegrationTest {
         String photoId = json.readTree(uploaded.getResponse().getContentAsByteArray()).at("/data/id").asText();
         uploadedFiles.add(Long.parseLong(photoId));
 
+        payments.pay(driver, id, new Pay("INITIAL", false));
         var out = handovers.checkout(admin, id, UUID.randomUUID(),
                 new HandoverInput(12580, "出车车况良好", List.of(photoId)));
         assertEquals(RENTING, out.status());
@@ -780,6 +785,7 @@ class DModuleIntegrationTest {
         var order = orders.book(driver, UUID.randomUUID(), booking);
         long id = Long.parseLong(order.id());
         orders.decide(id, admin, UUID.randomUUID(), new Review(Decision.APPROVE, null));
+        payments.pay(driver, id, new Pay("INITIAL", false));
         handovers.checkout(admin, id, UUID.randomUUID(), new HandoverInput(12580, "出车", List.of()));
         handovers.returnCar(admin, id, UUID.randomUUID(), new HandoverInput(12880, "还车", List.of()));
         settlements.settle(admin, id, UUID.randomUUID());
@@ -905,5 +911,24 @@ class DModuleIntegrationTest {
         assertEquals(settledLocal.paidAmount(), nextDay.revenueByDay().get(0).amount());
         assertTrue(nextDay.popularModels().stream().anyMatch(rank -> rank.model().equals("S7") && rank.count() >= 1));
         assertEquals(settledLocal.paidAmount(), statistics.storeBoard(july1, july1, 2L).revenueTotal());
+    }
+
+    @Test
+    void replacementKeepsApprovedSlotUntilAccepted() {
+        long id = rent(1);
+        var day = booking.endDate();
+        var first = returns.submit(driver, id, UUID.randomUUID(),
+                new Request(1, day, 10, false, "", BigDecimal.ZERO, null)).data().appointment();
+        var approve = new Review(Decision.APPROVE, null);
+        returns.decide(admin, id, first.id(), UUID.randomUUID(), approve);
+        var request = new Request(1, day, 12, false, "", BigDecimal.ZERO, first.id());
+        var second = returns.submit(driver, id, UUID.randomUUID(), request).data().appointment();
+        assertEquals(2, count("return_appointment WHERE active_order=?", id));
+        returns.decide(admin, id, second.id(), UUID.randomUUID(), new Review(Decision.REJECT, "人手不足"));
+        assertEquals(first.id(), orders.detail(id, driver, false).appointment().id());
+        var third = returns.submit(driver, id, UUID.randomUUID(), request).data().appointment();
+        returns.decide(admin, id, third.id(), UUID.randomUUID(), approve);
+        assertEquals(1, count("return_appointment WHERE active_order=?", id));
+        assertEquals(third.id(), orders.detail(id, driver, false).appointment().id());
     }
 }

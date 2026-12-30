@@ -5,6 +5,8 @@ import com.driveflow.modules.order.OrderData.Row;
 import com.driveflow.modules.user.entity.Account.UserView;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -302,9 +304,10 @@ public class OrderDocuments {
 
     public record AfterRentalView(long id, long orderId, String type, String status, String amount, String reason,
                                   Long evidenceFileId, Long handoverId, Long serviceRequestId, Long operatorId,
-                                  Long reviewerId, String createdAt, String decidedAt) {}
+                                  Long reviewerId, String createdAt, String decidedAt, String outstanding,
+                                  String responseNote, String decisionNote, Timestamp respondedAt, Timestamp paidAt) {}
 
-    public record HandoverOption(long id, String kind, Instant occurredAt, int mileageKm, String condition) {}
+    public record HandoverOption(long id, String kind, Instant occurredAt, int mileageKm, String condition, List<Long> photoIds) {}
     public record ServiceRequestOption(long id, String type, String status, String description, Instant createdAt) {}
     public record AfterRentalTargets(List<HandoverOption> handovers, List<ServiceRequestOption> serviceRequests) {}
 
@@ -318,7 +321,8 @@ public class OrderDocuments {
                 SELECT id,kind,occurred_at,mileage_km,condition_note FROM handover WHERE order_id=? ORDER BY id
                 """).param(id).query((rs, n) -> new HandoverOption(rs.getLong("id"), rs.getString("kind"),
                 rs.getTimestamp("occurred_at").toInstant(), rs.getInt("mileage_km"),
-                rs.getString("condition_note"))).list();
+                rs.getString("condition_note"), db.sql("SELECT file_id FROM handover_photo WHERE handover_id=?")
+                        .param(rs.getLong("id")).query(Long.class).list())).list();
         List<ServiceRequestOption> serviceRequests = db.sql("""
                 SELECT id,type,status,description,created_at FROM service_request WHERE order_id=? ORDER BY id
                 """).param(id).query((rs, n) -> new ServiceRequestOption(rs.getLong("id"), rs.getString("type"),
@@ -329,10 +333,11 @@ public class OrderDocuments {
 
     @PostMapping("/admin/orders/{id}/after-rental-cases")
     @ResponseStatus(CREATED)
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public ApiResponse<AfterRentalView> openCase(@AuthenticationPrincipal UserView actor, @PathVariable long id,
                                                  @RequestBody AfterRentalInput input) {
         requireAdmin(actor);
-        Row row = orders.requireVisible(id, actor, true);
+        Row row = orders.lockForHandover(id, actor);
         actor.requireStore(row.returnStoreId());
         if (row.status() != OrderStatus.RETURNED && row.status() != OrderStatus.SETTLED)
             throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
@@ -340,9 +345,15 @@ public class OrderDocuments {
                 || input.reason() == null || input.reason().isBlank() || input.reason().length() > 300)
             throw new ResponseStatusException(BAD_REQUEST, "INVALID_TARGET");
         BigDecimal amount = input.amount() == null ? BigDecimal.ZERO : input.amount();
-        if (amount.signum() < 0) throw new ResponseStatusException(BAD_REQUEST, "INVALID_AMOUNT");
-        if (input.evidenceFileId() != null && !db.sql("SELECT 1 FROM file_asset WHERE id=?").param(input.evidenceFileId())
-                .query(Long.class).optional().isPresent()) throw new ResponseStatusException(BAD_REQUEST, "INVALID_PHOTO");
+        if (amount.signum() < 0 || amount.scale() > 2 || amount.compareTo(new BigDecimal("9999999999.99")) > 0)
+            throw new ResponseStatusException(BAD_REQUEST, "INVALID_AMOUNT");
+        if ("DAMAGE".equals(input.type()) && input.evidenceFileId() == null)
+            throw new ResponseStatusException(BAD_REQUEST, "DAMAGE_EVIDENCE_REQUIRED");
+        if (input.evidenceFileId() != null && !db.sql("""
+                SELECT hp.file_id FROM handover_photo hp JOIN handover h ON h.id=hp.handover_id
+                WHERE hp.file_id=? AND h.order_id=? LIMIT 1
+                """).params(input.evidenceFileId(), id).query(Long.class).optional().isPresent())
+            throw new ResponseStatusException(BAD_REQUEST, "INVALID_PHOTO");
         if (input.handoverId() != null && !db.sql("SELECT 1 FROM handover WHERE id=? AND order_id=?")
                 .params(input.handoverId(), id).query(Long.class).optional().isPresent())
             throw new ResponseStatusException(BAD_REQUEST, "INVALID_TARGET");
@@ -355,6 +366,7 @@ public class OrderDocuments {
                 """).params(id, input.type(), amount, input.reason().strip(), input.evidenceFileId(), input.handoverId(),
                 input.serviceRequestId(), Long.parseLong(actor.id())).update();
         long caseId = db.sql("SELECT LAST_INSERT_ID()").query(Long.class).single();
+        orders.notifyOrder(row, actor, "CASE_OPEN", "新增租后事项，请核对凭证并确认或申诉", java.util.Map.of("caseId", caseId));
         return ApiResponse.ok(afterRental(caseId));
     }
 
@@ -365,46 +377,93 @@ public class OrderDocuments {
                 .query((rs, n) -> afterRentalMap(rs)).list());
     }
 
+    @PostMapping("/orders/{id}/after-rental-cases/{caseId}/response")
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public ApiResponse<AfterRentalView> respond(@AuthenticationPrincipal UserView actor, @PathVariable long id,
+                                                @PathVariable long caseId, @RequestBody Decision input) {
+        Row row = orders.lockForSelfService(id, actor);
+        var current = afterRental(caseId);
+        if (current.orderId() != id) throw new ResponseStatusException(NOT_FOUND, "ORDER_NOT_FOUND");
+        String note = input.reason() == null ? "" : input.reason().strip();
+        String action = input.decision();
+        if ("PAY".equals(action)) {
+            if ("PAID".equals(current.status())) return ApiResponse.ok(current);
+            if (!"DUE".equals(current.status())) throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
+            db.sql("""
+                    INSERT INTO payment_entry(order_id,business_key,kind,amount,status,operator_id,succeeded_at)
+                    VALUES (?,?,'CASE_PAY',?,'SUCCESS',?,NOW(3))
+                    """).params(id, id + ":CASE_PAY:" + caseId, new BigDecimal(current.outstanding()), row.userId()).update();
+            db.sql("UPDATE after_rental_case SET status='PAID',paid_at=NOW(3),outstanding=0 WHERE id=?")
+                    .param(caseId).update();
+        } else {
+            if (!"OPEN".equals(current.status())) throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
+            boolean dispute = "DISPUTE".equals(action);
+            if ((!dispute && !"CONFIRM".equals(action)) || note.length() > 300 || (dispute && note.isEmpty()))
+                throw new ResponseStatusException(BAD_REQUEST, "INVALID_REASON");
+            db.sql("UPDATE after_rental_case SET status=?,response_note=?,responded_at=NOW(3) WHERE id=?")
+                    .params(dispute ? "DISPUTED" : "CONFIRMED", note, caseId).update();
+        }
+        orders.notifyOrder(row, actor, "CASE_" + action, switch (action) {
+            case "PAY" -> "租后补款已支付 ¥" + current.outstanding();
+            case "DISPUTE" -> "租后事项已申诉，等待总部复核";
+            default -> "租后事项已确认，等待门店处理";
+        }, java.util.Map.of("caseId", caseId));
+        return ApiResponse.ok(afterRental(caseId));
+    }
+
     @PostMapping("/admin/orders/{id}/after-rental-cases/{caseId}/decision")
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public ApiResponse<AfterRentalView> decideCase(@AuthenticationPrincipal UserView actor, @PathVariable long id,
                                                    @PathVariable long caseId, @RequestBody Decision input) {
-        requireAdmin(actor);
-        Row row = orders.requireVisible(id, actor, true);
-        actor.requireStore(row.returnStoreId());
-        String decision = input == null || input.decision() == null ? "" : input.decision().trim().toUpperCase();
-        if (!decision.equals("DEDUCT") && !decision.equals("WAIVE"))
-            throw new ResponseStatusException(BAD_REQUEST, "INVALID_KIND");
+        Row row = orders.lockForHandover(id, actor);
         AfterRentalView current = afterRental(caseId);
-        if (current.orderId() != id || !"OPEN".equals(current.status()))
+        boolean deduct = "DEDUCT".equals(input.decision());
+        boolean dispute = "DISPUTED".equals(current.status());
+        String note = input.reason() == null ? "" : input.reason().strip();
+        if (!deduct && !"WAIVE".equals(input.decision())) throw new ResponseStatusException(BAD_REQUEST, "INVALID_KIND");
+        if (current.orderId() != id || !List.of("OPEN","CONFIRMED","DISPUTED").contains(current.status()))
             throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
-        if (decision.equals("DEDUCT") && new BigDecimal(current.amount()).signum() <= 0)
-            throw new ResponseStatusException(BAD_REQUEST, "INVALID_AMOUNT");
-        String reason = input.reason() == null || input.reason().isBlank() ? current.reason() : input.reason().strip();
-        if (decision.equals("DEDUCT")) {
+        if (dispute && actor.storeId() != null) throw new ResponseStatusException(FORBIDDEN, "FORBIDDEN");
+        if (note.length() > 300 || (dispute && note.isEmpty())) throw new ResponseStatusException(BAD_REQUEST, "INVALID_REASON");
+        String state = "WAIVED";
+        BigDecimal due = BigDecimal.ZERO;
+        long admin = Long.parseLong(actor.id());
+        if (deduct) {
+            if ("OPEN".equals(current.status())) throw new ResponseStatusException(CONFLICT, "CASE_UNCONFIRMED");
+            if ("DAMAGE".equals(current.type()) && current.evidenceFileId() == null)
+                throw new ResponseStatusException(BAD_REQUEST, "DAMAGE_EVIDENCE_REQUIRED");
             BigDecimal amount = new BigDecimal(current.amount());
-            String depositType = "VIOLATION".equals(current.type()) ? "TRAFFIC" : "VEHICLE";
-            Long source = db.sql("""
-                    SELECT f.id FROM payment_entry f
-                     WHERE f.order_id=? AND f.deposit_type=? AND f.kind='FREEZE' AND f.status='SUCCESS'
-                       AND NOT EXISTS (SELECT 1 FROM payment_entry r WHERE r.order_id=f.order_id
-                            AND r.deposit_type=f.deposit_type AND r.kind='RELEASE' AND r.status='SUCCESS')
-                     ORDER BY f.id LIMIT 1
-                    """).params(id, depositType).query(Long.class).optional().orElse(null);
-            String businessKey = id + ":CASE:" + caseId;
-            if (!db.sql("SELECT 1 FROM payment_entry WHERE business_key=? LIMIT 1").param(businessKey)
-                    .query(Long.class).optional().isPresent()) {
-                db.sql("""
-                        INSERT INTO payment_entry(order_id,business_key,kind,amount,status,deposit_type,source_entry_id,
-                                                  operator_id,succeeded_at)
-                        VALUES (?,?,'DEDUCT',?,'SUCCESS',?,?,?,NOW(3))
-                        """).params(id, businessKey, amount, source == null ? null : depositType, source,
-                        Long.parseLong(actor.id())).update();
+            if (amount.signum() <= 0) throw new ResponseStatusException(BAD_REQUEST, "INVALID_AMOUNT");
+            String type = "VIOLATION".equals(current.type()) ? "TRAFFIC" : "VEHICLE";
+            // 订单锁串行化同单定损、解押及补款。已结算订单不再占用待解冻资金。
+            BigDecimal used = BigDecimal.ZERO;
+            if (row.status() == OrderStatus.RETURNED) {
+                var source = db.sql("""
+                        SELECT id FROM payment_entry WHERE order_id=? AND deposit_type=? AND kind='FREEZE'
+                        AND status='SUCCESS' LIMIT 1 FOR UPDATE
+                        """).params(id, type).query(Long.class).optional();
+                if (source.isPresent()) {
+                    BigDecimal balance = db.sql("""
+                            SELECT COALESCE(SUM(IF(kind='FREEZE',amount,-amount)),0) FROM payment_entry
+                             WHERE order_id=? AND deposit_type=? AND status='SUCCESS' AND kind IN ('FREEZE','RELEASE','DEDUCT')
+                            """).params(id, type).query(BigDecimal.class).single();
+                    used = amount.min(balance.max(BigDecimal.ZERO));
+                    if (used.signum() > 0) db.sql("""
+                            INSERT INTO payment_entry(order_id,business_key,kind,amount,status,deposit_type,source_entry_id,operator_id,succeeded_at)
+                            VALUES (?,?,'DEDUCT',?,'SUCCESS',?,?,?,NOW(3))
+                            """).params(id, id + ":CASE:" + caseId, used, type, source.get(), admin).update();
+                }
             }
+            due = amount.subtract(used);
+            state = due.signum() > 0 ? "DUE" : "DEDUCTED";
         }
         db.sql("""
-                UPDATE after_rental_case SET status=?,reason=?,reviewer_id=?,decided_at=NOW(3)
-                 WHERE id=? AND order_id=? AND status='OPEN'
-                """).params(decision.equals("DEDUCT") ? "DEDUCTED" : "WAIVED", reason, Long.parseLong(actor.id()), caseId, id).update();
+                UPDATE after_rental_case SET status=?,outstanding=?,decision_note=?,reviewer_id=?,decided_at=NOW(3)
+                 WHERE id=? AND order_id=?
+                """).params(state, due, note, admin, caseId, id).update();
+        orders.notifyOrder(row, actor, "CASE_" + state, !deduct ? "租后事项已豁免" :
+                "租后事项已核定，押金扣除 ¥" + new BigDecimal(current.amount()).subtract(due) + "，待补 ¥" + due,
+                java.util.Map.of("caseId", caseId));
         return ApiResponse.ok(afterRental(caseId));
     }
 
@@ -431,7 +490,8 @@ public class OrderDocuments {
                 rs.getBigDecimal("amount").toPlainString(), rs.getString("reason"), (Long) rs.getObject("evidence_file_id"),
                 (Long) rs.getObject("handover_id"), (Long) rs.getObject("service_request_id"), rs.getLong("operator_id"),
                 (Long) rs.getObject("reviewer_id"), created == null ? null : created.toInstant().toString(),
-                decided == null ? null : decided.toInstant().toString());
+                decided == null ? null : decided.toInstant().toString(), rs.getBigDecimal("outstanding").toPlainString(),
+                rs.getString("response_note"), rs.getString("decision_note"), rs.getTimestamp("responded_at"), rs.getTimestamp("paid_at"));
     }
 
     private static void requireAdmin(UserView actor) {

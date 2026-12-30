@@ -213,7 +213,11 @@ class TimedSettlementIntegrationTest {
 
         OffsetDateTime timedStart = day.plusDays(5).atTime(10, 0).atZone(ZONE).toOffsetDateTime();
         OffsetDateTime timedEnd = day.plusDays(5).atTime(15, 0).atZone(ZONE).toOffsetDateTime();
+        // 分时预约先通过资格校验，再模拟取车前资格失效。
+        doReturn(new DriverLicenseData.Eligibility("ELIGIBLE", true, false, "C1", today.plusYears(1)))
+                .when(licenses).eligibility(anyLong(), any(), any(), anyString());
         long timedId = approvedTimedOrder(timedStart, timedEnd);
+        org.mockito.Mockito.doCallRealMethod().when(licenses).eligibility(anyLong(), any(), any(), anyString());
         makePickupWindowNow(timedId);
         // 走真实 DriverLicenseService：该测试账号没有审核通过的驾驶证。
         org.mockito.Mockito.doCallRealMethod().when(licenses).eligibility(anyLong(), any(), any(), anyString());
@@ -230,6 +234,10 @@ class TimedSettlementIntegrationTest {
 
         doReturn(new DriverLicenseData.Eligibility("ELIGIBLE", true, false, "C1", today.plusYears(1)))
                 .when(licenses).eligibility(anyLong(), any(), any(), anyString());
+        assertEquals("PAYMENT_REQUIRED", assertThrows(ResponseStatusException.class,
+                () -> handovers.checkout(admin, naturalId, UUID.randomUUID(),
+                        new HandoverInput(100, "正常", List.of()))).getReason());
+        payments.pay(driver, naturalId, new Pay("INITIAL", false));
         var naturalOut = handovers.checkout(admin, naturalId, UUID.randomUUID(),
                 new HandoverInput(100, "正常", List.of()));
         assertEquals(RENTING, naturalOut.status());
@@ -247,7 +255,7 @@ class TimedSettlementIntegrationTest {
         orders.decide(id, admin, UUID.randomUUID(),
                 new com.driveflow.modules.order.OrderData.Review(Decision.APPROVE, null));
         // 模拟 V27 迁移已给迁移前的历史自然日单打上兼容标记。
-        db.update("UPDATE rental_order SET license_check_exempt=TRUE WHERE id=?", id);
+        db.update("UPDATE rental_order SET license_check_exempt=TRUE,legacy_cashier=TRUE WHERE id=?", id);
         // 交车前切回真实资格：该测试账号没有审核通过的驾驶证，但历史豁免单仍可交车。
         org.mockito.Mockito.doCallRealMethod().when(licenses).eligibility(anyLong(), any(), any(), anyString());
         assertEquals(APPROVED, orders.detail(id, driver, false).status());
@@ -328,6 +336,9 @@ class TimedSettlementIntegrationTest {
         db.update("INSERT INTO store(city,name,address,phone) VALUES ('北京',?,'测试路','010-00000001')", tag);
         alternateStore = db.queryForObject("SELECT id FROM store WHERE name=?", Long.class, tag);
         db.update("INSERT INTO store_time_slot(store_id,start_hour) VALUES (?,10)", alternateStore);
+        assertEquals("EXTEND_FIRST", assertThrows(ResponseStatusException.class, () ->
+                returns.submit(driver, id, UUID.randomUUID(), new ReturnAppointments.Request(alternateStore, day, 10, false, "", BigDecimal.ZERO, null))).getReason());
+        db.update("UPDATE rental_order SET end_at=?,end_date=? WHERE id=?", Timestamp.from(endAt.toInstant()), day, id);
         var fee = new BigDecimal(returns.slots(driver, id, alternateStore, day).data().fee());
         returns.submit(driver, id, UUID.randomUUID(), new ReturnAppointments.Request(alternateStore, day, 10, false, "", fee, null));
         long appointment = db.queryForObject("SELECT id FROM return_appointment WHERE order_id=?", Long.class, id);
@@ -552,7 +563,7 @@ class TimedSettlementIntegrationTest {
         assertEquals(SETTLED, settled.status());
         var ledger = payments.ledger(driver, id);
         assertEquals("20.00", ledger.refundable());
-        assertEquals("FROZEN", ledger.depositStatus());
+        assertEquals("RELEASE_FAILED", ledger.depositStatus());
         long refundId = db.queryForObject("SELECT id FROM payment_entry WHERE order_id=? AND kind='REFUND' AND status='FAILED'", Long.class, id);
         assertEquals("模拟退款失败", db.queryForObject("SELECT failure_reason FROM payment_entry WHERE id=?", String.class, refundId));
         assertEquals(2, db.queryForObject("SELECT COUNT(*) FROM payment_entry WHERE order_id=? AND kind='RELEASE' AND status='FAILED'", Integer.class, id));
@@ -646,5 +657,31 @@ class TimedSettlementIntegrationTest {
         var done = payments.ledger(driver, id);
         assertEquals("0.00", done.refundable());
         assertEquals("RELEASED", done.depositStatus());
+    }
+
+    @Test
+    void failedInitialDoesNotSettleChangedPrice() {
+        long id = approvedTimedOrder(startAt, endAt);
+        var failed = payments.pay(driver, id, new Pay("INITIAL", true));
+        var target = new Target(startAt, endAt.plusHours(1), 1L, null, null);
+        var preview = changes.quote(driver, id, new OrderChanges.QuoteInput(Kind.MODIFY, target));
+        var change = changes.submit(driver, id, UUID.randomUUID(),
+                new SubmitInput(Kind.MODIFY, target, failed.orderVersion(), preview.proposedQuote().quoteFingerprint(), false));
+        changes.decide(admin, id, change.id(), UUID.randomUUID(), new OrderChanges.Review(Decision.APPROVE, null));
+        var paid = payments.pay(driver, id, new Pay("INITIAL", false));
+        assertEquals("140.00", paid.netPaid());
+        assertEquals(paid.netPaid(), payments.pay(driver, id, new Pay("INITIAL", false)).netPaid());
+        assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM payment_entry WHERE order_id=? AND kind='PAY' AND status='FAILED' AND amount=120", Integer.class, id));
+        assertEquals(2, paid.deposits().size());
+    }
+
+    @Test
+    void unauthenticatedDriverCannotReserveTimedVehicle() {
+        doReturn(new DriverLicenseData.Eligibility("LICENSE_REQUIRED", false, false, null, null))
+                .when(licenses).eligibility(anyLong(), any(), any(), anyString());
+        var quote = orders.quote(new Dates(carId, startAt, endAt), Long.valueOf(driver.id()));
+        assertEquals("LICENSE_REQUIRED", assertThrows(ResponseStatusException.class, () ->
+                orders.book(driver, UUID.randomUUID(), new Booking(carId, startAt, endAt, quote.quoteFingerprint(), 1L, 1L, null))).getReason());
+        assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM rental_order WHERE vehicle_id=?", Integer.class, car));
     }
 }

@@ -146,6 +146,8 @@ class OrderChangeIntegrationTest {
     }
 
     private Order bookTimed(UserView who, OffsetDateTime from, OffsetDateTime to) {
+        doReturn(new Eligibility("ELIGIBLE", true, false, "C1", to.toLocalDate()))
+                .when(licenses).eligibility(Long.parseLong(who.id()), to.toLocalDate(), requiredClassForCar());
         var quote = orders.quote(new Dates(carId, from, to));
         return orders.book(who, UUID.randomUUID(), new Booking(carId, from, to, quote.quoteFingerprint(), 1L, 1L, null));
     }
@@ -284,6 +286,8 @@ class OrderChangeIntegrationTest {
                 INSERT INTO return_appointment(order_id,store_id,appointment_date,start_hour,abnormal,note,fee,status)
                 VALUES (?,1,?,16,0,'',0,'APPROVED')
                 """, id, day);
+        doReturn(new Eligibility("LICENSE_EXPIRED", false, false, "C1", day.minusDays(1)))
+                .when(licenses).eligibility(Long.parseLong(driver.id()), day, requiredClassForCar());
         var newEnd = at(day, 17, 30);
         var target = new Target(null, newEnd, null, null, null);
         doReturn(new Eligibility("LICENSE_REQUIRED", false, false, null, null))
@@ -384,7 +388,7 @@ class OrderChangeIntegrationTest {
     void swapProposedByStoreIsConfirmedByUserAndOldVehicleEntersMaintenance() {
         long id = Long.parseLong(bookTimed(driver, startAt, endAt).id());
         approve(id);
-        long spare = vehicle(tag + "B", "S8", "300");
+        long spare = vehicle(tag + "B", "S8", "450");
         spareId = spare;
         assertTrue(changes.swapCandidates(admin, id).stream().anyMatch(candidate -> candidate.id().equals(String.valueOf(spare))));
         assertFalse(changes.swapCandidates(admin, id).stream().anyMatch(candidate -> candidate.id().equals(carId)));
@@ -415,6 +419,14 @@ class OrderChangeIntegrationTest {
         var wrong = assertThrows(ResponseStatusException.class,
                 () -> changes.confirmSwap(other, id, view.id(), UUID.randomUUID()));
         assertEquals(404, wrong.getStatusCode().value());
+        db.update("UPDATE vehicle SET gearbox='MANUAL' WHERE id=?", spare);
+        doReturn(new Eligibility("LICENSE_CLASS_MISMATCH", false, false, "C2", day.plusYears(1)))
+                .when(licenses).eligibility(org.mockito.ArgumentMatchers.anyLong(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq("C1"));
+        assertEquals("LICENSE_REQUIRED", reasonOf(assertThrows(ResponseStatusException.class,
+                () -> changes.confirmSwap(driver, id, view.id(), UUID.randomUUID()))));
+        assertEquals(carId, orders.detail(id, driver, false).vehicleId());
+        db.update("UPDATE vehicle SET gearbox='AUTO' WHERE id=?", spare);
         var done = changes.confirmSwap(driver, id, view.id(), UUID.randomUUID());
         assertEquals("APPROVED", done.status());
         var detail = orders.detail(id, driver, false);

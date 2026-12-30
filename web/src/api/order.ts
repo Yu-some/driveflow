@@ -58,6 +58,8 @@ export interface Order {
   startAt?: string | null
   endAt?: string | null
   orderVersion?: number
+  selfReturnPending?: boolean
+  vehicleInRepair?: boolean
   status: State
   total: string
   quote: Quote
@@ -134,13 +136,18 @@ export function orderError(error: unknown) {
     VEHICLE_DOWNGRADE: '替代车辆不得低于原车日租价。',
     SELF_CHECKOUT_UNSUPPORTED: '该取车门店未开通自助取车，请走人工办理。',
     SELF_RETURN_UNSUPPORTED: '该还车门店未开通自助还车，请走人工办理。',
-    SELF_RETURN_PENDING: '已有待复核的自助还车申请，或还车复核期间暂停续租。',
+    SELF_RETURN_PENDING: '自助还车复核中，暂不能重复提交、续租、改约或换车。',
+    RETURN_EVIDENCE_CHANGED: '车辆、门店或订单版本已变更，请先核对还车凭证，必要时退回补交。',
+    EXTEND_FIRST: '预约时间超过合同截止时间，请先续租。',
+    INCIDENT_PENDING: '事故或故障工单尚未关闭，请完成责任认定后再结算。',
+    CASE_UNCONFIRMED: '请等待用户确认赔偿金额或提交申诉。',
+    DAMAGE_EVIDENCE_REQUIRED: '请先选择本订单的交接照片作为车损证据。',
     INVALID_ENERGY_LEVEL: '油量/电量请填写 0 至 100 的数字或百分比。',
     INVALID_SELF_HANDOVER: '请填写里程、车况并上传至少一张凭证照片。',
     INVALID_PICKUP_GUIDE: '请填写 1 至 120 字的取车车位，操作指引不超过 500 字。',
     PICKUP_GUIDE_LOCKED: '完成付款后即可查看订单级取车指引。',
     BALANCE_UNPAID: '差额未结清，请先补款后再确认结算。',
-    AFTER_RENTAL_PENDING: '存在待处理的租后事项，请先完成扣款或豁免。',
+    AFTER_RENTAL_PENDING: '租后事项尚未结清，请检查用户确认、申诉、赔偿补款或豁免进度。',
     BILL_CHANGED: '账单号已变化，请刷新后重新确认。',
     ORDER_VERSION_REQUIRED: '请刷新账单后确认付款。',
     SWAP_EVIDENCE_REQUIRED: '换车须分别登记两辆车的里程、车况和照片。旧提议可撤回后重新提交。',

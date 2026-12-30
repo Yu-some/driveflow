@@ -140,3 +140,22 @@ node tests/perf/c-upload.mjs
 默认按正式模式运行：`PERF_HOST` 必须是局域网私有 IPv4，不能是 `127.0.0.1`、`localhost`、VPN/公网地址或 B 自己的地址，并且必须与 B 的某个实际 IPv4 网卡处于同一网段；缺少网卡、连接方式、带宽或连接说明会直接失败。脚本运行前关闭 B 上的其他压测和构建负载。结果目录会打印在终端；`upload-summary.json` 中应看到 `passed: true`、`acceptance.formalP06: true`、`network.apiHost` 为 A 的局域网 IPv4。最后还需 B、D 分别核对 `readback/` 中的车图与交接照片并人工签认，只有两台独立物理机确实经局域网发起请求时，才能作为正式 P06 证据。
 
 已有结果可用 `node tests/perf/verify-p06-evidence.mjs <upload-summary.json> <readback目录> [回读清单.json] [输出报告.json]` 做程序一致性复核：重算上传/回读统计，核对回读文件数量、字节数、SHA-256 和清单。该工具只作 AI/程序复核，不产生或替代 B、D 的人工确认。
+
+## B 组 P07/P08 收尾：NFR29 / NFR37 / NFR39
+
+`b-multistore-gaps.mjs` 在 A 的百店共享快照上补齐还车余位（NFR29）、门店与总部经营统计（NFR37），并核对 10 万条历史还车预约（NFR39）。P09（跨店验收入库、人工调度）由 D 的验收报告覆盖，不在本脚本范围。它复用 `multistore.mjs seed` 生成的 100 家门店、1,000 辆车、100,000 笔历史租赁、100,000 笔历史还车预约与 202 张在租订单；不使用 A 的 `p08`/`p10` 结果代替独立负载。
+
+环境与 A 的正式 P08/P10 对齐：MySQL 8.4 独立实例（`innodb_buffer_pool_size=2 GiB`、`innodb_redo_log_capacity=1 GiB`、`innodb_flush_log_at_trx_commit=1`），应用 `-Xmx1536m` 并设置 `--spring.datasource.hikari.maximum-pool-size=20`，`DEMO_ENABLED=true`。在隔离库空库首次启动应用后先执行 `node tests/perf/multistore.mjs seed`。
+
+脚本通过 `mysql2` 连接隔离库做前置恢复和落库核对，需将其路径通过 `MYSQL2_MODULE` 指向 `mysql2/promise.js`（可在独立临时目录 `npm install mysql2`，不要把临时依赖提交仓库）。同时设置 `DB_HOST/DB_PORT/DB_NAME=driveflow_perf_a/DB_USER/DB_PASSWORD`、`DEMO_USER_PASSWORD`、`DEMO_ADMIN_PASSWORD`、`MYSQL`、`PERF_PORT=18239`、`PERF_OUT`。
+
+```powershell
+node tests/perf/b-multistore-gaps.mjs nfr39
+node tests/perf/b-multistore-gaps.mjs nfr29
+node tests/perf/b-multistore-gaps.mjs nfr37 --allow-fail
+```
+
+- 默认与 P07/P08 口径一致：100 并发、预热 30 秒、采样 120 秒、重复 3 轮；`--smoke` 只做 1 秒预热、4 秒采样、1 轮，不能作为验收数据。`--allow-fail` 仅在需要完整记录未达标轮次时使用，仍会把技术错误或业务错误判为失败。
+- `nfr29` 的功能核对与压测使用不同订单：功能核对验证容量 3、待审+已通过各 1 时第三人余 1、本人排除自己的占位、其他日期独立、满额 409 和容量 0 的暂停时段；压测使用前 100 张 MSA 在租订单。
+- `nfr37` 的 50 个门店账号只看到本店，50 个总部账号看到 100 店，并逐轮对照数据库台账。优化前门店端通过、总部端未达标；PR #72 优化（同一营业小时共享总部查询）后，A 的正式复测与本组独立复测均三轮通过，独立复测见 [B-P07-P08 性能收尾复测](../../docs/05-系统测试报告/B-P07-P08-性能收尾复测.md)。
+- 测试结果保存到 `PERF_OUT/accept-*`，原始样本含账号/令牌，禁止提交仓库。

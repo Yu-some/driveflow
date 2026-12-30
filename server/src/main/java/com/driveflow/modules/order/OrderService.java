@@ -164,6 +164,7 @@ public class OrderService {
                 startDate = startAt.atZone(Availability.ZONE).toLocalDate();
                 endDate = endAt.atZone(Availability.ZONE).toLocalDate();
             }
+            if (timed) requireDriver(userId, vehicle.id(), endDate);
             var row = store.insert(number, userId, vehicle, startDate, endDate, startAt, endAt,
                     new BookingPricing.Priced(priced.pricingId(), quote), workflow.start(number), couponCode);
             if (couponCode != null) {
@@ -176,6 +177,65 @@ public class OrderService {
                     store.encode(Map.of("orderNo", number, "quote", quote, "model", vehicle.model())));
             return store.view(row, false);
         });
+    }
+
+    boolean eligibleDriver(long user, String gear, LocalDate through) {
+        return ("AUTO".equals(gear) || "MANUAL".equals(gear))
+                && licenses.eligibility(user, through, DriverLicenseService.requiredClass(gear)).eligible();
+    }
+
+    void requireDriver(long user, long vehicle, LocalDate through) {
+        String gear = db.sql("SELECT gearbox FROM vehicle WHERE id=?").param(vehicle).query(String.class).single();
+        if (!eligibleDriver(user, gear, through)) throw new ResponseStatusException(CONFLICT, "LICENSE_REQUIRED");
+    }
+
+    public void notifyOrder(Row row, UserView actor, String action, String note, Map<String, ?> details) {
+        long event = events.append(row.id(), action, row.status().name(), row.status().name(),
+                Long.valueOf(actor.id()), actor.role(), note, store.encode(details));
+        messages.write(row.userId(), event, "订单 " + row.orderNo() + " " + note);
+        db.sql("SELECT id FROM user_account WHERE role='ADMIN' AND status='ACTIVE' AND (store_id IS NULL OR store_id IN (?,?))")
+                .params(row.pickupStoreId(), row.returnStoreId()).query(Long.class).list()
+                .forEach(admin -> messages.write(admin, event, "订单 " + row.orderNo() + " " + note));
+    }
+
+    public void notifyFailedFunds(Row row, UserView actor) {
+        if (db.sql("SELECT id FROM payment_entry WHERE order_id=? AND kind IN ('REFUND','RELEASE') AND status='FAILED' LIMIT 1")
+                .param(row.id()).query(Long.class).optional().isPresent())
+            notifyOrder(row, actor, "FUNDS_PENDING", "退款或解押未完成，请门店在资金流水中重试", Map.of("orderNo", row.orderNo()));
+    }
+
+    public void notifyMaintenance(Row returned, UserView actor) {
+        var affected = db.sql("""
+                SELECT id FROM rental_order WHERE vehicle_id=? AND id<>? AND status IN ('PENDING','APPROVED')
+                ORDER BY id FOR UPDATE
+                """).params(returned.vehicleId(), returned.id()).query(Long.class).list();
+        for (long id : affected) {
+            Row next = store.find(id, true);
+            notifyOrder(next, actor, "VEHICLE_REPAIR", "车辆送修，请联系门店安排免费换车、改期或取消退款",
+                    Map.of("vehicleId", returned.vehicleId()));
+        }
+    }
+
+    public boolean legacyCashier(long id) {
+        return db.sql("SELECT legacy_cashier FROM rental_order WHERE id=?").param(id).query(Boolean.class).single();
+    }
+
+    public java.util.Optional<Instant> validReturnTime(Row row) {
+        return db.sql("""
+                SELECT store_id,submitted_vehicle,submitted_version,submitted_at FROM self_handover
+                WHERE order_id=? AND kind='RETURN' AND status='PENDING_REVIEW' FOR UPDATE
+                """).param(row.id()).query((rs, i) -> {
+            if (rs.getLong(1) != row.returnStoreId() || rs.getLong(2) != row.vehicleId()
+                    || rs.getObject(3) == null || rs.getInt(3) != row.orderVersion())
+                throw new ResponseStatusException(CONFLICT, "RETURN_EVIDENCE_CHANGED");
+            return rs.getTimestamp(4).toInstant();
+        }).optional();
+    }
+
+    void requireNoPendingReturn(long id) {
+        if (db.sql("SELECT id FROM self_handover WHERE order_id=? AND kind='RETURN' AND status='PENDING_REVIEW' LIMIT 1")
+                .param(id).query(Long.class).optional().isPresent())
+            throw new ResponseStatusException(CONFLICT, "SELF_RETURN_PENDING");
     }
 
     public Row requireVisible(long id, UserView actor, boolean admin) {
@@ -219,7 +279,11 @@ public class OrderService {
         } else if (row.userId() != Long.parseLong(actor.id())) {
             throw new ResponseStatusException(NOT_FOUND, "ORDER_NOT_FOUND");
         }
-        if (row.status() == APPROVED) requireActive(row, CANCELLED);
+        if (row.status() == APPROVED) {
+            requireActive(row, CANCELLED);
+            if ("MAINTENANCE".equals(pricing.lockVehicle(row.vehicleId()).status()))
+                throw new ResponseStatusException(CONFLICT, "VEHICLE_UNAVAILABLE");
+        }
         return row;
     }
 
@@ -313,6 +377,7 @@ public class OrderService {
         if (next == CANCELLED || next == EXPIRED) {
             // 交车前取消或过期：调用收银台按净已付退款并解冻押金；待处理的改单/续租申请一并失效。
             payments.refundOnClosed(row.id(), actor == null ? row.userId() : Long.parseLong(actor.id()), simulateRefundFailure);
+            if (simulateRefundFailure) notifyFailedFunds(row, actor);
             db.sql("UPDATE order_change SET status='CANCELLED',decided_at=NOW(3) WHERE order_id=? AND status='PENDING'")
                     .param(row.id()).update();
         }
@@ -397,8 +462,8 @@ public class OrderService {
                         throw new ResponseStatusException(CONFLICT, "LICENSE_REQUIRED");
                     }
                 }
-                // 时分单沿用 T17/T18 的付款/押金前置条件；自然日新单只新增资格校验。
-                if (row.startAt() != null && !payments.paidAndDeposited(row.id())) {
+                // V30 的支付兼容和 V27 的资格豁免独立判断。
+                if ((row.startAt() != null || !legacyCashier(id)) && !payments.paidAndDeposited(id)) {
                     throw new ResponseStatusException(CONFLICT, "PAYMENT_REQUIRED");
                 }
                 yield "CHECKOUT";

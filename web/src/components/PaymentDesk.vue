@@ -13,11 +13,11 @@ const busy = ref(false)
 const error = ref('')
 
 const kindLabel: Record<string, string> = {
-  PAY: '首付租金', SUPPLEMENT: '补款', REFUND: '退款', FREEZE: '押金冻结', WAIVE: '免押', DEDUCT: '押金扣款（租后事项）',
+  CASE_PAY: '租后赔偿补款', PAY: '首付租金', SUPPLEMENT: '补款', REFUND: '退款', FREEZE: '押金冻结', WAIVE: '免押', DEDUCT: '押金扣款（租后事项）',
   RELEASE: '押金解冻',
 }
 const depositLabel: Record<string, string> = {
-  NONE: '未冻结', FROZEN: '已冻结', RELEASED: '已解冻', WAIVED: '已免押',
+  PARTIALLY_DEDUCTED: '部分已扣', DEDUCTED: '已全部扣除', RELEASE_FAILED: '解押失败', NONE: '未冻结', FROZEN: '已冻结', RELEASED: '已解冻', WAIVED: '已免押',
   VEHICLE: '车辆押金', TRAFFIC: '违章押金',
 }
 const money = (amount: string) => '¥' + amount.replace(/\B(?=(\d{3})+\.)/g, ',')
@@ -83,6 +83,10 @@ watch(() => [props.id, props.status, props.orderVersion], load, { immediate: tru
     </div>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
 
+    <p v-for="failed in data.entries.filter(e => e.status === 'FAILED' && ['REFUND', 'RELEASE'].includes(e.kind))"
+      :key="failed.id" class="error" role="status">
+      {{ kindLabel[failed.kind] }} {{ money(failed.amount) }} 尚未完成，{{ admin ? '请在下方重试' : '等待门店处理' }}
+    </p>
     <details v-if="data.entries.length" open>
       <summary>资金流水 · {{ data.entries.length }} 笔 <DriveIcon name="down" /></summary>
       <div v-for="entry in data.entries" :key="entry.id" class="split entry">
