@@ -1,0 +1,436 @@
+// B 组多门店专项收尾压测：P07/P08 的 NFR29 / NFR37 / NFR39。
+// 仅访问本机隔离应用和隔离库；操作前请按 tests/perf/README.md 准备 driveflow_perf_a
+// 并执行 `node tests/perf/multistore.mjs seed`。正式证据须使用默认参数（30s 预热、120s 采样、3 轮）。
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { setTimeout as pause } from 'node:timers/promises'
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { day, login } from './lab.mjs'
+import { smoke, warm, seconds, rounds, save, summarize, environment, out } from './measure.mjs'
+
+const env = process.env
+const port = Number(env.PERF_PORT || 18239)
+const base = `http://127.0.0.1:${port}/api/v1/`
+const database = env.DB_NAME
+assert.equal(database, 'driveflow_perf_a', 'Use the isolated driveflow_perf_a database')
+assert.ok(env.DB_PASSWORD && env.DEMO_USER_PASSWORD && env.DEMO_ADMIN_PASSWORD)
+assert.ok(env.MYSQL2_MODULE, 'Set MYSQL2_MODULE to the mysql2/promise module path')
+const mysql = (await import(pathToFileURL(env.MYSQL2_MODULE).href)).default
+const pool = mysql.createPool({
+  host: '127.0.0.1', port: Number(env.DB_PORT), user: env.DB_USER || 'driveflow', password: env.DB_PASSWORD,
+  database, waitForConnections: true, connectionLimit: 8, namedPlaceholders: false, timezone: 'Z'
+})
+async function q(statement, params = []) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return (await pool.query(statement, params))[0]
+    } catch (error) {
+      // 计时区间外恢复夹具时，后台请求可能持有相邻索引间隙；死锁回滚后重试恢复语句。
+      if (!['ER_LOCK_DEADLOCK', 'ER_LOCK_WAIT_TIMEOUT'].includes(error.code) || attempt >= 4) throw error
+      await pause(20 + Math.floor(Math.random() * 80))
+    }
+  }
+}
+const one = async (statement, params = []) => (await q(statement, params))[0]
+
+const operations = ['nfr29', 'nfr37', 'nfr39']
+const operation = process.argv[2]
+assert.ok(operations.includes(operation), `Expected one of ${operations.join(', ')}`)
+const allowFail = process.argv.includes('--allow-fail')
+
+function transient(error) {
+  return Boolean(error.technical) || /^HTTP 5\d\d/.test(error.message || '')
+    || ['TimeoutError', 'AbortError', 'TypeError', 'SyntaxError'].includes(error.name)
+}
+
+async function call(path, token, method = 'GET', body, key) {
+  const headers = {}
+  if (token) headers.Authorization = 'Bearer ' + token
+  let hasBody = body !== undefined
+  if (hasBody) {
+    headers['Content-Type'] = 'application/json'
+    headers['Idempotency-Key'] = key || randomUUID()
+  }
+  let response
+  try {
+    response = await fetch(base + path, {
+      method, headers, redirect: 'error', signal: AbortSignal.timeout(20000),
+      body: hasBody ? JSON.stringify(body) : undefined
+    })
+  } catch (error) {
+    error.technical = true
+    throw error
+  }
+  const text = await response.text()
+  let json
+  try { json = JSON.parse(text) } catch {
+    const error = new Error(`HTTP ${response.status} invalid JSON`)
+    error.technical = response.status >= 500
+    throw error
+  }
+  return { status: response.status, code: json.code, data: json.data, message: json.message }
+}
+
+async function api(path, token, method, body, key = randomUUID(), attempts = 3) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const result = await call(path, token, method || (body === undefined ? 'GET' : 'POST'), body, key)
+      if (result.status >= 200 && result.status < 300 && result.code === 'OK') return result.data
+      const error = new Error(`HTTP ${result.status} ${result.code || ''}`.trim())
+      error.technical = result.status >= 500
+      error.status = result.status
+      error.code = result.code
+      throw error
+    } catch (error) {
+      if (!transient(error) || attempt >= attempts - 1) throw error
+      await pause(250 * (attempt + 1))
+    }
+  }
+}
+
+function sendTimed(op) {
+  const started = performance.now()
+  return call(op.path, op.token, op.method || (op.body === undefined ? 'GET' : 'POST'), op.body, op.key)
+    .then(result => {
+      const ms = performance.now() - started
+      if (!(result.status >= 200 && result.status < 300 && result.code === 'OK')) {
+        const error = new Error(`HTTP ${result.status} ${result.code || ''}`.trim())
+        error.technical = result.status >= 500
+        throw error
+      }
+      if (op.check) op.check(result.data)
+      return { ms, data: result.data }
+    })
+    .catch(error => ({ ms: performance.now() - started, error: (error.message || error.name || 'error').slice(0, 180), technical: transient(error) }))
+}
+
+async function loginMany(names, admin = false) {
+  const tokens = []
+  for (let start = 0; start < names.length; start += 10) {
+    const batch = names.slice(start, start + 10)
+    tokens.push(...await Promise.all(batch.map(name => login(name, admin))))
+  }
+  return tokens
+}
+
+async function ensureAccounts() {
+  for (let i = 0; i < 50; i++) {
+    await q(`INSERT IGNORE INTO user_account(username,password_hash,nickname,role,status,store_id)
+             SELECT ?,password_hash,?, 'ADMIN','ACTIVE',? FROM user_account WHERE username='admin'`,
+      [`perfstore${i}`, `Perf store admin ${i + 1}`, i + 1])
+    await q(`INSERT IGNORE INTO user_account(username,password_hash,nickname,role,status,store_id)
+             SELECT ?,password_hash,?, 'ADMIN','ACTIVE',NULL FROM user_account WHERE username='admin'`,
+      [`perfhq${i}`, `Perf HQ admin ${i}`])
+  }
+}
+
+async function snapshot() {
+  const row = await one(`SELECT (SELECT COUNT(*) FROM store) stores,
+    (SELECT COUNT(*) FROM vehicle) vehicles,
+    (SELECT COUNT(*) FROM rental_order WHERE order_no LIKE 'HIST%') historyRentals,
+    (SELECT COUNT(*) FROM return_appointment a JOIN rental_order o ON o.id=a.order_id WHERE o.order_no LIKE 'HIST%') historyAppointments,
+    (SELECT COUNT(*) FROM return_appointment) appointments,
+    (SELECT COUNT(*) FROM return_appointment WHERE active_order IS NOT NULL) activeAppointments`)
+  return Object.fromEntries(Object.entries(row).map(([k, v]) => [k, Number(v)]))
+}
+
+async function assertSnapshot() {
+  const s = await snapshot()
+  assert.equal(s.stores, 100, 'P07 fixture must have 100 stores')
+  assert.equal(s.vehicles, 1000, 'P07 fixture must have 1000 vehicles')
+  assert.equal(s.historyRentals, 100000, 'P07/P03 history rentals must be 100000')
+  assert.equal(s.historyAppointments, 100000, 'P07/P08 history return appointments must be 100000')
+  console.log('snapshot', s)
+  return s
+}
+
+async function loadRound(name, clients, label, limit, prepare) {
+  const samples = []
+  const warmFailures = []
+  const started = performance.now()
+  const sampling = started + warm * 1000
+  const end = sampling + seconds * 1000
+  const counters = { verified: 0, verifyFailed: 0, prepareRetries: 0 }
+  await Promise.all(clients.map(async (client, index) => {
+    let turn = 0
+    while (true) {
+      const op = await prepare(client, index, turn++)
+      const sent = performance.now()
+      if (sent >= end) break
+      const result = await sendTimed(op)
+      const sample = { label, i: index, ms: result.ms }
+      if (result.error) {
+        sample.error = result.error
+        sample.technical = result.technical
+      } else if (op.verify) {
+        try {
+          await op.verify(client, index, result.data)
+          sample.verified = true
+          counters.verified++
+        } catch (error) {
+          sample.error = 'VERIFY ' + (error.message || error.name || error)
+          sample.technical = false
+          counters.verifyFailed++
+        }
+      } else {
+        sample.verified = true
+        counters.verified++
+      }
+      if (sent >= sampling) samples.push(sample)
+      else if (sample.error) warmFailures.push(sample)
+    }
+  }))
+  const report = summarize(label, samples, seconds, limit)
+  save(name, { report, samples, warmFailures, counters, sessions: clients.length, warm, seconds })
+  console.table([report])
+  return { report, samples, warmFailures, counters }
+}
+
+function assertRound(name, result) {
+  if (allowFail) {
+    assert.equal(result.report.technical, 0, `${name} had technical errors`)
+    assert.equal(result.report.business, 0, `${name} had unexpected business errors`)
+  } else {
+    assert.ok(result.report.pass, `${name} did not pass: ${JSON.stringify(result.report)}`)
+  }
+  assert.equal(result.warmFailures.length, 0, `${name} had warmup failures: ${JSON.stringify(result.warmFailures.slice(0, 3))}`)
+  assert.ok(result.report.success > 0, `${name} had no valid samples`)
+  assert.equal(result.counters.verifyFailed, 0, `${name} had database/response verification failures`)
+}
+
+function markdownTable(reports) {
+  const lines = ['| 场景 | 并发 | 请求数 | 成功 | 平均 ms | P90 ms | TPS | 技术错误率 | 业务错误 | 阈值 ms | 判定 |',
+    '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |']
+  for (const { name, report } of reports) {
+    lines.push(`| ${name} | ${report.label} | ${report.n} | ${report.success} | ${report.mean} | ${report.p90} | ${report.tps} | ${report.errorPct}% | ${report.business} | ${report.limit} | ${report.pass ? 'PASS' : 'FAIL'} |`)
+  }
+  return lines.join('\n')
+}
+
+function writeReport(name, title, reports, details) {
+  const file = join(out, name + '.md')
+  const lines = [`# ${title}`, '', `- 时间：${new Date().toISOString()}`,
+    `- 预热 ${warm}s，采样 ${seconds}s，重复 ${rounds} 轮${smoke ? '（--smoke 预演）' : ''}`,
+    `- 环境：${JSON.stringify(environment())}`, '', markdownTable(reports), '']
+  if (details) lines.push('## 数据核对', '', '```json', JSON.stringify(details, null, 2), '```', '')
+  writeFileSync(file, lines.join('\n'))
+  console.log('report', file)
+}
+
+async function nfr39() {
+  const baseSnapshot = await assertSnapshot()
+  const status = await q(`SELECT a.status status,COUNT(*) count FROM return_appointment a
+    JOIN rental_order o ON o.id=a.order_id WHERE o.order_no LIKE 'HIST%' GROUP BY a.status ORDER BY a.status`)
+  const result = {
+    requirement: 'NFR39', snapshot: baseSnapshot,
+    historyAppointmentsByStatus: status.map(row => ({ status: row.status, count: Number(row.count) })),
+    note: '历史还车预约与历史租赁订单分别计数；P08 同规模快照上的提交/改约/撤销/审批见 A-多门店专项验收。'
+  }
+  save('nfr39-history-capacity', result)
+  console.log(result)
+}
+
+async function slots(token, orderId, storeId, date) {
+  return api(`orders/${orderId}/return-slots?storeId=${storeId}&date=${date}`, token)
+}
+
+function slotRemaining(data, hour) {
+  return data.slots.find(slot => Number(slot.hour) === hour)?.remaining
+}
+
+async function submitAppointment(token, orderId, body) {
+  return api(`orders/${orderId}/return-appointments`, token, 'POST', body)
+}
+
+async function nfr29() {
+  const baseSnapshot = await assertSnapshot()
+  await ensureAccounts()
+  const date = day(4), otherDate = day(5), target = 1, hour = 10
+  const rows = await q(`SELECT o.id,o.user_id,u.username,o.pickup_store_id FROM rental_order o
+    JOIN user_account u ON u.id=o.user_id WHERE o.order_no IN ('MSA198','MSA199','MSA200','MSA201')
+    ORDER BY o.order_no`)
+  assert.equal(rows.length, 4)
+  const clients = []
+  for (const row of rows) clients.push({ id: Number(row.id), store: Number(row.pickup_store_id), username: row.username,
+    token: await login(row.username) })
+  const hq = await login('admin', true)
+  const created = []
+  const functional = { target, date, otherDate, hour, steps: {} }
+  try {
+    const first = clients[0], second = clients[1], third = clients[2], fourth = clients[3]
+    const options0 = await slots(first.token, first.id, target, date)
+    const options1 = await slots(second.token, second.id, target, date)
+    functional.steps.initial = slotRemaining(options0, hour)
+    assert.equal(slotRemaining(options0, hour), 3)
+    const a0 = await submitAppointment(first.token, first.id, { storeId: target, date, hour, abnormal: false,
+      note: 'NFR29 functional', fee: Number(options0.fee), previousId: null })
+    created.push({ client: first, appointmentId: a0.appointment.id })
+    const a1 = await submitAppointment(second.token, second.id, { storeId: target, date, hour, abnormal: false,
+      note: 'NFR29 functional', fee: Number(options1.fee), previousId: null })
+    created.push({ client: second, appointmentId: a1.appointment.id })
+    await api(`admin/orders/${second.id}/return-appointments/${a1.appointment.id}/decision`, hq, 'POST',
+      { decision: 'APPROVE', reason: null })
+    const thirdAfterTwo = await slots(third.token, third.id, target, date)
+    const ownFirst = await slots(first.token, first.id, target, date)
+    const ownSecond = await slots(second.token, second.id, target, date)
+    const otherDay = await slots(third.token, third.id, target, otherDate)
+    functional.steps.afterPendingAndApproved = {
+      thirdRemaining: slotRemaining(thirdAfterTwo, hour),
+      firstOwnRemaining: slotRemaining(ownFirst, hour),
+      secondOwnRemaining: slotRemaining(ownSecond, hour),
+      otherDayThirdRemaining: slotRemaining(otherDay, hour)
+    }
+    assert.equal(slotRemaining(thirdAfterTwo, hour), 1)
+    assert.equal(slotRemaining(ownFirst, hour), 2)
+    assert.equal(slotRemaining(ownSecond, hour), 2)
+    assert.equal(slotRemaining(otherDay, hour), 3)
+    const options2 = await slots(third.token, third.id, target, date)
+    const a2 = await submitAppointment(third.token, third.id, { storeId: target, date, hour, abnormal: false,
+      note: 'NFR29 functional', fee: Number(options2.fee), previousId: null })
+    created.push({ client: third, appointmentId: a2.appointment.id })
+    const fourthAfterThree = await slots(fourth.token, fourth.id, target, date)
+    functional.steps.afterFull = { fourthRemaining: slotRemaining(fourthAfterThree, hour) }
+    assert.equal(slotRemaining(fourthAfterThree, hour), 0)
+    const fullAttempt = await call(`orders/${fourth.id}/return-appointments`, fourth.token, 'POST',
+      { storeId: target, date, hour, abnormal: false, note: 'NFR29 full test', fee: Number((await slots(fourth.token, fourth.id, target, date)).fee), previousId: null })
+    functional.steps.fullAttempt = { status: fullAttempt.status, code: fullAttempt.code }
+    assert.deepEqual([fullAttempt.status, fullAttempt.code], [409, 'SLOT_FULL'])
+    try {
+      await q(`UPDATE store_time_slot SET capacity=0 WHERE store_id=50 AND start_hour=17`)
+      const paused = await slots(fourth.token, fourth.id, 50, date)
+      functional.steps.paused = { storeId: 50, hour: 17, remaining: slotRemaining(paused, 17) }
+      assert.equal(slotRemaining(paused, 17), 0)
+    } finally {
+      await q(`UPDATE store_time_slot SET capacity=3 WHERE store_id=50 AND start_hour=17`)
+    }
+  } finally {
+    for (const item of created) {
+      try {
+        await api(`orders/${item.client.id}/return-appointments/${item.appointmentId}/cancel`, item.client.token, 'POST', {})
+      } catch (error) { console.warn('cancel cleanup failed', item.client.id, error.message) }
+    }
+  }
+  functional.afterCleanup = { activeAppointments: Number((await one(`SELECT COUNT(*) c FROM return_appointment WHERE active_order IS NOT NULL`)).c) }
+  assert.equal(functional.afterCleanup.activeAppointments, 0)
+  save('nfr29-functional', functional)
+  console.log('NFR29 functional', functional)
+  const perfRows = await q(`SELECT o.id,o.pickup_store_id,u.username FROM rental_order o
+    JOIN user_account u ON u.id=o.user_id WHERE o.order_no LIKE 'MSA%' ORDER BY o.order_no LIMIT 100`)
+  assert.equal(perfRows.length, 100)
+  const names = perfRows.map(row => row.username)
+  const tokens = await loginMany(names)
+  const perfClients = perfRows.map((row, i) => ({ id: Number(row.id), store: Number(row.pickup_store_id), token: tokens[i], username: row.username }))
+  const reports = []
+  for (let round = 1; round <= rounds; round++) {
+    const result = await loadRound(`nfr29-slots-${round}`, perfClients, 'slots', 300, async client => ({
+      path: `orders/${client.id}/return-slots?storeId=${client.store}&date=${date}`,
+      token: client.token, method: 'GET', key: randomUUID(),
+      check: data => {
+        assert.ok(Array.isArray(data.slots))
+        assert.equal(data.slots.length, 9)
+        for (const slot of data.slots) assert.ok(Number(slot.remaining) >= 0 && Number(slot.remaining) <= 3)
+      }
+    }))
+    assertRound(`NFR29 round ${round}`, result)
+    reports.push({ name: `nfr29-round${round}`, report: result.report })
+  }
+  const after = await snapshot()
+  save('nfr29-summary', { requirement: 'NFR29', concurrency: 100, duration: seconds, rounds, functional, reports, before: baseSnapshot, after })
+  writeReport('nfr29-summary', 'NFR29 还车余位独立压测（B 补齐）', reports, { functional, before: baseSnapshot, after })
+}
+
+async function expectedNetwork(today) {
+  const rows = await q(`WITH live AS (
+      SELECT vehicle_id,MAX(status='RENTING') AS renting FROM rental_order
+      WHERE status='RENTING' OR (status IN ('APPROVED','PENDING') AND start_date='${today}')
+      GROUP BY vehicle_id
+    ), fleet AS (
+      SELECT v.current_store_id AS store_id,COUNT(*) AS total,
+        SUM(COALESCE(l.renting,0)) AS renting,SUM(l.vehicle_id IS NULL) AS free
+      FROM vehicle v LEFT JOIN live l ON l.vehicle_id=v.id
+      WHERE v.status='LISTED' GROUP BY v.current_store_id
+    ), pickups AS (
+      SELECT pickup_store_id AS store_id,COUNT(*) AS total FROM rental_order
+      WHERE start_date='${today}' AND status='APPROVED' GROUP BY pickup_store_id
+    ), due AS (
+      SELECT return_store_id AS store_id,COUNT(*) AS total FROM rental_order
+      WHERE end_date='${today}' AND status='RENTING' GROUP BY return_store_id
+    ), returned AS (
+      SELECT store_id,COUNT(*) AS total FROM handover WHERE kind='IN' GROUP BY store_id
+    ), cross_returns AS (
+      SELECT to_store_id AS store_id,COUNT(*) AS total FROM vehicle_transfer
+      WHERE order_id IS NOT NULL GROUP BY to_store_id
+    ), revenue AS (
+      SELECT o.return_store_id AS store_id,SUM(p.paid_amount) AS total
+      FROM settlement p JOIN rental_order o ON p.order_id=o.id GROUP BY o.return_store_id
+    )
+    SELECT s.id,s.name,s.city,COALESCE(f.total,0) AS fleet,COALESCE(f.renting,0) AS renting,
+      COALESCE(f.free,0) AS free,COALESCE(p.total,0) AS pickups,COALESCE(d.total,0) AS due,
+      COALESCE(r.total,0) AS returned,COALESCE(c.total,0) AS crossReturns,COALESCE(y.total,0) AS revenue
+    FROM store s LEFT JOIN fleet f ON f.store_id=s.id LEFT JOIN pickups p ON p.store_id=s.id
+      LEFT JOIN due d ON d.store_id=s.id LEFT JOIN returned r ON r.store_id=s.id
+      LEFT JOIN cross_returns c ON c.store_id=s.id LEFT JOIN revenue y ON y.store_id=s.id
+    ORDER BY revenue DESC,s.id`)
+  return new Map(rows.map(row => [Number(row.id), {
+    id: Number(row.id), name: row.name, city: row.city, fleet: Number(row.fleet),
+    renting: Number(row.renting), free: Number(row.free), pickups: Number(row.pickups),
+    due: Number(row.due), returned: Number(row.returned), crossReturns: Number(row.crossReturns),
+    revenue: Number(row.revenue)
+  }]))
+}
+
+function assertBranch(actual, expected) {
+  assert.ok(expected, `unexpected branch ${actual.id}`)
+  for (const key of ['fleet', 'renting', 'free', 'pickups', 'due', 'returned', 'crossReturns']) {
+    assert.equal(Number(actual[key]), expected[key], `branch ${actual.id} ${key}`)
+  }
+  assert.ok(Math.abs(Number(actual.revenue) - expected.revenue) < 0.01, `branch ${actual.id} revenue`)
+}
+
+function assertNetwork(data, expected, storeId) {
+  assert.ok(Array.isArray(data.branches))
+  if (storeId !== null) {
+    assert.equal(data.branches.length, 1, `store ${storeId} must see only itself`)
+    assert.equal(Number(data.branches[0].id), storeId)
+    assertBranch(data.branches[0], expected.get(storeId))
+  } else {
+    assert.equal(data.branches.length, 100, 'HQ must see 100 stores')
+    assert.equal(new Set(data.branches.map(row => Number(row.id))).size, 100)
+    for (const branch of data.branches) assertBranch(branch, expected.get(Number(branch.id)))
+  }
+}
+
+async function nfr37() {
+  const baseSnapshot = await assertSnapshot()
+  await ensureAccounts()
+  const storeTokens = await loginMany(Array.from({ length: 50 }, (_, i) => `perfstore${i}`), true)
+  const hqTokens = await loginMany(Array.from({ length: 50 }, (_, i) => `perfhq${i}`), true)
+  const storeClients = storeTokens.map((token, i) => ({ token, storeId: i + 1 }))
+  const hqClients = hqTokens.map(token => ({ token }))
+  const reports = []
+  for (const [kind, clients, storeIdFn] of [['branch', storeClients, client => client.storeId],
+    ['network', hqClients, () => null]]) {
+    for (let round = 1; round <= rounds; round++) {
+      const expected = await expectedNetwork(day(0))
+      const result = await loadRound(`nfr37-${kind}-${round}`, clients, kind, 2000, async client => ({
+        path: 'admin/network', token: client.token, method: 'GET', key: randomUUID(),
+        check: data => assertNetwork(data, expected, storeIdFn(client))
+      }))
+      assertRound(`NFR37 ${kind} round ${round}`, result)
+      reports.push({ name: `nfr37-${kind}-round${round}`, report: result.report })
+    }
+  }
+  const after = await snapshot()
+  save('nfr37-summary', { requirement: 'NFR37', concurrency: 50, duration: seconds, rounds, reports, before: baseSnapshot, after })
+  writeReport('nfr37-summary', 'NFR37 门店与总部经营统计独立压测（B 补齐）', reports, { before: baseSnapshot, after })
+}
+
+try {
+  if (operation === 'nfr29') await nfr29()
+  else if (operation === 'nfr37') await nfr37()
+  else if (operation === 'nfr39') await nfr39()
+} finally {
+  await pool.end()
+}
