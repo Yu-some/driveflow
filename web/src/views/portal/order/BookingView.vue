@@ -132,7 +132,7 @@ function currentBookingPath() {
 function openLicense() {
   const query: Record<string, string> = { return: currentBookingPath() }
   if (licenseNotice.value?.actionLabel === '更新认证') query.licenseUpdate = '1'
-  router.push({ path: '/portal/profile', query })
+  router.push({ path: '/portal/license', query })
 }
 async function loadLicense() {
   if (session.user?.role !== 'USER') {

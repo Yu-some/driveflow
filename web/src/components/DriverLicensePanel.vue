@@ -27,6 +27,7 @@ const licenseMessage = computed(() => {
 })
 
 async function load() {
+  error.value = ''
   try { license.value = await getDriverLicense() }
   catch (e) { error.value = licenseError(e) }
 }
@@ -82,7 +83,7 @@ onMounted(load)
     <p v-if="license?.latestSubmission?.status === 'REJECTED'" class="error">
       审核未通过：{{ license.latestSubmission.rejectReason }}
     </p>
-    <form v-if="license?.latestSubmission?.status !== 'PENDING_REVIEW' && (props.allowUpdate || !license?.eligibleNow)" class="license-form" @submit.prevent="submit">
+    <form v-if="license && license.status !== 'PENDING_REVIEW' && license.latestSubmission?.status !== 'PENDING_REVIEW' && (props.allowUpdate || !license?.eligibleNow)" class="license-form" @submit.prevent="submit">
       <div class="grid">
         <label>证件姓名<input v-model="form.verifiedName" maxlength="40" required placeholder="示例：测试驾驶员甲"></label>
         <label>虚构证件号<input v-model="form.idNumber" maxlength="32" required placeholder="TEST-ID-000001"></label>
@@ -98,6 +99,7 @@ onMounted(load)
       </div>
       <button class="go" :disabled="busy">{{ busy ? '正在提交…' : '提交模拟审核' }}</button>
     </form>
+    <button v-if="(!license && error) || license?.status === 'PENDING_REVIEW'" type="button" class="soft" @click="load">刷新认证状态</button>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <p v-if="success" class="success" role="status">{{ success }}</p>
   </section>
