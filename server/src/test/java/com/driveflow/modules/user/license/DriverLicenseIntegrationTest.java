@@ -271,6 +271,15 @@ class DriverLicenseIntegrationTest {
         assertEquals(201, first.getResponse().getStatus());
         long firstId = body(first).at("/data/id").asLong();
         assertEquals(200, review(hqToken, firstId, true, null, false).getResponse().getStatus());
+        String autoRequirement = DriverLicenseService.requiredClass("AUTO");
+        assertEquals("C2", autoRequirement);
+        assertEquals("C1", DriverLicenseService.requiredClass("MANUAL"));
+        Eligibility c2Auto = licenses.eligibility(Long.parseLong(driver.id()), today.plusYears(1), autoRequirement);
+        assertTrue(c2Auto.eligible());
+        assertEquals("C2", c2Auto.licenseClass());
+        assertFalse(c2Auto.depositFreeEligible());
+        assertEquals("LICENSE_CLASS_MISMATCH", licenses.eligibility(Long.parseLong(driver.id()),
+                today.plusYears(1), DriverLicenseService.requiredClass("MANUAL")).status());
 
         MvcResult duplicate = submit(otherToken, otherFront, otherBack, "TEST-ID-C2-0002", "TEST-DL-C2-0001",
                 "C1", today.plusYears(1));

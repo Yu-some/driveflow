@@ -33,7 +33,7 @@ import static org.springframework.http.HttpStatus.CONFLICT;
 import static org.springframework.http.HttpStatus.FORBIDDEN;
 
 /**
- * C1 模拟驾驶资格：用户上传虚构证件、总部人工审核，资格有效期与准驾车型由服务端判定。
+ * C1/C2 模拟驾驶资格：用户上传虚构证件、总部人工审核，资格有效期与准驾车型由服务端判定。
  * 不接交管或 OCR；A 在提交/交车前调用 eligibility/requireEligible，D 可读取模拟免押资格。
  */
 @Service
@@ -199,6 +199,11 @@ public class DriverLicenseService {
         if (!covers) return new Eligibility("LICENSE_CLASS_MISMATCH", false, false,
                 current.licenseClass(), current.validUntil());
         return new Eligibility("ELIGIBLE", true, current.depositFreeEligible(), current.licenseClass(), current.validUntil());
+    }
+
+    /** 自动挡小型车 C1/C2 均可驾驶，手动挡只允许 C1。未知挡位按车辆默认自动挡处理。 */
+    public static String requiredClass(String gearbox) {
+        return "MANUAL".equalsIgnoreCase(gearbox) ? "C1" : "C2";
     }
 
     public Eligibility requireEligible(long userId, LocalDate throughDate, String requiredClass) {

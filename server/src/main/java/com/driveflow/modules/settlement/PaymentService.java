@@ -270,7 +270,9 @@ public class PaymentService {
 
     /** 押金：车辆押金 2,000 元（符合模拟免押资格记免押、不冻结）；违章押金 500 元对所有订单冻结，不参与免押。 */
     private void freezeDeposit(Row row, long operatorId) {
-        if (licenses.eligibility(row.userId(), row.endDate(), "C1").depositFreeEligible()) {
+        String gearbox = db.sql("SELECT gearbox FROM vehicle WHERE id=?")
+                .param(row.vehicleId()).query(String.class).single();
+        if (licenses.eligibility(row.userId(), row.endDate(), DriverLicenseService.requiredClass(gearbox)).depositFreeEligible()) {
             record(row.id(), key(row.id(), "WAIVE:" + VEHICLE), "WAIVE", DEMO_DEPOSIT, false,
                     null, null, VEHICLE, null, operatorId);
         } else {

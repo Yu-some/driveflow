@@ -153,9 +153,14 @@ class OrderChangeIntegrationTest {
 
     private String reasonOf(ResponseStatusException e) { return e.getReason(); }
 
+    private String requiredClassForCar() {
+        String gearbox = db.queryForObject("SELECT gearbox FROM vehicle WHERE id=?", String.class, car);
+        return DriverLicenseService.requiredClass(gearbox);
+    }
+
     private void allowRenewal(LocalDate through) {
         doReturn(new Eligibility("ELIGIBLE", true, false, "C1", through))
-                .when(licenses).eligibility(Long.parseLong(driver.id()), through, "C1");
+                .when(licenses).eligibility(Long.parseLong(driver.id()), through, requiredClassForCar());
     }
 
     @Test
@@ -299,7 +304,7 @@ class OrderChangeIntegrationTest {
         assertFalse(changes.tasks(admin, Kind.MODIFY, Scope.PENDING, 1, 100).items().stream()
                 .anyMatch(task -> task.orderId().equals(Long.toString(id))));
         doReturn(new Eligibility("LICENSE_EXPIRED", false, false, "C1", day.minusDays(1)))
-                .when(licenses).eligibility(Long.parseLong(driver.id()), day, "C1");
+                .when(licenses).eligibility(Long.parseLong(driver.id()), day, requiredClassForCar());
         assertEquals("RENEWAL_LICENSE_REQUIRED", assertThrows(ResponseStatusException.class,
                 () -> changes.decide(admin, id, view.id(), UUID.randomUUID(), new OrderChanges.Review(Decision.APPROVE, null))).getReason());
         allowRenewal(day);

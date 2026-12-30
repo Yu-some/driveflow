@@ -69,3 +69,9 @@ B 的 PR #50 已合入 V12 优惠规则、`GET /promotions` 与 `PromotionPricin
 - 文档：同步更新接口清单、数据字典和需求验证矩阵 T20/T21 证据行。
 - 验证：`MultistoreAccessIntegrationTest` 新增 `pickupGuideIsOrderScopedAndOpensOnlyAfterPayment` 与 `serviceRequestPhotosStayAuthorizedAndReturnedOrdersRemainReadable`（含 after-rental-targets 选项），全类 **9 项通过**；空 `driveflow_test` 库全量 **154 项通过，0 失败 0 错误 0 跳过**，Flyway 共 18 个迁移应用到 v26；前端 `vue-tsc --noEmit`、`eslint src --max-warnings 0`、Vite production build 退出 0。未做浏览器人工验收。
 - 合并 main（`392a502`，含 D 的结算超付退款补齐）时解决 `web/src/api/order.ts` 错误文案冲突（保留取车指引与结算差额提示）；D 的合并曾把 C 的 V25 提醒迁移名回退为 V16，合并解决时恢复 `V25__order_reminders.sql`，未与 A 的 V18 冲突。合并后在空库应用 18 个迁移到 v26，全量 **155 项通过，0 失败 0 错误 0 跳过**；前端 typecheck、ESLint、Vite build 通过。
+
+## 准驾车型按车辆挡位校验（2026-12-30）
+
+- 现象：认证页可以选择 C2，但 C2 审核通过后仍可能被判定无资格。排查发现 `OrderService` 取车、`OrderChanges` 续租、`BookingPricing.applyDeposit` 模拟免押和 `PaymentService.freezeDeposit` 押金冻结全部把要求的准驾车型硬编码为 `"C1"`，与 `DriverLicenseService` 已支持 C2 的规则不一致。
+- 修复：`DriverLicenseService.requiredClass(gearbox)` 统一映射——手动挡 `MANUAL` 要求 C1，自动挡 `AUTO`（及未知挡位默认值）要求 C2（C1/C2 均可）；上述资格检查读取车辆当前 `gearbox`，免押报价与押金冻结同样按挡位判断。保留原三参数 `applyDeposit` 的 C1 兼容语义，新增带 gearbox 的重载供实际报价路径使用。前端 `LICENSE_REQUIRED` / `RENEWAL_LICENSE_REQUIRED` / `LICENSE_CLASS_MISMATCH` 文案补充准驾车型说明，认证面板提示 C2 可租自动挡、手动挡需 C1。
+- 验证：`DriverLicenseIntegrationTest` 补 C2 对自动挡合格/对手动挡不合格断言；`TimedSettlementIntegrationTest.licenseRequirementFollowsVehicleGearboxForQuotePaymentAndCheckout` 验证报价、首付押金冻结与交车按挡位传 C2/C1；`OrderChangeIntegrationTest` 续租桩改为按当前车辆挡位取所需车型。定向三类 **21 项通过**（12 + 7 + 2）；空 `driveflow_test` 库 Flyway 21 个迁移到 v29，全量 **161 项通过，0 失败 0 错误 0 跳过**；前端 `vue-tsc --noEmit`、`eslint src --max-warnings 0`、Vite production build 通过。未做浏览器人工验收。

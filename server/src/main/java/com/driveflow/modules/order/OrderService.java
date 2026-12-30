@@ -373,7 +373,9 @@ public class OrderService {
                 // T17/T18 新流程：时分单交车前必须驾驶资格有效、已付首款且车辆押金已冻结或免押。旧自然日单沿用原流程。
                 if (row.startAt() != null) {
                     var through = row.endAt().atZone(Availability.ZONE).toLocalDate();
-                    if (!licenses.eligibility(row.userId(), through, "C1").eligible()) {
+                    String gearbox = db.sql("SELECT gearbox FROM vehicle WHERE id=?")
+                            .param(row.vehicleId()).query(String.class).single();
+                    if (!licenses.eligibility(row.userId(), through, DriverLicenseService.requiredClass(gearbox)).eligible()) {
                         throw new ResponseStatusException(CONFLICT, "LICENSE_REQUIRED");
                     }
                     if (!payments.paidAndDeposited(row.id())) {

@@ -173,3 +173,7 @@ Codex 以 `main e5d19c2` 为基线接入分时日历、免押报价、支付与�
 用户给出评审截图，指出：订单级取车指引缺失（门店不能为某单填写具体车位并在付款后向本人开放）、自助还车表单缺停车位输入、工单缺照片上传和还车后未结工单回查入口、租后事项页面未接入工单/交接凭证选择。AI 从最新 main（`ba2ae69`）建 `feat/c-self-service-guide-workorder`，完成 V26 `order_pickup_guide`、`service_request_photo` 与 `SERVICE_REQUEST` 文件用途，`OrderPickupGuides` 读写接口，`/me/files` 用户私有上传与按订单/工单授权回读，服务工单 `photoIds` 校验和前端预览，`TripController`/`TripView` 的还车后只读回查，自助还车停车位输入，`after-rental-targets` 选项接口和租后事项表单下拉；同时修正原 USER 调 `/files` 上传自助交接照片的权限问题。验证：空库 Flyway 18 个迁移到 v26，全量 **154 项通过，0 失败/错误/跳过**；`MultistoreAccessIntegrationTest` 9 项通过；前端 typecheck、ESLint、Vite build 通过。未做浏览器人工验收。
 
 PR 冲突处理：main 在 PR #59/#60 后推进到 `392a502`，与 `web/src/api/order.ts` 的错误文案冲突。合并解决保留双方文案（C 的取车指引错误 + D 的结算差额错误）；同时发现 D 的合并把 C 的 `V25__order_reminders.sql` 回退重命名为 `V16__order_reminders.sql`，与迁移号段表不符，已在合并解决时恢复 V25。合并后空库 18 个迁移到 v26，全量 **155 项通过**，前端 typecheck、ESLint、Vite build 通过。
+
+## 2026-12-30 准驾车型 C2 修复
+
+用户问“为啥驾驶证认证只能 C1，不能 C2 吗”。排查确认认证接口和审核界面早已允许 C2，但 `OrderService`、`OrderChanges`、`BookingPricing`、`PaymentService` 四个调用点写死要求 `"C1"`，导致 C2 审核通过后交车/续租被拒、自动挡也无法享受模拟免押。新增 `DriverLicenseService.requiredClass(gearbox)`，按车辆挡位映射：手动挡 C1、自动挡 C2（C1/C2 均可），四个调用点全部改为读取当前车辆 gearbox；旧三参数 `applyDeposit` 保留 C1 兼容语义。补 C2 资格、报价/首付/交车挡位校验、续租桩测试，前端错误文案和认证提示同步。空库 21 个迁移到 v29，全量 **161 项通过**；定向三类 21 项通过；前端 typecheck、ESLint、Vite build 通过。
