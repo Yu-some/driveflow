@@ -2,10 +2,7 @@
 import { ref, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useSession } from '../../stores/session'
-import {
-  fleet, today, plus, slotMinutes, beijingMinutesNow, slotsForHours, categories, energies, gearboxes,
-  energyLabel, gearboxLabel, type Vehicle,
-} from '../../api/vehicle'
+import { fleet, today, plus, categories, energies, gearboxes, energyLabel, gearboxLabel, type Vehicle } from '../../api/vehicle'
 import { orderError } from '../../api/order'
 import { promotions, type PromotionCatalog } from '../../api/pricing'
 import { addFavorite, listFavorites, memberError, removeFavorite } from '../../api/member'
@@ -36,47 +33,9 @@ const start = ref(defaultStart)
 const end = ref(plus(defaultStart, 7))
 const startTime = ref('10:00')
 const endTime = ref('10:00')
+const slots = Array.from({ length: 48 }, (_, i) => String(Math.floor(i / 2)).padStart(2, '0') + ':' + (i % 2 ? '30' : '00'))
 const startAt = computed(() => `${start.value}T${startTime.value}:00+08:00`)
 const endAt = computed(() => `${end.value}T${endTime.value}:00+08:00`)
-const pickupStore = computed(() => stores.value.find(store => String(store.id) === pickup.value))
-const returnStore = computed(() => stores.value.find(store =>
-  String(store.id) === (destination.value || pickup.value)))
-const pickupSlots = computed(() => slotsForHours(pickupStore.value?.openHour, pickupStore.value?.closeHour))
-const returnSlots = computed(() => slotsForHours(returnStore.value?.openHour, returnStore.value?.closeHour))
-const minStartDate = computed(() => pickupSlots.value.some(slot => slotMinutes(slot) > beijingMinutesNow())
-  ? today() : plus(today(), 1))
-const maxEndDate = computed(() => plus(start.value, endTime.value > startTime.value ? 89 : 90))
-function normalizeRange() {
-  if (start.value < minStartDate.value) start.value = minStartDate.value
-  const startOptions = pickupSlots.value
-  if (startOptions.length && !startOptions.includes(startTime.value)) {
-    startTime.value = startOptions.includes('10:00') ? '10:00' : startOptions[0]
-  }
-  if (start.value === today()) {
-    const next = startOptions.find(slot => slotMinutes(slot) > beijingMinutesNow())
-    if (!next) {
-      start.value = plus(today(), 1)
-      if (startOptions.length) startTime.value = startOptions.includes('10:00') ? '10:00' : startOptions[0]
-    } else if (!startTime.value || slotMinutes(startTime.value) <= beijingMinutesNow()) {
-      startTime.value = next
-    }
-  }
-  const endOptions = returnSlots.value
-  if (endOptions.length && !endOptions.includes(endTime.value)) {
-    endTime.value = endOptions.includes('10:00') ? '10:00' : endOptions[0]
-  }
-  if (end.value < start.value) end.value = start.value
-  if (endAt.value <= startAt.value) {
-    const next = endOptions.find(slot => slotMinutes(slot) > slotMinutes(startTime.value))
-    if (next) {
-      endTime.value = next
-    } else if (endOptions.length) {
-      end.value = plus(start.value, 1)
-      endTime.value = endOptions[0]
-    }
-  }
-  if (end.value > maxEndDate.value) end.value = maxEndDate.value
-}
 const category = ref('')
 const brand = ref('')
 const model = ref('')
@@ -178,14 +137,11 @@ watch(() => route.fullPath, () => {
   saved.value = route.query.saved === '1'
   page.value = Math.max(1, Math.floor(Number(route.query.page) || 1))
 }, { immediate:true })
-watch([minStartDate, pickupSlots, start, startTime, end, endTime, returnSlots, destination, pickup], normalizeRange,
-  { immediate: true })
 async function loadFleet() {
   const revision = ++fleetRevision
   error.value = ''
   loading.value = !home.value
   if (home.value) return
-  normalizeRange()
   try {
     const base = {
       pickupStoreId: pickup.value, returnStoreId: destination.value || pickup.value,
@@ -211,7 +167,6 @@ async function loadFleet() {
 watch([...filters, page, home], loadFleet, { immediate: true })
 function open(id?: string) {
   if (!start.value || !end.value || loading.value) return
-  normalizeRange()
   if (endAt.value <= startAt.value) { error.value = '还车时刻必须晚于取车时刻。'; return }
   const query = { vehicleId:id, pickupStoreId:pickup.value, returnStoreId:destination.value || undefined,
     startAt:startAt.value, endAt:endAt.value, category:category.value || undefined }
@@ -253,14 +208,14 @@ watch(home, isHome => {
       </select></label>
       <label>取车日期与时刻（北京时间）
         <span class="date-time">
-          <input v-model="start" type="date" :min="minStartDate" required>
-          <select v-model="startTime" aria-label="取车时刻"><option v-for="s in pickupSlots" :key="s" :value="s">{{ s }}</option></select>
+          <input v-model="start" type="date" :min="today()" required>
+          <select v-model="startTime" aria-label="取车时刻"><option v-for="s in slots" :key="s" :value="s">{{ s }}</option></select>
         </span>
       </label>
       <label>还车日期与时刻（北京时间）
         <span class="date-time">
-          <input v-model="end" type="date" :min="start || minStartDate" :max="maxEndDate" required>
-          <select v-model="endTime" aria-label="还车时刻"><option v-for="s in returnSlots" :key="s" :value="s">{{ s }}</option></select>
+          <input v-model="end" type="date" :min="start || today()" required>
+          <select v-model="endTime" aria-label="还车时刻"><option v-for="s in slots" :key="s" :value="s">{{ s }}</option></select>
         </span>
       </label>
       <label>车型<select v-model="category"><option v-for="(c,i) in categories" :key="c" :value="i ? c : ''">{{ c }}</option></select></label>
