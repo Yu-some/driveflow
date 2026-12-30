@@ -50,8 +50,7 @@ public class SettlementService {
     @Transactional
     public Order settle(UserView actor, long id, UUID key, boolean simulateRefundFailure, boolean simulateReleaseFailure) {
         // 幂等重放前先复核当前还车店范围，不能把旧门店的完整结算结果回给已调离的账号。
-        var visible = orders.requireVisible(id, actor, true);
-        actor.requireStore(visible.returnStoreId());
+        orders.lockForHandover(id, actor);
         long actorId = Long.parseLong(actor.id());
         String route = "POST /admin/orders/" + id + "/settle";
         return retries.execute(actorId, route, key, Map.of(), Order.class, () -> {

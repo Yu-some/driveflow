@@ -252,7 +252,7 @@ public class OrderChanges {
 
     public ChangeView decide(UserView actor, long id, long changeId, UUID key, Review input) {
         requireAdmin(actor);
-        var visible = orders.requireVisible(id, actor, true);
+        var visible = orders.lock(id);
         actor.requireStore(visible.pickupStoreId());
         return retries.execute(Long.parseLong(actor.id()), "POST /admin/orders/" + id + "/changes/" + changeId + "/decision",
                 key, input, ChangeView.class, () -> {
@@ -340,7 +340,7 @@ public class OrderChanges {
     public ChangeView closeSwap(UserView actor, long id, long changeId, UUID key, SwapClosure input, boolean withdraw) {
         if (withdraw) {
             requireAdmin(actor);
-            var visible = orders.requireVisible(id, actor, true);
+            var visible = orders.lock(id);
             actor.requireStore(visible.pickupStoreId());
         } else {
             if (!"USER".equals(actor.role())) throw new ResponseStatusException(FORBIDDEN, "FORBIDDEN");

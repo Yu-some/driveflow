@@ -338,7 +338,7 @@ public class OrderService {
     public Order decide(long id, UserView actor, UUID key, Review review) {
         requireAdmin(actor);
         // 幂等重放不能再走 supplier 内的授权；门店调动后必须按当前门店范围拒绝旧结果。
-        var visible = requireVisible(id, actor, true);
+        var visible = store.find(id, false);
         actor.requireStore(visible.pickupStoreId());
         boolean approve = review.decision() == Decision.APPROVE;
         String reason = reason(review.reason(), !approve);

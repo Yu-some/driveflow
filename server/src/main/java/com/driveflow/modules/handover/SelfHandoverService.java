@@ -179,8 +179,7 @@ public class SelfHandoverService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public View decide(UserView actor, long orderId, long submissionId, UUID key, Review input) {
         requireAdmin(actor);
-        var visible = orders.requireVisible(orderId, actor, true);
-        actor.requireStore(visible.returnStoreId());
+        orders.lockForHandover(orderId, actor);
         return retries.execute(Long.parseLong(actor.id()),
                 "POST /admin/orders/" + orderId + "/self-returns/" + submissionId + "/decision", key, input, View.class, () -> {
                     Row row = orders.lockForHandover(orderId, actor);
