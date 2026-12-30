@@ -444,7 +444,7 @@ time{color:var(--muted);font:14px/1.45 Arial,sans-serif}
     padding: 14px;
   }
   .order-grid .overview {
-    grid-template-columns: 1fr auto;
+    grid-template-columns: minmax(0, 1fr) auto;
     padding: 13px 14px;
   }
   .order-grid .overview > .icon {
