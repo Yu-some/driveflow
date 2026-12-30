@@ -161,11 +161,18 @@ public class ServiceRequestService {
 
     public List<View> forOrder(UserView actor, long orderId) {
         boolean admin = "ADMIN".equals(actor.role());
-        orders.requireVisible(orderId, actor, admin);
-        String where = " WHERE order_id=?";
-        Long store = admin ? actor.storeId() : null;
-        if (store != null) where += " AND store_id=" + store;
-        return db.sql("SELECT id FROM service_request" + where + " ORDER BY id DESC").param(orderId)
+        if (!admin) {
+            orders.requireVisible(orderId, actor, false);
+        } else if (actor.storeId() == null) {
+            orders.requireVisible(orderId, actor, true);
+        }
+        // 工单归属按提交时的受理店（service_request.store_id）固定；后续订单改店不转移。
+        // 因此管理员授权必须看请求自身 store_id，不能先按订单当前取还店做 requireVisible。
+        if (admin && actor.storeId() != null) {
+            return db.sql("SELECT id FROM service_request WHERE order_id=? AND store_id=? ORDER BY id DESC")
+                    .params(orderId, actor.storeId()).query(Long.class).list().stream().map(this::view).toList();
+        }
+        return db.sql("SELECT id FROM service_request WHERE order_id=? ORDER BY id DESC").param(orderId)
                 .query(Long.class).list().stream().map(this::view).toList();
     }
 
@@ -195,6 +202,7 @@ public class ServiceRequestService {
         if (feedback.isEmpty() || feedback.length() > 500) throw new ResponseStatusException(BAD_REQUEST, "INVALID_FEEDBACK");
         long actorId = Long.parseLong(actor.id());
         return retries.execute(actorId, "POST /admin/service-requests/" + id + "/decision", key, input, View.class, () -> {
+            Row order = orders.lockForServiceRequest(request.orderId());
             RowData current = row(id, true);
             String next;
             if ("ACCEPT".equals(action)) {
@@ -204,16 +212,14 @@ public class ServiceRequestService {
                 if (!"ACCEPTED".equals(current.status())) throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
                 next = "CLOSED";
             }
-            OrderLock order = db.sql("SELECT user_id,status FROM rental_order WHERE id=? FOR UPDATE")
-                    .param(current.orderId()).query((rs, n) -> new OrderLock(rs.getLong(1),
-                            OrderStatus.valueOf(rs.getString(2)))).single();
             db.sql("UPDATE service_request SET status=? WHERE id=?").params(next, id).update();
             db.sql("INSERT INTO service_request_event(request_id,action,operator_id,feedback) VALUES (?,?,?,?)")
                     .params(id, action, actorId, feedback).update();
             long event = events.append(current.orderId(), "SERVICE_" + action, order.status().name(), order.status().name(),
                     actorId, actor.role(), feedback, payload(id, current.type(), next));
-            messages.write(order.userId(), event,
-                    "服务请求 #" + id + ("ACCEPT".equals(action) ? " 已受理：" : " 已办结：") + feedback);
+            String notice = "服务请求 #" + id + ("ACCEPT".equals(action) ? " 已受理：" : " 已办结：") + feedback;
+            if (notice.length() > 500) notice = notice.substring(0, 499) + "…";
+            messages.write(order.userId(), event, notice);
             return view(id);
         });
     }

@@ -163,7 +163,7 @@ function openOrder(id: string) {
     <template v-else>
       <p v-if="error" class="note warning" role="alert">{{ error }}</p>
       <div class="member-stats">
-        <article class="box stat"><span>积分余额</span><strong>{{ loading && !points ? '—' : points?.total ?? 0 }}</strong><small>按已结算订单实收入账</small></article>
+        <article class="box stat"><span>积分余额</span><strong>{{ loading && !points ? '—' : points?.total ?? 0 }}</strong><small>评价成功后按实收入账</small></article>
         <article class="box stat"><span>收藏车辆</span><strong>{{ loading && !orders.length && !favorites.length ? '—' : favorites.length }}</strong><small>登录后跨会话保留</small></article>
         <article class="box stat"><span>待评价订单</span><strong>{{ loading ? '—' : pendingOrders.length }}</strong><small>仅已结算本人订单</small></article>
         <article class="box stat"><span>已发表评价</span><strong>{{ loading ? '—' : reviews.length }}</strong><small>每笔订单一次</small></article>
@@ -178,7 +178,7 @@ function openOrder(id: string) {
           <div class="split">
             <div>
               <h3><DriveIcon name="coins" />积分明细</h3>
-              <p class="sub">已结算订单实收每满 1 元积 1 分（向下取整），每单只入账一次。重复结算事件不会重复发分。</p>
+              <p class="sub">已结算订单评价成功后，按订单实收每满 1 元积 1 分（向下取整），每单只入账一次。重复评价或结算回调不会重复发分。</p>
             </div>
             <strong class="total-points">{{ points?.total ?? 0 }}<small> 积分</small></strong>
           </div>
@@ -233,7 +233,7 @@ function openOrder(id: string) {
             <div class="split">
               <div>
                 <h3><DriveIcon name="tag" />订单评价</h3>
-                <p class="sub">仅本人已结算订单可以评价，每笔订单一次、1～5 星。评价成功后按订单实收整数元发放积分。</p>
+                <p class="sub">仅本人已结算订单可以评价，每笔订单一次、1～5 星。评价成功后按订单实收整数元发放积分；每单只入账一次。</p>
               </div>
               <button class="soft" @click="router.push('/portal/orders')">查看全部订单</button>
             </div>

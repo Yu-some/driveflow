@@ -79,8 +79,9 @@ public class PromotionPricing {
     }
 
     public Quote applyForOrder(Quote base, String packageCode, Collection<String> eligibleCouponCodes, String couponCode) {
-        Quote quote = apply(base, packageCode, eligibleCouponCodes, couponCode);
-        if (couponCode != null && quote.items().stream().noneMatch(item -> "COUPON_DISCOUNT".equals(item.code()))) {
+        String code = couponCode == null || couponCode.isBlank() ? null : couponCode.strip();
+        Quote quote = apply(base, packageCode, eligibleCouponCodes, code);
+        if (code != null && quote.items().stream().noneMatch(item -> "COUPON_DISCOUNT".equals(item.code()))) {
             throw new ResponseStatusException(CONFLICT, "COUPON_THRESHOLD");
         }
         return quote;

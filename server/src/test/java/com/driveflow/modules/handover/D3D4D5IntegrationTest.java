@@ -319,6 +319,10 @@ class D3D4D5IntegrationTest {
                 new OrderDocuments.Decision("ISSUE", null));
         assertEquals("ISSUED", issued.data().status());
         assertEquals(1, documents.invoices(driver, id).data().size());
+        var duplicateInvoice = assertThrows(ResponseStatusException.class,
+                () -> documents.applyInvoice(driver, id,
+                        new OrderDocuments.InvoiceInput("重复申请", "TAX-DEMO-002")));
+        assertEquals("INVOICE_ALREADY_REQUESTED", duplicateInvoice.getReason());
 
         // D5 租后事项：登记车损（带交接凭证与照片证据），用户可见，门店确认模拟扣款。
         Long inHandover = db.queryForObject("SELECT id FROM handover WHERE order_id=? AND kind='IN'", Long.class, id);

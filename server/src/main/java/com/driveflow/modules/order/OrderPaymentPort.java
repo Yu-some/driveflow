@@ -44,9 +44,13 @@ public class OrderPaymentPort {
     /** 交车条件：首付及违章押金已到账，车辆押金已冻结或已免押。 */
     public boolean paidAndDeposited(long orderId) {
         if (!available()) return false;
-        return exists("""
+        boolean zeroPayable = db.sql("""
+                SELECT COALESCE(rent_amount + relocation_fee + COALESCE(overdue_amount,0),0)=0
+                  FROM rental_order WHERE id=?
+                """).param(orderId).query(Boolean.class).single();
+        return (zeroPayable || exists("""
                 SELECT 1 FROM payment_entry WHERE order_id=? AND kind='PAY' AND status='SUCCESS' LIMIT 1
-                """, orderId) && exists("""
+                """, orderId)) && exists("""
                 SELECT 1 FROM payment_entry WHERE order_id=? AND deposit_type=? AND kind IN ('FREEZE','WAIVE')
                   AND status='SUCCESS' LIMIT 1
                 """, orderId, VEHICLE) && exists("""

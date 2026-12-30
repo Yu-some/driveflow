@@ -7,6 +7,8 @@ import com.driveflow.modules.order.OrderData.*;
 import com.driveflow.modules.pricing.BookingPricing;
 import com.driveflow.modules.trace.OrderEvents;
 import com.driveflow.modules.user.entity.Account.UserView;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -17,8 +19,13 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.*;
 import java.util.*;
+import java.util.HexFormat;
 
 import static org.springframework.http.HttpStatus.*;
 
@@ -34,9 +41,11 @@ public class ReturnAppointments {
     private final OrderNotifications messages;
     private final IdempotencyService retries;
     private final Availability availability;
+    private final ObjectMapper json;
 
     public ReturnAppointments(JdbcClient db, OrderService orders, OrderStore store, BookingPricing pricing,
-                              OrderEvents events, OrderNotifications messages, IdempotencyService retries, Availability availability) {
+                              OrderEvents events, OrderNotifications messages, IdempotencyService retries,
+                              Availability availability, ObjectMapper json) {
         this.db = db;
         this.orders = orders;
         this.store = store;
@@ -45,6 +54,7 @@ public class ReturnAppointments {
         this.messages = messages;
         this.retries = retries;
         this.availability = availability;
+        this.json = json;
     }
 
     public record Request(@Positive long storeId, @NotNull LocalDate date, @Min(0) @Max(23) int hour,
@@ -247,11 +257,14 @@ public class ReturnAppointments {
                 orders.requireNoPendingReturn(id);
                 if (!allowed(row, item.appointmentDate(), item.startHour()))
                     throw new ResponseStatusException(CONFLICT, "EXTEND_FIRST");
+                BigDecimal requestedFee = new BigDecimal(item.fee());
+                BigDecimal currentFee = charge(row, item.storeId());
+                if (currentFee.compareTo(requestedFee) != 0)
+                    throw new ResponseStatusException(CONFLICT, "FEE_CHANGED");
                 db.sql("UPDATE return_appointment SET status='CANCELLED',reason='改约已通过' WHERE active_order=? AND status='APPROVED'")
                         .param(id).update();
                 checkRoute(row, item.storeId());
-                db.sql("UPDATE rental_order SET return_store_id=?,relocation_fee=? WHERE id=?")
-                        .params(item.storeId(), item.fee(), id).update();
+                applyReturnChange(row, item.storeId(), requestedFee);
             }
             String result = approve ? "APPROVED" : "REJECTED";
             db.sql("UPDATE return_appointment SET status=?,reason=?,reviewer_id=? WHERE id=?")
@@ -262,5 +275,41 @@ public class ReturnAppointments {
                             item.abnormal(), item.note(), item.fee(), result, reason));
             return new IdempotencyService.Result(String.valueOf(appointmentId), result);
         }));
+    }
+
+    /** 改店生效时同步当前报价快照与版本，避免合同/明细仍读旧异地费和旧返回门店。 */
+    private void applyReturnChange(Row row, long targetStore, BigDecimal fee) {
+        if (row.returnStoreId() == targetStore && row.relocationFee().compareTo(fee) == 0) return;
+        BookingPricing.Quote old;
+        try {
+            old = json.readValue(row.quoteSnapshot(), BookingPricing.Quote.class);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("订单报价快照无效", e);
+        }
+        String feeText = fee.setScale(2, RoundingMode.HALF_UP).toPlainString();
+        List<BookingPricing.Item> items = new ArrayList<>(old.items() == null ? List.of() : old.items());
+        items.removeIf(line -> "RELOCATION".equals(line.code()));
+        if (fee.signum() > 0) items.add(new BookingPricing.Item("RELOCATION", "异地还车费", "1", feeText, feeText));
+        String total = row.rentAmount().add(fee).setScale(2, RoundingMode.HALF_UP).toPlainString();
+        String fingerprint;
+        try {
+            fingerprint = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(
+                    (old.quoteFingerprint() + "|RETURN:" + targetStore + ":" + feeText)
+                            .getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+        BookingPricing.Quote updated = new BookingPricing.Quote(old.ruleVersion(), fingerprint,
+                old.dailyAmounts(), old.subtotal(), old.discount(), total, old.dailyPrice(), old.minDays(),
+                old.rate(), old.pickupStoreId(), targetStore, feeText, items, total, old.deposit(),
+                old.protectionPlanId(), old.protectionPlan(), old.protectionTerms(), old.packageTerms());
+        try {
+            db.sql("""
+                    UPDATE rental_order SET return_store_id=?,relocation_fee=?,quote_snapshot=?,
+                        order_version=order_version+1 WHERE id=?
+                    """).params(targetStore, fee, json.writeValueAsString(updated), row.id()).update();
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("无法保存改店报价快照", e);
+        }
     }
 }
