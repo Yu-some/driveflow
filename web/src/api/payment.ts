@@ -48,5 +48,7 @@ export function pay(orderId: string, kind: 'INITIAL' | 'BALANCE', orderVersion: 
 }
 
 export function retry(orderId: string, entryId: number) {
-  return request<Ledger>('/admin/orders/' + orderId + '/ledger/' + entryId + '/retry', { method: 'POST' })
+  return request<Ledger>('/admin/orders/' + orderId + '/ledger/' + entryId + '/retry', {
+    method: 'POST', headers: { 'Idempotency-Key': crypto.randomUUID() },
+  })
 }

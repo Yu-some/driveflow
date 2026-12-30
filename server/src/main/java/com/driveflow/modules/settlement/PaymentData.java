@@ -1,5 +1,7 @@
 package com.driveflow.modules.settlement;
 
+import com.driveflow.common.IdempotencyService;
+
 import java.time.Instant;
 import java.util.List;
 
@@ -20,7 +22,9 @@ public final class PaymentData {
     public record Ledger(String orderId, String orderNo, String status, int orderVersion, String billNo,
                          String payable, String netPaid, String due, String refundable,
                          String depositStatus, String depositAmount, List<Deposit> deposits,
-                         List<Entry> entries, Instant asOf) {}
+                         List<Entry> entries, Instant asOf) implements IdempotencyService.Resource {
+        @Override public String resourceId() { return orderId; }
+    }
 
     /** 付款入参：INITIAL 首付租金与押金，BALANCE 归还后补款；simulateFailure 用于演练失败分支。 */
     public record Pay(String kind, Boolean simulateFailure, String billNo, Integer orderVersion) {

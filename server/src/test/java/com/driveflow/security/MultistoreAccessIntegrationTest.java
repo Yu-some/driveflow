@@ -856,4 +856,26 @@ class MultistoreAccessIntegrationTest {
         assertEquals(photo, tripData.at("/serviceRequests/0/photoIds/0").asLong());
         assertEquals(404, getWith("/api/v1/orders/" + id + "/trip", otherToken).getResponse().getStatus());
     }
+
+    @Test
+    void branchCanReadStoreScopedSelfReturnsAndAfterRentalCases() throws Exception {
+        String pickupToken = token(pickup), hqToken = token(headquarters);
+        assertEquals(200, getWith("/api/v1/admin/self-returns?status=PENDING_REVIEW", pickupToken)
+                .getResponse().getStatus());
+        assertEquals(200, getWith("/api/v1/admin/after-rental-cases", pickupToken).getResponse().getStatus());
+        assertEquals(200, getWith("/api/v1/admin/self-returns?status=PENDING_REVIEW", hqToken)
+                .getResponse().getStatus());
+    }
+
+    @Test
+    void branchAndHeadquartersCannotInitiateCustomerPayment() throws Exception {
+        long id = book(PICKUP_STORE, RETURN_STORE);
+        String body = "{\"kind\":\"INITIAL\",\"orderVersion\":1,\"simulateFailure\":false}";
+        assertEquals(403, postJson("/api/v1/orders/" + id + "/payments", token(pickup), body, false)
+                .getResponse().getStatus());
+        assertEquals(403, postJson("/api/v1/orders/" + id + "/payments", token(receiver), body, false)
+                .getResponse().getStatus());
+        assertEquals(403, postJson("/api/v1/orders/" + id + "/payments", token(headquarters), body, false)
+                .getResponse().getStatus());
+    }
 }

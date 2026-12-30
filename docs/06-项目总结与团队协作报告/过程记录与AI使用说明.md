@@ -185,3 +185,22 @@ PR 冲突处理：main 在 PR #59/#60 后推进到 `392a502`，与 `web/src/api/
 ## 2026-12-30 P0：新自然日订单驾驶资格校验补齐
 
 用户给出 P0 卡片“新自然日订单可能跳过驾驶证检查”。排查确认：`OrderService.fulfill` 只在 `startAt != null` 时校验驾驶资格；前端仍提供自然日租，所以新自然日单可创建并在交车时绕过。处理：V27 给 `rental_order` 增加 `license_check_exempt`，迁移只把历史 `start_at IS NULL` 旧单标 TRUE，新单默认 FALSE；交车时除该历史标记外全部统一按准驾车型与有效期校验，时分单付款前置条件不变。新增自然日+时分同用户均被拒、恢复资格后可交车、历史标记旧单查询/列表/交车/还车仍可用等集成测试。空库 22 个迁移到 v29，全量 **163 项通过**；定向四类 **73 项通过**。
+
+## 2026-12-30 业务逻辑扫描后的修复
+
+对最新 main 只读扫描后，逐项修复并补回归断言：
+
+- 门店权限：`SecurityConfig` 的 BRANCH 白名单补 `/admin/self-returns`、`/admin/after-rental-cases`；门店自助复核恢复可用，门店角色隐藏仅总部可用的自助能力开关。
+- 资金权限/一致性：`PaymentService.pay` 只允许 USER 本人；退款/解押重试按阶段限定门店（归还后仅还车店，取消/过期取车店，其余状态取还店/总部）并接入幂等键；已成功流水重试返回当前账目；补结算/测试幂等 header。
+- 照片授权：`FileStorageService.download` 增加待复核 `self_handover.photo_ids` 的约定还车店读取授权。
+- 历史结算：`PaymentService.hasEntries` 只统计 PAY/SUPPLEMENT/REFUND 租金收银流水，CASE_PAY 不再使 legacy_cashier 旧单进入 BALANCE_UNPAID。
+- 并发：工单办结先经 `OrderService.lockForServiceRequest` 锁车辆→订单，再锁 `service_request`，与结算锁序一致，避免 ABBA 死锁。
+- 服务工单：`forOrder` 对管理员按 `service_request.store_id` 逐条授权（支持改店后的原受理店）；长反馈通知截断至 500 字以内，业务流水保留全文。
+- 发票：申请时锁订单，同一订单已有 PENDING/ISSUED 发票时返回 `INVOICE_ALREADY_REQUESTED`；开具决定同样在订单锁内。
+- 还车预约：审批时重算当前异地费，变化返回 `FEE_CHANGED`；改店生效同步更新报价快照（门店、异地费、分项、总额、指纹）并递增 order_version。
+- 零元首付：100% 抵扣时不再写 amount=0 的 payment_entry，仍冻结押金；`paidAndDeposited` 对零应付订单按押金流水判断。
+- 续租：新增 6 参 `routeRenewal` 使用成交快照日价，车辆调价或换车后续租新增段不再按现价。
+- 低优先：`couponCode` 空串按未选券处理；历史自然日免付款旧单可读取车指引；会员中心/数据字典统一为“评价成功后按实收发放积分”（未改积分触发点）。
+- 本分支合并前 main 已有 PR #76 修复 future `validFrom` 与 MODIFY 延长资格校验，本分支不重复修改。
+
+验证：空 `driveflow_test` 库 23 个迁移到 v30；全量 **173 项通过，0 失败/错误/跳过**（含新增门店可读自助复核/租后列表、管理员不可代付、重复发票断言）。前端 `vue-tsc --noEmit`、ESLint、Vite build 通过。

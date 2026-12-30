@@ -1,5 +1,6 @@
 package com.driveflow.modules.settlement;
 
+import com.driveflow.common.IdempotencyService;
 import com.driveflow.modules.message.OrderNotifications;
 import com.driveflow.modules.order.OrderData.Row;
 import com.driveflow.modules.order.OrderService;
@@ -25,9 +26,13 @@ import java.sql.Timestamp;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
 import static org.springframework.http.HttpStatus.BAD_REQUEST;
 import static org.springframework.http.HttpStatus.CONFLICT;
+import static org.springframework.http.HttpStatus.FORBIDDEN;
+import static org.springframework.http.HttpStatus.NOT_FOUND;
 
 /**
  * T18 模拟收银台：租金预付与押金分开记账，付款成功与押金冻结一并生效；归还后按差额补款或退款，
@@ -51,9 +56,11 @@ public class PaymentService {
     private final Clock clock;
     private final OrderEvents events;
     private final OrderNotifications messages;
+    private final IdempotencyService retries;
 
     public PaymentService(OrderService orders, DriverLicenseService licenses, JdbcClient db,
-                          ObjectMapper json, Clock clock, OrderEvents events, OrderNotifications messages) {
+                          ObjectMapper json, Clock clock, OrderEvents events, OrderNotifications messages,
+                          IdempotencyService retries) {
         this.orders = orders;
         this.licenses = licenses;
         this.db = db;
@@ -61,6 +68,7 @@ public class PaymentService {
         this.clock = clock;
         this.events = events;
         this.messages = messages;
+        this.retries = retries;
     }
 
     /** 收银台视图：本人、当前有权履约的门店或总部可读。 */
@@ -72,6 +80,9 @@ public class PaymentService {
     /** 首付或补款。失败只留一条待处理流水，取车截止前可再次提交。 */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Ledger pay(UserView actor, long id, Pay input) {
+        if (actor == null || !"USER".equals(actor.role())) {
+            throw new ResponseStatusException(FORBIDDEN, "FORBIDDEN");
+        }
         Row row = orders.lockForPayment(id, actor);
         long operator = Long.parseLong(actor.id());
         boolean fail = Boolean.TRUE.equals(input.simulateFailure());
@@ -89,8 +100,12 @@ public class PaymentService {
                 if (netPaid(id).compareTo(BigDecimal.ZERO) > 0)
                     throw new ResponseStatusException(CONFLICT, "ALREADY_PAID");
                 BigDecimal amount = initialAmount(row);
-                record(id, key(id, "INITIAL:" + row.orderVersion() + ":" + amount), "PAY", amount, fail, null, null, null,
-                        fail ? "模拟支付失败" : null, operator);
+                // 100% 抵扣时应付为 0，不产生金额为 0 的 payment_entry（表约束 amount>0）；
+                // 押金仍按规则冻结，paidAndDeposited 依据零应付+押金流水放行。
+                if (amount.signum() > 0) {
+                    record(id, key(id, "INITIAL:" + row.orderVersion() + ":" + amount), "PAY", amount, fail,
+                            null, null, null, fail ? "模拟支付失败" : null, operator);
+                }
                 if (!fail) {
                     freezeDeposit(row, operator);
                     notifyChange(row.id(), row.userId(), row.status().name(), operator, actor.role(),
@@ -129,27 +144,49 @@ public class PaymentService {
     /** 只重试已有的退款或解冻流水，成功后不新增记录。 */
     @Transactional
     public Ledger retry(UserView actor, long id, long entryId) {
+        return retry(actor, id, entryId, UUID.randomUUID());
+    }
+
+    /** 带幂等键的退款/解押重试；同一键重放返回原结果，成功流水再重试也返回当前账目。 */
+    @Transactional
+    public Ledger retry(UserView actor, long id, long entryId, UUID key) {
         orders.requireVisible(id, actor, true);
         Row row = orders.lockForPayment(id, actor);
-        var entry = db.sql("SELECT kind,amount FROM payment_entry WHERE id=? AND order_id=?")
-                .params(entryId, id).query((rs, n) -> new Object[]{rs.getString("kind"), rs.getBigDecimal("amount")})
-                .optional()
-                .orElseThrow(() -> new ResponseStatusException(BAD_REQUEST, "INVALID_ENTRY"));
-        String kind = (String) entry[0];
-        BigDecimal amount = (BigDecimal) entry[1];
-        if (!"REFUND".equals(kind) && !"RELEASE".equals(kind))
-            throw new ResponseStatusException(BAD_REQUEST, "NOT_RETRYABLE");
-        int updated = db.sql("""
-                UPDATE payment_entry SET status='SUCCESS',failure_reason=NULL,succeeded_at=NOW(3)
-                 WHERE id=? AND order_id=? AND status='FAILED'
-                """).params(entryId, id).update();
-        if (updated == 0) throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
+        if (actor.storeId() != null) {
+            if (row.status() == OrderStatus.RETURNED || row.status() == OrderStatus.SETTLED) {
+                if (actor.storeId() != row.returnStoreId())
+                    throw new ResponseStatusException(NOT_FOUND, "ORDER_NOT_FOUND");
+            } else if (row.status() == OrderStatus.CANCELLED || row.status() == OrderStatus.EXPIRED) {
+                if (actor.storeId() != row.pickupStoreId())
+                    throw new ResponseStatusException(NOT_FOUND, "ORDER_NOT_FOUND");
+            }
+        }
         long actorId = Long.parseLong(actor.id());
-        if ("REFUND".equals(kind)) notifyChange(id, row.userId(), row.status().name(), actorId, actor.role(),
-                "REFUND_SUCCESS", "订单 " + row.orderNo() + " 退款 ¥" + money(amount) + " 重试成功，已按模拟渠道退回。");
-        else notifyChange(id, row.userId(), row.status().name(), actorId, actor.role(), "DEPOSIT_RELEASED",
-                "订单 " + row.orderNo() + " 押金解冻 ¥" + money(amount) + " 重试成功。");
-        return aggregate(row);
+        return retries.execute(actorId, "POST /admin/orders/" + id + "/ledger/" + entryId + "/retry", key,
+                Map.of("entryId", entryId), Ledger.class, () -> {
+                    var entry = db.sql("SELECT kind,amount,status FROM payment_entry WHERE id=? AND order_id=?")
+                            .params(entryId, id).query((rs, n) -> new Object[]{rs.getString("kind"),
+                                    rs.getBigDecimal("amount"), rs.getString("status")})
+                            .optional().orElseThrow(() -> new ResponseStatusException(BAD_REQUEST, "INVALID_ENTRY"));
+                    String kind = (String) entry[0];
+                    BigDecimal amount = (BigDecimal) entry[1];
+                    if (!"REFUND".equals(kind) && !"RELEASE".equals(kind))
+                        throw new ResponseStatusException(BAD_REQUEST, "NOT_RETRYABLE");
+                    if ("SUCCESS".equals(entry[2])) return aggregate(row);
+                    if (!"FAILED".equals(entry[2]))
+                        throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
+                    int updated = db.sql("""
+                            UPDATE payment_entry SET status='SUCCESS',failure_reason=NULL,succeeded_at=NOW(3)
+                             WHERE id=? AND order_id=? AND status='FAILED'
+                            """).params(entryId, id).update();
+                    if (updated == 0) throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
+                    if ("REFUND".equals(kind)) notifyChange(id, row.userId(), row.status().name(), actorId, actor.role(),
+                            "REFUND_SUCCESS", "订单 " + row.orderNo() + " 退款 ¥" + money(amount)
+                                    + " 重试成功，已按模拟渠道退回。");
+                    else notifyChange(id, row.userId(), row.status().name(), actorId, actor.role(), "DEPOSIT_RELEASED",
+                            "订单 " + row.orderNo() + " 押金解冻 ¥" + money(amount) + " 重试成功。");
+                    return aggregate(row);
+                });
     }
 
     /**
@@ -226,9 +263,9 @@ public class PaymentService {
         releaseDeposit(row.id(), operatorId, simulateFailure);
     }
 
-    /** 是否走过收银台；旧单没有任何流水时仍按原口径直接结算。 */
+    /** 是否走过租金收银台；CASE_PAY、押金分录等租后/押金流水不改变历史房租结算口径。 */
     boolean hasEntries(long orderId) {
-        return db.sql("SELECT 1 FROM payment_entry WHERE order_id=? LIMIT 1")
+        return db.sql("SELECT 1 FROM payment_entry WHERE order_id=? AND kind IN ('PAY','SUPPLEMENT','REFUND') LIMIT 1")
                 .param(orderId).query(Long.class).optional().isPresent();
     }
 

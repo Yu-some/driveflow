@@ -114,9 +114,10 @@ public class OrderService {
     }
 
     private Quote withPromotions(Quote base, String packageCode, String couponCode, Long userId) {
-        if (couponCode != null && userId == null) throw new ResponseStatusException(FORBIDDEN, "COUPON_NOT_ELIGIBLE");
+        String code = couponCode == null || couponCode.isBlank() ? null : couponCode.strip();
+        if (code != null && userId == null) throw new ResponseStatusException(FORBIDDEN, "COUPON_NOT_ELIGIBLE");
         return promotions.applyForOrder(base, packageCode,
-                couponCode == null ? List.of() : coupons.eligibleCouponCodes(userId), couponCode);
+                code == null ? List.of() : coupons.eligibleCouponCodes(userId), code);
     }
 
     public Order book(UserView actor, UUID key, Booking input) {
@@ -148,7 +149,8 @@ public class OrderService {
             }
             var priced = price(vehicle, input.startDate(), input.endDate(), input.startAt(), input.endAt(),
                     input.pickupStoreId(), input.returnStoreId(), input.protectionPlanId(), userId);
-            String couponCode = input.couponCode();
+            String couponCode = input.couponCode() == null || input.couponCode().isBlank()
+                    ? null : input.couponCode().strip();
             promotions.lockPackage(input.packageCode());
             Quote quote = withPromotions(priced.quote(), input.packageCode(), couponCode, userId);
             if (!quote.quoteFingerprint().equals(input.quoteFingerprint())) {
@@ -409,6 +411,12 @@ public class OrderService {
         var row = lock(id);
         actor.requireStore(row.status() == APPROVED ? row.pickupStoreId() : row.returnStoreId());
         return row;
+    }
+
+    /** 工单等关联记录先锁车辆/订单，再锁子记录，统一并发加锁顺序。 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Row lockForServiceRequest(long id) {
+        return lock(id);
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
