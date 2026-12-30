@@ -142,7 +142,7 @@ const nextAction = computed(() => {
   switch (o.status) {
     case 'PENDING': return '预约已提交，等待门店管理员审批。'
     case 'APPROVED': return o.startAt
-      ? `请于 ${dateTime(o.startAt)} 到${name(o.pickupStoreId)}办理取车手续，未取车保留至约定取车后 2 小时或约定归还时刻（取较早者）。`
+      ? `约定取车时间为 ${dateTime(o.startAt)}，可在取车前后各 2 小时内到${name(o.pickupStoreId)}办理出车；未取车保留至约定取车后 2 小时或约定归还时刻（取较早者）。`
       : `请于 ${o.startDate} 到${name(o.pickupStoreId)}办理取车手续。`
     case 'RENTING': return o.endAt
       ? `请于 ${dateTime(o.endAt)} 到${name(o.returnStoreId)}办理还车手续。`
