@@ -159,7 +159,7 @@ public class BookingPricing {
         var version = latest(true);
         Plan plan = planVersionId == null ? null : plan(planVersionId);
         Quote quote = calculate(vehicle, start, end, rate(version), plan, current, target, amount);
-        return new Priced(version.id(), applyDeposit(quote, userId, end, gearbox(vehicle.id())));
+        return new Priced(version.id(), applyDeposit(quote, userId, start, end, gearbox(vehicle.id())));
     }
 
     /**
@@ -189,7 +189,7 @@ public class BookingPricing {
         var version = latest(true);
         Plan plan = planVersionId == null ? null : plan(planVersionId);
         Quote quote = calculateAt(vehicle, start, end, rate(version), plan, from, to, amount);
-        return new Priced(version.id(), applyDeposit(quote, userId,
+        return new Priced(version.id(), applyDeposit(quote, userId, start.atZoneSameInstant(BEIJING).toLocalDate(),
                 end.atZoneSameInstant(BEIJING).toLocalDate(), gearbox(vehicle.id())));
     }
 
@@ -323,7 +323,8 @@ public class BookingPricing {
         Plan plan = planVersionId != null ? plan(planVersionId)
                 : original.protectionPlanId() == null ? null : plan(original.protectionPlanId());
         Quote next = calculateSegment(vehicle, start, end, rate(version), plan, from, to, relocation, true, "RENT");
-        next = applyDeposit(next, userId, end.atZoneSameInstant(BEIJING).toLocalDate(), gearbox(vehicle.id()));
+        next = applyDeposit(next, userId, start.atZoneSameInstant(BEIJING).toLocalDate(),
+                end.atZoneSameInstant(BEIJING).toLocalDate(), gearbox(vehicle.id()));
         return result("MODIFY", String.valueOf(version.versionNo()), original, next, new BigDecimal(next.payable()),
                 new BigDecimal(next.payable()).subtract(new BigDecimal(original.payable())), next.items());
     }
@@ -631,9 +632,13 @@ public class BookingPricing {
     }
 
     public Quote applyDeposit(Quote quote, Long userId, LocalDate throughDate, String gearbox) {
+        return applyDeposit(quote, userId, LocalDate.now(clock.withZone(BEIJING)), throughDate, gearbox);
+    }
+
+    public Quote applyDeposit(Quote quote, Long userId, LocalDate fromDate, LocalDate throughDate, String gearbox) {
         boolean vehicleWaived = false;
         if (userId != null) {
-            vehicleWaived = licenses.eligibility(userId, throughDate, DriverLicenseService.requiredClass(gearbox))
+            vehicleWaived = licenses.eligibility(userId, fromDate, throughDate, DriverLicenseService.requiredClass(gearbox))
                     .depositFreeEligible();
         }
         return withDeposit(quote, vehicleWaived);

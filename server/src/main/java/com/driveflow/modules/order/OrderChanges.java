@@ -407,6 +407,17 @@ public class OrderChanges {
 
     // ---------- 报价与校验 ----------
 
+    /** 按目标租期、实际车辆挡位重新校验驾驶资格，开始日和归还日均含。 */
+    private void requireLicense(Row row, Instant from, Instant through, long vehicleId, String reason) {
+        LocalDate start = from.atZone(ZONE).toLocalDate();
+        LocalDate end = through.atZone(ZONE).toLocalDate();
+        String gearbox = db.sql("SELECT gearbox FROM vehicle WHERE id=?")
+                .param(vehicleId).query(String.class).single();
+        if (!licenses.eligibility(row.userId(), start, end, DriverLicenseService.requiredClass(gearbox)).eligible()) {
+            throw new ResponseStatusException(CONFLICT, reason);
+        }
+    }
+
     private Proposal proposal(Row row, Kind kind, Target t) {
         if (row.startAt() == null) throw new ResponseStatusException(BAD_REQUEST, "ONLY_TIMED_ORDER");
         Instant now = availability.now();
@@ -427,6 +438,7 @@ public class OrderChanges {
         availability.validateTime(t.startAt(), t.endAt());
         availability.validateBusinessHours(row.pickupStoreId(), t.startAt());
         availability.validateBusinessHours(dest, t.endAt());
+        requireLicense(row, t.startAt().toInstant(), t.endAt().toInstant(), row.vehicleId(), "LICENSE_REQUIRED");
         Quote old = readQuote(row);
         Long planId = t.planVersionId() != null ? t.planVersionId() : old.protectionPlanId();
         var vehicle = pricing.lockVehicle(row.vehicleId());
@@ -464,12 +476,7 @@ public class OrderChanges {
         OffsetDateTime origStart = OffsetDateTime.ofInstant(row.startAt(), ZONE);
         availability.validateSpan(origStart, t.endAt());
         availability.validateBusinessHours(row.returnStoreId(), t.endAt());
-        LocalDate through = t.endAt().atZoneSameInstant(ZONE).toLocalDate();
-        String gearbox = db.sql("SELECT gearbox FROM vehicle WHERE id=?")
-                .param(row.vehicleId()).query(String.class).single();
-        if (!licenses.eligibility(row.userId(), through, DriverLicenseService.requiredClass(gearbox)).eligible()) {
-            throw new ResponseStatusException(CONFLICT, "RENEWAL_LICENSE_REQUIRED");
-        }
+        requireLicense(row, row.startAt(), t.endAt().toInstant(), row.vehicleId(), "RENEWAL_LICENSE_REQUIRED");
         Quote old = withCurrentReturn(row, readQuote(row));
         var vehicle = pricing.lockVehicle(row.vehicleId());
         Priced priced = pricing.routeRenewal(vehicle, row.pricingId(), old.protectionPlanId(),
@@ -508,6 +515,7 @@ public class OrderChanges {
         if (!"LISTED".equals(nv.status()) || pricing.location(nv.id()) != row.pickupStoreId()) {
             throw new ResponseStatusException(CONFLICT, "VEHICLE_UNAVAILABLE");
         }
+        requireLicense(row, row.startAt(), row.endAt(), nv.id(), "LICENSE_REQUIRED");
         Quote old = readQuote(row);
         if (nv.dailyPrice().compareTo(new BigDecimal(old.dailyPrice())) < 0) {
             throw new ResponseStatusException(BAD_REQUEST, "VEHICLE_DOWNGRADE");

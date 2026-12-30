@@ -100,6 +100,9 @@ class OrderChangeIntegrationTest {
         day = ZonedDateTime.now(ZONE).toLocalDate().plusDays(2);
         startAt = at(day, 10, 0);
         endAt = at(day, 15, 0);
+        org.mockito.Mockito.doReturn(new Eligibility("ELIGIBLE", true, false, "C1", day.plusYears(1)))
+                .when(licenses).eligibility(org.mockito.ArgumentMatchers.anyLong(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString());
     }
 
     private OffsetDateTime at(LocalDate date, int hour, int minute) {
@@ -162,7 +165,8 @@ class OrderChangeIntegrationTest {
 
     private void allowRenewal(LocalDate through) {
         doReturn(new Eligibility("ELIGIBLE", true, false, "C1", through))
-                .when(licenses).eligibility(Long.parseLong(driver.id()), through, requiredClassForCar());
+                .when(licenses).eligibility(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.eq(through), org.mockito.ArgumentMatchers.eq(requiredClassForCar()));
     }
 
     @Test
@@ -286,6 +290,9 @@ class OrderChangeIntegrationTest {
                 .when(licenses).eligibility(Long.parseLong(driver.id()), day, requiredClassForCar());
         var newEnd = at(day, 17, 30);
         var target = new Target(null, newEnd, null, null, null);
+        doReturn(new Eligibility("LICENSE_REQUIRED", false, false, null, null))
+                .when(licenses).eligibility(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.eq(day), org.mockito.ArgumentMatchers.eq(requiredClassForCar()));
         assertEquals("RENEWAL_LICENSE_REQUIRED", assertThrows(ResponseStatusException.class,
                 () -> changes.quote(driver, id, new QuoteInput(Kind.EXTEND, target))).getReason());
         allowRenewal(day);
@@ -308,7 +315,8 @@ class OrderChangeIntegrationTest {
         assertFalse(changes.tasks(admin, Kind.MODIFY, Scope.PENDING, 1, 100).items().stream()
                 .anyMatch(task -> task.orderId().equals(Long.toString(id))));
         doReturn(new Eligibility("LICENSE_EXPIRED", false, false, "C1", day.minusDays(1)))
-                .when(licenses).eligibility(Long.parseLong(driver.id()), day, requiredClassForCar());
+                .when(licenses).eligibility(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.eq(day), org.mockito.ArgumentMatchers.eq(requiredClassForCar()));
         assertEquals("RENEWAL_LICENSE_REQUIRED", assertThrows(ResponseStatusException.class,
                 () -> changes.decide(admin, id, view.id(), UUID.randomUUID(), new OrderChanges.Review(Decision.APPROVE, null))).getReason());
         allowRenewal(day);
@@ -412,6 +420,9 @@ class OrderChangeIntegrationTest {
                 () -> changes.confirmSwap(other, id, view.id(), UUID.randomUUID()));
         assertEquals(404, wrong.getStatusCode().value());
         db.update("UPDATE vehicle SET gearbox='MANUAL' WHERE id=?", spare);
+        doReturn(new Eligibility("LICENSE_CLASS_MISMATCH", false, false, "C2", day.plusYears(1)))
+                .when(licenses).eligibility(org.mockito.ArgumentMatchers.anyLong(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq("C1"));
         assertEquals("LICENSE_REQUIRED", reasonOf(assertThrows(ResponseStatusException.class,
                 () -> changes.confirmSwap(driver, id, view.id(), UUID.randomUUID()))));
         assertEquals(carId, orders.detail(id, driver, false).vehicleId());
@@ -438,6 +449,31 @@ class OrderChangeIntegrationTest {
     }
 
     @Test
+    void changeAndSwapRecheckLicenseForTargetPeriodAndReplacementGearbox() {
+        long id = Long.parseLong(bookTimed(driver, startAt, endAt).id());
+        approve(id);
+        var later = at(day.plusDays(1), 10, 0);
+        var laterEnd = at(day.plusDays(1), 15, 0);
+        doReturn(new Eligibility("LICENSE_NOT_YET_VALID", false, false, "C2", day.plusYears(1)))
+                .when(licenses).eligibility(Long.parseLong(driver.id()), later.toLocalDate(),
+                        laterEnd.toLocalDate(), requiredClassForCar());
+        var change = assertThrows(ResponseStatusException.class, () -> changes.quote(driver, id,
+                new QuoteInput(Kind.MODIFY, new Target(later, laterEnd, 1L, null, null))));
+        assertEquals("LICENSE_REQUIRED", change.getReason());
+
+        long spare = vehicle(tag + "M", "S8", "300");
+        spareId = spare;
+        db.update("UPDATE vehicle SET gearbox='MANUAL' WHERE id=?", spare);
+        doReturn(new Eligibility("LICENSE_CLASS_MISMATCH", false, false, "C2", day.plusYears(1)))
+                .when(licenses).eligibility(org.mockito.ArgumentMatchers.eq(Long.parseLong(driver.id())),
+                        org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq("C1"));
+        var swap = assertThrows(ResponseStatusException.class, () -> changes.proposeSwap(admin, id,
+                UUID.randomUUID(), new SwapInput(spare, "原车故障", null)));
+        assertEquals("LICENSE_REQUIRED", swap.getReason());
+    }
+
+    @Test
     void timedCheckoutRequiresValidDrivingLicense() {
         long id = Long.parseLong(bookTimed(driver, startAt, endAt).id());
         approve(id);
@@ -445,6 +481,9 @@ class OrderChangeIntegrationTest {
         db.update("UPDATE rental_order SET start_at=?,end_at=?,start_date=?,end_date=? WHERE id=?",
                 java.sql.Timestamp.from(now.minusSeconds(1800)), java.sql.Timestamp.from(now.plusSeconds(7200)),
                 java.time.LocalDate.now(ZONE), java.time.LocalDate.now(ZONE), id);
+        doReturn(new Eligibility("LICENSE_REQUIRED", false, false, null, null))
+                .when(licenses).eligibility(org.mockito.ArgumentMatchers.anyLong(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString());
         var blocked = assertThrows(ResponseStatusException.class, () -> tx.executeWithoutResult(s -> orders.fulfill(id, admin, RENTING, null, Map.of())));
         assertEquals(409, blocked.getStatusCode().value());
         assertEquals("LICENSE_REQUIRED", reasonOf(blocked));

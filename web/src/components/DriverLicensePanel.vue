@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import {
   getDriverLicense, licenseError, submitDriverLicense, uploadLicenseDocument,
   type DriverLicense,
 } from '../api/license'
+import { today } from '../api/vehicle'
 
 const license = ref<DriverLicense>()
 const busy = ref(false)
@@ -14,6 +15,15 @@ const backName = ref('')
 let frontFile: File | undefined
 let backFile: File | undefined
 const form = reactive({ verifiedName: '', idNumber: '', licenseNo: '', licenseClass: 'C1', validFrom: '', validUntil: '' })
+const licenseMessage = computed(() => {
+  if (!license.value?.license) return ''
+  if (!license.value.eligibleNow) {
+    return license.value.license.validUntil < today()
+      ? '驾驶证已过期，请重新提交。'
+      : '驾驶证尚未生效，生效日期需不晚于取车日。'
+  }
+  return ''
+})
 
 async function load() {
   try { license.value = await getDriverLicense() }
@@ -62,11 +72,12 @@ onMounted(load)
     </div>
     <p class="note">课程演示仅接受虚构“测试样证”图片和虚构号码，不接交管、OCR 或真实身份认证。请勿上传真实证件。</p>
     <template v-if="license?.license">
-      <p><b>{{ license.license.verifiedName }}</b>　{{ license.license.licenseClass }}　有效期至 {{ license.license.validUntil }}</p>
+      <p><b>{{ license.license.verifiedName }}</b>　{{ license.license.licenseClass }}　有效期 {{ license.license.validFrom }} 至 {{ license.license.validUntil }}</p>
       <p class="sub">证件号 {{ license.license.idNumberMasked }}　驾驶证号 {{ license.license.licenseNoMasked }}
         <span v-if="license.depositFreeEligible">　<span class="pill active">模拟免押资格</span></span></p>
-      <p v-if="!license.eligibleNow" class="error">当前认证已过期，请重新提交。</p>
+      <p v-if="licenseMessage" class="error">{{ licenseMessage }}</p>
     </template>
+    <p v-if="license?.status === 'PENDING_REVIEW'" class="sub" role="status">认证资料已提交，等待总部审核。</p>
     <p v-if="license?.latestSubmission?.status === 'REJECTED'" class="error">
       审核未通过：{{ license.latestSubmission.rejectReason }}
     </p>

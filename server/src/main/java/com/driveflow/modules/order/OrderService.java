@@ -126,6 +126,16 @@ public class OrderService {
             var vehicle = pricing.lockVehicle(Long.parseLong(input.vehicleId()));
             requireOneForm(input.startDate(), input.endDate(), input.startAt(), input.endAt());
             boolean timed = input.startAt() != null;
+            // UC02：提交预约前即校验本人驾驶资格，有效期覆盖新单全租期，准驾车型按车辆挡位判定。
+            LocalDate licenseFrom = timed
+                    ? input.startAt().atZoneSameInstant(Availability.ZONE).toLocalDate()
+                    : input.startDate();
+            LocalDate licenseThrough = timed
+                    ? input.endAt().atZoneSameInstant(Availability.ZONE).toLocalDate()
+                    : input.endDate();
+            String gearbox = db.sql("SELECT gearbox FROM vehicle WHERE id=?")
+                    .param(vehicle.id()).query(String.class).single();
+            licenses.requireEligible(userId, licenseFrom, licenseThrough, DriverLicenseService.requiredClass(gearbox));
             long current = pricing.location(vehicle.id());
             Long destination = input.returnStoreId() == null ? (timed ? current : null) : input.returnStoreId();
             if (timed) {
@@ -440,11 +450,15 @@ public class OrderService {
                                 "SELECT license_check_exempt FROM rental_order WHERE id=?")
                         .param(row.id()).query(Boolean.class).single();
                 if (!legacyNaturalDay) {
-                    var through = row.endAt() != null
+                    // 重新核对完整租期（含生效日与到期日）；时分单还要满足已付首款及押金条件。
+                    LocalDate licenseFrom = row.startAt() != null
+                            ? row.startAt().atZone(Availability.ZONE).toLocalDate() : row.startDate();
+                    LocalDate licenseThrough = row.endAt() != null
                             ? row.endAt().atZone(Availability.ZONE).toLocalDate() : row.endDate();
                     String gearbox = db.sql("SELECT gearbox FROM vehicle WHERE id=?")
                             .param(row.vehicleId()).query(String.class).single();
-                    if (!licenses.eligibility(row.userId(), through, DriverLicenseService.requiredClass(gearbox)).eligible()) {
+                    if (!licenses.eligibility(row.userId(), licenseFrom, licenseThrough,
+                            DriverLicenseService.requiredClass(gearbox)).eligible()) {
                         throw new ResponseStatusException(CONFLICT, "LICENSE_REQUIRED");
                     }
                 }

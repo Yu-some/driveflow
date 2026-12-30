@@ -117,7 +117,7 @@ class TimedSettlementIntegrationTest {
         endAt = day.atTime(15, 0).atZone(ZONE).toOffsetDateTime();
         // 驾驶资格：模拟已通过 C1 认证、不享受免押（车辆押金 2000 + 违章押金 500 均冻结）。
         doReturn(new DriverLicenseData.Eligibility("ELIGIBLE", true, false, "C1", day.plusYears(1)))
-                .when(licenses).eligibility(anyLong(), any(), anyString());
+                .when(licenses).eligibility(anyLong(), any(), any(), anyString());
     }
 
     @AfterEach
@@ -176,12 +176,12 @@ class TimedSettlementIntegrationTest {
         long driverId = Long.parseLong(driver.id());
         clearInvocations(licenses);
         var autoQuote = orders.quote(new Dates(carId, startAt, endAt), driverId);
-        verify(licenses, atLeastOnce()).eligibility(anyLong(), any(), eq("C2"));
+        verify(licenses, atLeastOnce()).eligibility(anyLong(), any(), any(), eq("C2"));
 
         db.update("UPDATE vehicle SET gearbox='MANUAL' WHERE id=?", car);
         clearInvocations(licenses);
         orders.quote(new Dates(carId, startAt, endAt), driverId);
-        verify(licenses, atLeastOnce()).eligibility(anyLong(), any(), eq("C1"));
+        verify(licenses, atLeastOnce()).eligibility(anyLong(), any(), any(), eq("C1"));
         db.update("UPDATE vehicle SET gearbox='AUTO' WHERE id=?", car);
 
         long id = Long.parseLong(orders.book(driver, UUID.randomUUID(),
@@ -191,17 +191,16 @@ class TimedSettlementIntegrationTest {
         makePickupWindowNow(id);
         clearInvocations(licenses);
         payments.pay(driver, id, new Pay("INITIAL", false));
-        verify(licenses, atLeastOnce()).eligibility(anyLong(), any(), eq("C2"));
+        verify(licenses, atLeastOnce()).eligibility(anyLong(), any(), any(), eq("C2"));
         clearInvocations(licenses);
         handovers.checkout(admin, id, UUID.randomUUID(), new HandoverInput(100, "正常", List.of()));
-        verify(licenses, atLeastOnce()).eligibility(anyLong(), any(), eq("C2"));
+        verify(licenses, atLeastOnce()).eligibility(anyLong(), any(), any(), eq("C2"));
     }
 
     @Test
     void newNaturalDayAndTimedOrdersBothEnforceLicenseAtCheckout() {
         long driverId = Long.parseLong(driver.id());
-        // 走真实 DriverLicenseService：该测试账号没有审核通过的驾驶证。
-        org.mockito.Mockito.doCallRealMethod().when(licenses).eligibility(anyLong(), any(), anyString());
+        // 提交预约时也校验驾驶资格：预约阶段沿用 setup 的合格桩构造新单，交车前再切回真实服务。
 
         LocalDate today = ZonedDateTime.now(ZONE).toLocalDate();
         var naturalQuote = orders.quote(new Dates(carId, today, today.plusDays(1)), driverId);
@@ -211,20 +210,22 @@ class TimedSettlementIntegrationTest {
                 new com.driveflow.modules.order.OrderData.Review(Decision.APPROVE, null));
         assertEquals(Boolean.FALSE, db.queryForObject(
                 "SELECT license_check_exempt FROM rental_order WHERE id=?", Boolean.class, naturalId));
-        var deniedNatural = assertThrows(ResponseStatusException.class,
-                () -> handovers.checkout(admin, naturalId, UUID.randomUUID(),
-                        new HandoverInput(100, "正常", List.of())));
-        assertEquals("LICENSE_REQUIRED", deniedNatural.getReason());
-        assertEquals(APPROVED, orders.detail(naturalId, driver, false).status());
 
         OffsetDateTime timedStart = day.plusDays(5).atTime(10, 0).atZone(ZONE).toOffsetDateTime();
         OffsetDateTime timedEnd = day.plusDays(5).atTime(15, 0).atZone(ZONE).toOffsetDateTime();
         // 分时预约先通过资格校验，再模拟取车前资格失效。
         doReturn(new DriverLicenseData.Eligibility("ELIGIBLE", true, false, "C1", today.plusYears(1)))
-                .when(licenses).eligibility(anyLong(), any(), anyString());
+                .when(licenses).eligibility(anyLong(), any(), any(), anyString());
         long timedId = approvedTimedOrder(timedStart, timedEnd);
-        org.mockito.Mockito.doCallRealMethod().when(licenses).eligibility(anyLong(), any(), anyString());
+        org.mockito.Mockito.doCallRealMethod().when(licenses).eligibility(anyLong(), any(), any(), anyString());
         makePickupWindowNow(timedId);
+        // 走真实 DriverLicenseService：该测试账号没有审核通过的驾驶证。
+        org.mockito.Mockito.doCallRealMethod().when(licenses).eligibility(anyLong(), any(), any(), anyString());
+        var deniedNatural = assertThrows(ResponseStatusException.class,
+                () -> handovers.checkout(admin, naturalId, UUID.randomUUID(),
+                        new HandoverInput(100, "正常", List.of())));
+        assertEquals("LICENSE_REQUIRED", deniedNatural.getReason());
+        assertEquals(APPROVED, orders.detail(naturalId, driver, false).status());
         var deniedTimed = assertThrows(ResponseStatusException.class,
                 () -> handovers.checkout(admin, timedId, UUID.randomUUID(),
                         new HandoverInput(100, "正常", List.of())));
@@ -232,7 +233,7 @@ class TimedSettlementIntegrationTest {
         assertEquals(APPROVED, orders.detail(timedId, driver, false).status());
 
         doReturn(new DriverLicenseData.Eligibility("ELIGIBLE", true, false, "C1", today.plusYears(1)))
-                .when(licenses).eligibility(anyLong(), any(), anyString());
+                .when(licenses).eligibility(anyLong(), any(), any(), anyString());
         assertEquals("PAYMENT_REQUIRED", assertThrows(ResponseStatusException.class,
                 () -> handovers.checkout(admin, naturalId, UUID.randomUUID(),
                         new HandoverInput(100, "正常", List.of()))).getReason());
@@ -246,8 +247,8 @@ class TimedSettlementIntegrationTest {
 
     @Test
     void migratedNaturalDayOrderRemainsQueryableAndCheckoutAllowedWithoutLicense() {
-        org.mockito.Mockito.doCallRealMethod().when(licenses).eligibility(anyLong(), any(), anyString());
         LocalDate today = ZonedDateTime.now(ZONE).toLocalDate();
+        // 新单提交预约时已校验驾驶资格：预约阶段沿用 setup 的合格桩构造夹具。
         var quote = orders.quote(new Dates(carId, today, today.plusDays(1)), Long.valueOf(driver.id()));
         long id = Long.parseLong(orders.book(driver, UUID.randomUUID(),
                 new Booking(carId, today, today.plusDays(1), quote.quoteFingerprint())).id());
@@ -255,6 +256,8 @@ class TimedSettlementIntegrationTest {
                 new com.driveflow.modules.order.OrderData.Review(Decision.APPROVE, null));
         // 模拟 V27 迁移已给迁移前的历史自然日单打上兼容标记。
         db.update("UPDATE rental_order SET license_check_exempt=TRUE,legacy_cashier=TRUE WHERE id=?", id);
+        // 交车前切回真实资格：该测试账号没有审核通过的驾驶证，但历史豁免单仍可交车。
+        org.mockito.Mockito.doCallRealMethod().when(licenses).eligibility(anyLong(), any(), any(), anyString());
         assertEquals(APPROVED, orders.detail(id, driver, false).status());
         assertTrue(orders.list(driver, false, null, null, 1, 100).items().stream()
                 .anyMatch(order -> order.id().equals(String.valueOf(id))));
@@ -376,7 +379,7 @@ class TimedSettlementIntegrationTest {
     @Test
     void depositWaiverMatchesTheOrderChangeAndCashier() {
         doReturn(new DriverLicenseData.Eligibility("ELIGIBLE", true, true, "C1", day.plusYears(1)))
-                .when(licenses).eligibility(anyLong(), any(), anyString());
+                .when(licenses).eligibility(anyLong(), any(), any(), anyString());
         long id = approvedTimedOrder(startAt, endAt);
         assertEquals("500.00", orders.detail(id, driver, false).quote().deposit());
         var target = new Target(startAt, endAt.plusMinutes(30), 1L, null, null);
@@ -675,7 +678,7 @@ class TimedSettlementIntegrationTest {
     @Test
     void unauthenticatedDriverCannotReserveTimedVehicle() {
         doReturn(new DriverLicenseData.Eligibility("LICENSE_REQUIRED", false, false, null, null))
-                .when(licenses).eligibility(anyLong(), any(), anyString());
+                .when(licenses).eligibility(anyLong(), any(), any(), anyString());
         var quote = orders.quote(new Dates(carId, startAt, endAt), Long.valueOf(driver.id()));
         assertEquals("LICENSE_REQUIRED", assertThrows(ResponseStatusException.class, () ->
                 orders.book(driver, UUID.randomUUID(), new Booking(carId, startAt, endAt, quote.quoteFingerprint(), 1L, 1L, null))).getReason());

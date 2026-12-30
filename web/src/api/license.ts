@@ -81,6 +81,7 @@ export function licenseError(error: unknown) {
   if (!(error instanceof ApiError)) return '操作失败，请稍后重试。'
   const messages: Record<string, string> = {
     LICENSE_EXPIRED: '驾驶证已过期，请检查有效期后重新提交。',
+    LICENSE_NOT_YET_VALID: '驾驶证尚未生效，生效日期需不晚于取车日。',
     LICENSE_ALREADY_BOUND: '该驾驶证已绑定其他账号。',
     INVALID_LICENSE_CLASS: '当前仅支持 C1、C2 小型汽车驾驶证。',
     LICENSE_CLASS_MISMATCH: '准驾车型不符：手动挡车辆仅支持 C1，自动挡车辆支持 C1/C2。',

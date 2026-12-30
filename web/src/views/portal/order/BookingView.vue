@@ -7,6 +7,7 @@ import { orderError, orderWriter, quote, type Page, type Quote } from '../../../
 import { bookingOffers, promotions, type Plan, type RentalPackage } from '../../../api/pricing'
 import { today, plus, vehicle, calendar, timedCalendar, type Vehicle, type Day } from '../../../api/vehicle'
 import { listMyCoupons, memberError, vehicleReviews, type MemberReview, type UserCoupon } from '../../../api/member'
+import { getDriverLicense, licenseError as licenseErrorText, type DriverLicense } from '../../../api/license'
 import QuoteDetails from '../../../components/QuoteDetails.vue'
 import CarPhoto from '../../../components/CarPhoto.vue'
 import DriveIcon from '../../../components/DriveIcon.vue'
@@ -47,6 +48,9 @@ const couponError = ref('')
 const price = ref<Quote>()
 const busy = ref(false)
 const error = ref('')
+const licenseData = ref<DriverLicense>()
+const licenseLoading = ref(true)
+const licenseLoadError = ref('')
 const write = orderWriter()
 const reviewPage = ref(1)
 const reviewData = ref<Page<MemberReview>>()
@@ -61,6 +65,43 @@ const fullDays = computed(() => Math.max(0, Math.floor((mode.value === 'TIME'
   : Date.parse(end.value) - Date.parse(start.value)) / 86400000)))
 const selectedPackage = computed(() => packages.value.find(item => item.code === packageCode.value))
 const packageIneligible = computed(() => !!selectedPackage.value && fullDays.value < selectedPackage.value.minDays)
+const licenseStatusText: Record<string, string> = {
+  MISSING: '未提交', PENDING_REVIEW: '审核中', REJECTED: '已驳回', EXPIRED: '已过期', VERIFIED: '已认证',
+}
+const licenseNotice = computed(() => {
+  if (session.user?.role !== 'USER') return null
+  if (licenseLoading.value) {
+    return { tone: '', status: '检查中', title: '正在检查驾驶资格…', detail: '', action: '', actionLabel: '' }
+  }
+  if (licenseLoadError.value || !licenseData.value) {
+    return { tone: 'warn', status: '加载失败', title: '驾驶资格状态暂时无法加载', detail: licenseLoadError.value || '请重试，或先到个人资料页查看认证状态。', action: 'retry', actionLabel: '重试' }
+  }
+  const data = licenseData.value
+  const status = licenseStatusText[data.status] || data.status
+  const base = { tone: 'warn', status, action: 'certify', actionLabel: '去认证' }
+  if (data.status === 'PENDING_REVIEW') {
+    return { ...base, title: '驾驶资格正在审核中', detail: '资料已提交，等待总部审核；审核通过后才能提交预约。', actionLabel: '查看审核状态' }
+  }
+  if (data.status === 'REJECTED' || (!data.license && data.latestSubmission?.status === 'REJECTED')) {
+    const reason = data.latestSubmission?.rejectReason
+    return { ...base, status: '已驳回', title: '驾驶资格审核未通过', detail: reason ? `驳回原因：${reason}。请修改资料后重新提交认证。` : '请修改资料后重新提交认证。', actionLabel: '重新提交认证' }
+  }
+  const licensed = data.license
+  if (!licensed) {
+    return { ...base, status: data.status === 'EXPIRED' ? '已过期' : '未提交', title: data.status === 'EXPIRED' ? '驾驶证已过期' : '尚未完成驾驶资格认证', detail: data.status === 'EXPIRED' ? '请重新提交资料并等待审核。' : '请先提交驾驶证资料并通过审核，再预约车辆。', actionLabel: data.status === 'EXPIRED' ? '重新认证' : '去认证' }
+  }
+  if (licensed.validUntil < end.value) {
+    const expired = licensed.validUntil < today()
+    return { ...base, status: expired ? '已过期' : status, title: expired ? '驾驶证已过期' : '驾驶资格不能覆盖本次租期', detail: `驾驶证有效期至 ${licensed.validUntil}，本次租期需至 ${end.value}；请更新认证或调整还车日期。`, actionLabel: '更新认证' }
+  }
+  if (licensed.validFrom > start.value) {
+    return { ...base, status, title: '驾驶证尚未生效', detail: `驾驶证生效日为 ${licensed.validFrom}，晚于本次取车日 ${start.value}；请调整行程或更新认证。`, actionLabel: '更新认证' }
+  }
+  if (car.value?.gearbox === 'MANUAL' && licensed.licenseClass === 'C2') {
+    return { ...base, title: '准驾车型不符', detail: '所选车辆为手动挡，需要 C1 驾驶证；当前为 C2，请更换自动挡车辆或更新认证。', actionLabel: '更新认证' }
+  }
+  return { tone: 'ok', status: '已认证', title: '驾驶资格已认证', detail: `${licensed.licenseClass} 驾驶证有效期 ${licensed.validFrom} 至 ${licensed.validUntil}，覆盖本次租期。`, action: 'certify', actionLabel: '查看认证' }
+})
 function payload() {
   const selection = { ...trip, vehicleId: id, couponCode: couponCode.value || undefined,
     protectionPlanId: protectionPlanId.value, packageCode: packageCode.value || undefined }
@@ -74,6 +115,39 @@ function back() {
   const filters = { ...route.query }
   for (const key of ['vehicleId', 'startAt', 'endAt', 'startDate', 'endDate']) delete filters[key]
   router.push({ path:'/portal/vehicles', query:{...filters,...trip,...dates} })
+}
+function currentBookingPath() {
+  const query: Record<string, string> = { vehicleId: id }
+  if (trip.pickupStoreId !== undefined) query.pickupStoreId = String(trip.pickupStoreId)
+  if (trip.returnStoreId !== undefined) query.returnStoreId = String(trip.returnStoreId)
+  if (mode.value === 'TIME') {
+    query.startAt = startAt.value
+    query.endAt = endAt.value
+  } else {
+    query.startDate = start.value
+    query.endDate = end.value
+  }
+  return router.resolve({ path: route.path, query }).fullPath
+}
+function openLicense() {
+  router.push({ path: '/portal/profile', query: { return: currentBookingPath() } })
+}
+async function loadLicense() {
+  if (session.user?.role !== 'USER') {
+    licenseData.value = undefined
+    licenseLoading.value = false
+    licenseLoadError.value = ''
+    return
+  }
+  licenseLoading.value = true
+  licenseLoadError.value = ''
+  try {
+    licenseData.value = await getDriverLicense()
+  } catch (e) {
+    licenseLoadError.value = licenseErrorText(e)
+  } finally {
+    licenseLoading.value = false
+  }
 }
 watch([start, end, startTime, endTime, mode], () => {
   price.value = undefined
@@ -96,6 +170,7 @@ watch(() => session.user?.id, async (userId, _, cleanup) => {
     if (current) couponError.value = memberError(e)
   }
 }, { immediate: true })
+watch(() => session.user?.id, () => { void loadLicense() }, { immediate: true })
 async function refresh() {
   if (busy.value || optionsLoading.value || packageIneligible.value) return
   busy.value = true
@@ -151,6 +226,9 @@ async function submit() {
     if (e instanceof ApiError && e.code === 'PRICE_CHANGED') price.value = e.data as Quote
     error.value = orderError(e)
     if (e instanceof ApiError && e.code.startsWith('COUPON_')) price.value = undefined
+    if (e instanceof ApiError && (e.code.startsWith('LICENSE_') || e.code === 'RENEWAL_LICENSE_REQUIRED')) {
+      await loadLicense()
+    }
     if (e instanceof ApiError && e.code === 'VEHICLE_UNAVAILABLE') {
       price.value = undefined
       if (mode.value === 'TIME') timeAvailable.value = false
@@ -189,6 +267,17 @@ async function submit() {
         <div class="tabs">
           <button type="button" :class="{on: mode === 'DAY'}" :disabled="busy" @click="mode = 'DAY'">自然日租</button>
           <button type="button" :class="{on: mode === 'TIME'}" :disabled="busy" @click="mode = 'TIME'">分时预约</button>
+        </div>
+        <div v-if="session.user?.role === 'USER' && licenseNotice" class="license-gate" :class="licenseNotice.tone" role="status" aria-live="polite">
+          <div class="split">
+            <strong>{{ licenseNotice.title }}</strong>
+            <span class="pill">{{ licenseNotice.status }}</span>
+          </div>
+          <p v-if="licenseNotice.detail" class="sub">{{ licenseNotice.detail }}</p>
+          <div class="row">
+            <button v-if="licenseNotice.action === 'retry'" type="button" class="soft" :disabled="busy" @click="loadLicense">重试</button>
+            <button v-else type="button" class="soft" :disabled="busy" @click="openLicense">{{ licenseNotice.actionLabel }}</button>
+          </div>
         </div>
         <div v-if="mode === 'TIME'" class="cols">
           <label>取车时刻（北京时间）
@@ -290,5 +379,13 @@ async function submit() {
 .stars b { margin-left:6px; font-size:14px; }
 .content { margin:8px 0 4px; white-space:pre-wrap; overflow-wrap:anywhere; }
 .review-pager { margin-top:12px; }
+.license-gate { border:1px solid var(--line); border-radius:10px; padding:12px 14px; margin:12px 0; background:#f7faff; }
+.license-gate.warn { border-color:#f0c27a; background:#fff8ed; }
+.license-gate.ok { border-color:#b6e3ca; background:#f2fbf6; }
+.license-gate .row { margin-top:8px; }
+.license-gate .pill { background:#eef3fa; color:#435573; }
+.license-gate.ok .pill { background:#e5f8ef; color:#0b7949; }
+.license-gate.warn .pill { background:#fff0ee; color:#b93c2a; }
+.license-gate .sub { margin:6px 0 0; }
 @media(max-width:760px) { .review-list { grid-template-columns:1fr; } }
 </style>

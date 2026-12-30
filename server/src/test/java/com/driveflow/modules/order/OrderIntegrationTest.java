@@ -89,11 +89,16 @@ class OrderIntegrationTest {
         var dates = new Dates(String.valueOf(car), start, start.plusDays(7));
         var quote = orders.quote(dates);
         assertEquals("1998.00", quote.total());
+        doReturn(new com.driveflow.modules.user.license.DriverLicenseData.Eligibility(
+                "ELIGIBLE", true, false, "C1", LocalDate.now().plusYears(1)))
+                .when(licenses).eligibility(org.mockito.ArgumentMatchers.anyLong(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString());
         booking = new Booking(dates.vehicleId(), start, dates.endDate(), quote.quoteFingerprint());
         doReturn(new com.driveflow.modules.user.license.DriverLicenseData.Eligibility(
                 "ELIGIBLE", true, false, "C1", booking.endDate().plusYears(1)))
                 .when(licenses).eligibility(org.mockito.ArgumentMatchers.anyLong(),
-                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString());
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.anyString());
     }
 
     @AfterEach
