@@ -216,6 +216,40 @@ class TimedSettlementIntegrationTest {
     }
 
     @Test
+    void quoteAndBookingEndpointsPassThroughPointsChoice() throws Exception {
+        long seed = approvedTimedOrder(startAt, endAt);
+        long userId = Long.parseLong(driver.id());
+        givePoints(seed, 10_000);
+        OffsetDateTime from = startAt.plusDays(2), to = from.plusHours(5);
+        var auth = authentication(UsernamePasswordAuthenticationToken.authenticated(driver, null,
+                List.of(new SimpleGrantedAuthority("ROLE_USER"))));
+        String quoteBody = """
+                {"vehicleId":"%s","pickupStoreId":1,"returnStoreId":1,"protectionPlanId":null,
+                 "usePoints":true,"startAt":"%s","endAt":"%s"}
+                """.formatted(carId, from, to);
+        String response = http.perform(post("/api/v1/quotes").with(auth)
+                        .contentType("application/json").content(quoteBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.usedPoints").value(10_000))
+                .andExpect(jsonPath("$.data.pointsDiscount").value("10.00"))
+                .andReturn().getResponse().getContentAsString();
+        String fingerprint = com.jayway.jsonpath.JsonPath.read(response, "$.data.quoteFingerprint");
+        String bookingBody = """
+                {"vehicleId":"%s","pickupStoreId":1,"returnStoreId":1,"protectionPlanId":null,
+                 "usePoints":true,"startAt":"%s","endAt":"%s","quoteFingerprint":"%s"}
+                """.formatted(carId, from, to, fingerprint);
+        String bookingResponse = http.perform(post("/api/v1/orders").with(auth)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType("application/json").content(bookingBody))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        long id = Long.parseLong(com.jayway.jsonpath.JsonPath.read(bookingResponse, "$.data.id").toString());
+        assertEquals("HELD", db.queryForObject(
+                "SELECT status FROM order_point_redemption WHERE order_id=?", String.class, id));
+        assertEquals(0, wallet.available(userId));
+    }
+
+    @Test
     void pointsDiscountRequiresAFullBlock() {
         long seed = approvedTimedOrder(startAt, endAt);
         givePoints(seed, 9_999);

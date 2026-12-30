@@ -46,13 +46,14 @@ public class OrderController {
     public record QuoteInput(@NotNull @Pattern(regexp = "[1-9][0-9]{0,17}") String vehicleId,
                              OffsetDateTime startAt, OffsetDateTime endAt,
                              Long pickupStoreId, Long returnStoreId, Long protectionPlanId,
-                             @Size(max = 32) String couponCode, @Size(max = 24) String packageCode) {}
+                             @Size(max = 32) String couponCode, @Size(max = 24) String packageCode,
+                             boolean usePoints) {}
 
     public record BookingInput(@NotNull @Pattern(regexp = "[1-9][0-9]{0,17}") String vehicleId,
                                OffsetDateTime startAt, OffsetDateTime endAt,
                                @NotBlank String quoteFingerprint, Long pickupStoreId, Long returnStoreId,
                                Long protectionPlanId, @Size(max = 32) String couponCode,
-                               @Size(max = 24) String packageCode) {}
+                               @Size(max = 24) String packageCode, boolean usePoints) {}
 
     private static void requireTimed(OffsetDateTime startAt, OffsetDateTime endAt) {
         if (startAt == null || endAt == null) {
@@ -71,7 +72,7 @@ public class OrderController {
         requireTimed(input.startAt(), input.endAt());
         Dates dates = new Dates(input.vehicleId(), null, null, input.startAt(), input.endAt(),
                 input.pickupStoreId(), input.returnStoreId(), input.protectionPlanId(),
-                input.couponCode(), input.packageCode());
+                input.couponCode(), input.packageCode(), input.usePoints());
         return ApiResponse.ok(orders.quote(dates, userId));
     }
 
@@ -88,7 +89,7 @@ public class OrderController {
         requireTimed(input.startAt(), input.endAt());
         Booking booking = new Booking(input.vehicleId(), null, null, input.startAt(), input.endAt(),
                 input.quoteFingerprint(), input.pickupStoreId(), input.returnStoreId(),
-                input.protectionPlanId(), input.couponCode(), input.packageCode());
+                input.protectionPlanId(), input.couponCode(), input.packageCode(), input.usePoints());
         return ApiResponse.ok(orders.book(actor, key, booking));
     }
 
