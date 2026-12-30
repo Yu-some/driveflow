@@ -76,7 +76,7 @@ node --env-file=.env tests/acceptance/approval.cjs
 
 [Issue #1](https://github.com/Yu-some/driveflow/issues/1) · [性能验收计划](../../docs/05-系统测试报告/测试计划与用例.md#性能验收计划) · [C 线性能验收记录](../../docs/05-系统测试报告/C-账号文件消息性能验收.md)
 
-以下脚本对应新增 NFR09、NFR19、NFR23、NFR25 与 P06，仅访问隔离库和本机服务。先准备一个全新的 `driveflow_perf` 数据库，按[部署说明](../../deploy/README.md)配置数据库与 `JWT_SECRET`，再以 `DEMO_ENABLED=true` 启动后端，设置虚构的 `DEMO_USER_PASSWORD`、`DEMO_ADMIN_PASSWORD`（至少 12 个字符），并把 `FILE_STORAGE_DIR` 指向独立目录。测试终端设置同一组 `DB_*`、`PERF_DB=driveflow_perf`、`PERF_PORT`（示例使用 18103）、`MYSQL`（mysql 客户端路径）以及这两个演示口令。脚本默认输出到被忽略的 `server/target/perf-c/<名称>-<时间>/`。
+以下脚本对应新增 NFR09、NFR19、NFR23、NFR25 与 P06。`c-login.mjs`、`c-stability.mjs`、`c-session-pool.mjs` 访问隔离库和本机服务；P06 的 `c-upload.mjs` 已改为在独立电脑 B 上纯 HTTP 运行，不再连接 MySQL，步骤见[双机 P06 图片上传](#双机-p06-图片上传)。本机脚本先准备一个全新的 `driveflow_perf` 数据库，按[部署说明](../../deploy/README.md)配置数据库与 `JWT_SECRET`，再以 `DEMO_ENABLED=true` 启动后端，设置虚构的 `DEMO_USER_PASSWORD`、`DEMO_ADMIN_PASSWORD`（至少 12 个字符），并把 `FILE_STORAGE_DIR` 指向独立目录。测试终端设置同一组 `DB_*`、`PERF_DB=driveflow_perf`、`PERF_PORT`（示例使用 18103）、`MYSQL`（mysql 客户端路径）以及这两个演示口令。脚本默认输出到被忽略的 `server/target/perf-c/<名称>-<时间>/`。
 
 ### 复用 A 组正式历史快照（推荐）
 
@@ -91,10 +91,9 @@ node tests/perf/c-login.mjs
 $env:PERF_REQUIRE_NONEMPTY_ORDERS='true'
 node tests/perf/c-stability.mjs
 Remove-Item Env:PERF_REQUIRE_NONEMPTY_ORDERS
-node tests/perf/c-upload.mjs
 ```
 
-`c-login.mjs`/`c-stability.mjs` 会从 `user_account` 读取所有匹配 `^${PERF_USER_PREFIX}[0-9]+$` 的有效普通账号，`c-upload.mjs` 自动按账号长度与字典序选 `perfuser0`、`perfuser1` 作为所属/非所属回读账号。若从空演示库只准备 C 测试数据，可执行 `node --input-type=module -e "import {seed} from './tests/perf/lab.mjs'; await seed(100000)"`（需 A 脚本要求的 `DB_NAME=driveflow_perf_a` 等环境）；若同时要 A 的 P03/P04 正式数据，按[历史订单实验](历史订单实验.md)运行 `capacity.mjs`。C 已在本机按 A 的 `lab.seed(100000)` 重建正式形状快照，并在干净 `driveflow_perf_a` 上用上述命令完成正式 `c-login.mjs` 三轮（P90 624.847/631.897/636.767 ms，0 错误）和 `c-stability.mjs` 默认 50 并发 30 分钟（336,534 请求全部成功、0% 技术错误、无重启）；脱敏汇总归档为 `a-official-login-summary.json`、`a-official-stability-summary.json`，详见 [C 线性能验收报告](../../docs/05-系统测试报告/C-账号文件消息性能验收.md)。`c-upload.mjs` 会为回读写入 P06 临时订单/交接/照片，建议放在只读实验之后，或重新从干净快照再跑；完整 P06 数值仍是本地预演，固定局域网正式复跑另行执行。
+`c-login.mjs`/`c-stability.mjs` 会从 `user_account` 读取所有匹配 `^${PERF_USER_PREFIX}[0-9]+$` 的有效普通账号。若从空演示库只准备 C 测试数据，可执行 `node --input-type=module -e "import {seed} from './tests/perf/lab.mjs'; await seed(100000)"`（需 A 脚本要求的 `DB_NAME=driveflow_perf_a` 等环境）；若同时要 A 的 P03/P04 正式数据，按[历史订单实验](历史订单实验.md)运行 `capacity.mjs`。C 已在本机按 A 的 `lab.seed(100000)` 重建正式形状快照，并在干净 `driveflow_perf_a` 上用上述命令完成正式 `c-login.mjs` 三轮（P90 624.847/631.897/636.767 ms，0 错误）和 `c-stability.mjs` 默认 50 并发 30 分钟（336,534 请求全部成功、0% 技术错误、无重启）；脱敏汇总归档为 `a-official-login-summary.json`、`a-official-stability-summary.json`，详见 [C 线性能验收报告](../../docs/05-系统测试报告/C-账号文件消息性能验收.md)。正式 P06 的 `c-upload.mjs` 不读写这些快照，独立在电脑 B 通过 HTTP 执行。
 
 从仓库根目录按顺序运行（默认均采用正式压力口径；跑前不要同时做测试/构建，以免污染耗时）：
 
@@ -105,16 +104,39 @@ node tests/perf/c-seed.mjs
 node tests/perf/c-local-snapshot.mjs
 node tests/perf/c-login.mjs
 node tests/perf/c-stability.mjs
-node tests/perf/c-upload.mjs
 ```
 
 - `c-seed.mjs`：默认写入 10,000 个 `perf00000`… 的虚构 ACTIVE/USER 账号，复用 `driver` 的测试密码摘要；不输出明文口令或令牌。核对总行数、ACTIVE/USER 行数、唯一用户名、复制摘要行数与 ID 范围，结果写 `seed-summary.json`。`PERF_USERS` 可调整规模。
 - `c-login.mjs`：默认 50 个并发请求独立账号，预热 30 秒、采样 120 秒、重复 3 轮。每轮轮转 10,000 个账号，逐响应核对 HTTP 200、`code=OK`、用户 ID/用户名/角色/状态与请求账号一致、无 `passwordHash`/`tokenVersion`/`phone`，并解码 JWT 核对 `sub`、`version` 与有效期；不保存令牌。输出每轮 `round-N.json`、只含耗时/状态/账号索引的 `round-N-samples.jsonl` 及 `login-summary.json`。判定：无技术错误或异常响应、P90 ≤ 1,000 ms。快速预演可设 `PERF_CLIENTS=10 PERF_WARM_SEC=2 PERF_SAMPLE_SEC=6 PERF_ROUNDS=1`，正式记录不得使用预演数据。
 - `c-session-pool.mjs`（P08/P10 复用）：从隔离库选择 `role='USER' AND status='ACTIVE' AND store_id IS NULL` 且匹配 `^${PERF_USER_PREFIX}[0-9]+$` 的账号，默认 `PERF_SESSION_USERS=200`、`PERF_SESSION_CONCURRENCY=20`。每人仅登录一次，核对 HTTP 200/OK、用户名、USER 角色、JWT `sub` 与账号一致，并断言用户 ID 与令牌哈希均唯一；再用各自令牌 GET `/orders?size=1&page=1`，要求全部 200/OK，输出脱敏的 `session-pool-summary.json`。原始令牌只保存在进程内存，不写磁盘或日志。A 的 `driveflow_perf_a` 设置 `PERF_USER_PREFIX=perfuser` 后运行；P10 的混合角色脚本可从 `c-common.mjs` 导入 `openIndependentSessions([{username,password,expectedRole,expectedStoreId}...])` 取得每人独立令牌并复用。该脚本只验证会话池可用，不代替 P08/P10 的业务、占位或库存压测。
 - `c-stability.mjs`：默认 50 个不同普通账号、持续 1,800 秒；每人按顺序读取带日期筛选的车辆列表、30 天日历、七日试算、本人订单，每次请求前等待 250 ms。逐响应核对字段、日历 30 天、试算七日明细和本人订单总数与数据库快照一致。默认在还剩 360 秒时把 50 个用户分 5 批、每批间隔 10 秒重新登录，认证耗时单独记录。每 5 秒读取管理员监测接口，保存 `monitor.ndjson`、`requests.ndjson` 与 `stability-summary.json`。判定：无技术/非预期错误、技术错误率 <1%、进程 PID 不变且 uptime 连续增长（无崩溃/重启）、认证和监测成功且持续时长满足。快速预演可用 `PERF_STABILITY_CLIENTS=10 PERF_STABILITY_SEC=45 PERF_REFRESH_LEAD_SEC=30 PERF_REFRESH_GAP_SEC=1 PERF_MONITOR_SEC=2`；正式验收必须用默认 30 分钟。
-- `c-upload.mjs`：默认 30 个各 5,242,880 字节的有效文件（PNG/JPEG 交替，前 15 个车辆图、后 15 个交接凭证），管理员逐个上传并记录耗时。随后匿名回读车辆图，按 P06 临时订单→交接单→`handover_photo` 关联后以所属普通用户回读交接照，分别核对 MIME、字节数、SHA-256 并单列耗时；另抽查匿名/非所属用户读交接照为 401/404。输出 `upload-summary.json`，判定 P90 ≤ 3,000 ms、30 个全成功且回读全部一致。快速预演可用 `PERF_UPLOAD_FILES=4`。脚本创建的 P06 订单/交接/照片和上传文件只用于本地权限与回读验证，重复运行请重建隔离库。
+- `c-upload.mjs`：电脑 B 的纯 HTTP P06 客户端，不读写 MySQL。默认 30 个各 5,242,880 字节的有效文件（PNG/JPEG 交替，前 15 个车辆图、后 15 个交接凭证），一个总部管理员逐个上传并计时；随后匿名回读全部车辆图、总部管理员按授权回读全部交接照片，分别核对 MIME、字节数、SHA-256 并单列耗时，另抽查匿名读交接照为 401。输出 `upload-summary.json`，并把回读结果另存到 `readback/` 供 B、D 人工核对。判定 P90 ≤ 3,000 ms、30 个全成功且回读全部一致。快速预演可用 `PERF_UPLOAD_FILES=4`；只有 `P06_FORMAL=false` 才允许本机或回环自检，该结果不得作为正式 P06 证据。
 - `c-local-snapshot.mjs`：仅在 C 本地预演时补齐最大档读取面（1,000 辆车，其中 999 辆上架；100,000 笔已结算历史订单分配给 10,000 个用户，每人 10 笔），只删除并重建 `order_no LIKE 'PF%'` 的演练订单。正式 P04 的 100 并发组合及 P01/P02/P03 仍由 A/B/D 的牵头脚本与统一快照记录；C 的报告应注明两种数据的来源区别。
 
 `GET /api/v1/admin/monitor` 是 C 新增的管理员稳定性监测快照：返回 PID、启动时刻、uptime、可用 CPU 数、进程/系统 CPU、JVM 堆与非堆内存、线程数和 Hikari 连接池 active/idle/total/awaiting/max。匿名 401、普通用户 403；不返回数据库 URL、凭据、线程栈或请求内容。它只用于采样，不代替业务健康检查或正式 APM。
 
 原始 `*.jsonl` 只留在本机 `server/target/perf-c` 供复查，不提交；凭证、令牌和数据库口令不得写入测试结果或 Issue。当前仓库中保存的是汇总表、环境、数据规模、判定和脱敏证据，见 [C 线性能验收记录](../../docs/05-系统测试报告/C-账号文件消息性能验收.md)。
+
+### 双机 P06 图片上传
+
+正式 P06 需要两台真正独立的物理电脑：电脑 A 运行后端与 MySQL，电脑 B 只运行下列脚本并发起全部上传、回读 HTTP 请求。同一宿主机上的虚拟机、WSL、容器或不同网卡不能充当第二台电脑。完整操作与签认要求见 [P06 双机实测操作单](../../docs/05-系统测试报告/P06-双机实测操作单.md)。
+
+电脑 A 由另一名同学准备：与 B 接入同一固定局域网且位于同一网段，关闭 VPN、代理和 AP 隔离；使用全新的隔离库、空的专用 `FILE_STORAGE_DIR` 和虚构口令，设置 `SERVER_ADDRESS=0.0.0.0`。Windows 防火墙只允许电脑 B 的当前 IP 访问测试端口，并留存 A 端主机名、IP、真实网卡、连接方式、带宽和监听地址。B 不连接 A 的 MySQL，因此无需 SSH 隧道或开放 MySQL 端口。
+
+电脑 B 在 PowerShell 中设置下列变量后运行。网卡、连接方式和带宽必须从 B 的实际系统读取；使用 Wi-Fi 就如实写 Wi-Fi，不得写成有线。`PERF_LINK_NOTE` 同时写清 A、B 两端信息和“同局域网、关闭 VPN/代理/AP 隔离”的人工确认。
+
+```powershell
+$env:PERF_HOST='<电脑 A 的局域网 IPv4>'
+$env:PERF_PORT='18106'
+$env:PERF_ADMIN_USERNAME='admin'
+$env:PERF_ADMIN_PASSWORD='<电脑 A 设置的虚构管理员口令>'
+$env:PERF_ADAPTER='<B 端实际网卡名称>'
+$env:PERF_LINK_TYPE='<Wi-Fi 或 Ethernet>'
+$env:PERF_LINK_SPEED_MBPS='<B 端实际协商带宽>'
+$env:PERF_LINK_NOTE='B=<主机名/IP/网卡/连接方式/带宽>; A=<主机名/IP/网卡/连接方式/带宽>; 两端同局域网，关闭 VPN、代理和 AP 隔离'
+node tests/perf/c-upload.mjs
+```
+
+默认按正式模式运行：`PERF_HOST` 必须是局域网私有 IPv4，不能是 `127.0.0.1`、`localhost`、VPN/公网地址或 B 自己的地址，并且必须与 B 的某个实际 IPv4 网卡处于同一网段；缺少网卡、连接方式、带宽或连接说明会直接失败。脚本运行前关闭 B 上的其他压测和构建负载。结果目录会打印在终端；`upload-summary.json` 中应看到 `passed: true`、`acceptance.formalP06: true`、`network.apiHost` 为 A 的局域网 IPv4。最后还需 B、D 分别核对 `readback/` 中的车图与交接照片并人工签认，只有两台独立物理机确实经局域网发起请求时，才能作为正式 P06 证据。
+
+已有结果可用 `node tests/perf/verify-p06-evidence.mjs <upload-summary.json> <readback目录> [回读清单.json] [输出报告.json]` 做程序一致性复核：重算上传/回读统计，核对回读文件数量、字节数、SHA-256 和清单。该工具只作 AI/程序复核，不产生或替代 B、D 的人工确认。

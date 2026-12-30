@@ -143,6 +143,11 @@ class DModuleIntegrationTest {
                 .when(licenses).eligibility(org.mockito.ArgumentMatchers.anyLong(),
                         org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString());
         booking = new Booking(dates.vehicleId(), start, dates.endDate(), quote.quoteFingerprint());
+        doReturn(new com.driveflow.modules.user.license.DriverLicenseData.Eligibility(
+                "ELIGIBLE", true, false, "C1", booking.endDate().plusYears(1)))
+                .when(licenses).eligibility(org.mockito.ArgumentMatchers.anyLong(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.anyString());
     }
 
     @AfterEach

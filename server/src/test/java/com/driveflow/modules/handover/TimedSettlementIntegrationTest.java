@@ -198,6 +198,69 @@ class TimedSettlementIntegrationTest {
     }
 
     @Test
+    void newNaturalDayAndTimedOrdersBothEnforceLicenseAtCheckout() {
+        long driverId = Long.parseLong(driver.id());
+        // 提交预约时也校验驾驶资格：预约阶段沿用 setup 的合格桩构造新单，交车前再切回真实服务。
+
+        LocalDate today = ZonedDateTime.now(ZONE).toLocalDate();
+        var naturalQuote = orders.quote(new Dates(carId, today, today.plusDays(1)), driverId);
+        long naturalId = Long.parseLong(orders.book(driver, UUID.randomUUID(),
+                new Booking(carId, today, today.plusDays(1), naturalQuote.quoteFingerprint())).id());
+        orders.decide(naturalId, admin, UUID.randomUUID(),
+                new com.driveflow.modules.order.OrderData.Review(Decision.APPROVE, null));
+        assertEquals(Boolean.FALSE, db.queryForObject(
+                "SELECT license_check_exempt FROM rental_order WHERE id=?", Boolean.class, naturalId));
+
+        OffsetDateTime timedStart = day.plusDays(5).atTime(10, 0).atZone(ZONE).toOffsetDateTime();
+        OffsetDateTime timedEnd = day.plusDays(5).atTime(15, 0).atZone(ZONE).toOffsetDateTime();
+        long timedId = approvedTimedOrder(timedStart, timedEnd);
+        makePickupWindowNow(timedId);
+        // 走真实 DriverLicenseService：该测试账号没有审核通过的驾驶证。
+        org.mockito.Mockito.doCallRealMethod().when(licenses).eligibility(anyLong(), any(), any(), anyString());
+        var deniedNatural = assertThrows(ResponseStatusException.class,
+                () -> handovers.checkout(admin, naturalId, UUID.randomUUID(),
+                        new HandoverInput(100, "正常", List.of())));
+        assertEquals("LICENSE_REQUIRED", deniedNatural.getReason());
+        assertEquals(APPROVED, orders.detail(naturalId, driver, false).status());
+        var deniedTimed = assertThrows(ResponseStatusException.class,
+                () -> handovers.checkout(admin, timedId, UUID.randomUUID(),
+                        new HandoverInput(100, "正常", List.of())));
+        assertEquals("LICENSE_REQUIRED", deniedTimed.getReason());
+        assertEquals(APPROVED, orders.detail(timedId, driver, false).status());
+
+        doReturn(new DriverLicenseData.Eligibility("ELIGIBLE", true, false, "C1", today.plusYears(1)))
+                .when(licenses).eligibility(anyLong(), any(), any(), anyString());
+        var naturalOut = handovers.checkout(admin, naturalId, UUID.randomUUID(),
+                new HandoverInput(100, "正常", List.of()));
+        assertEquals(RENTING, naturalOut.status());
+        assertEquals(APPROVED, orders.detail(timedId, driver, false).status(),
+                "自然日单成功后不应改变另一笔未通过资格校验的时分单");
+    }
+
+    @Test
+    void migratedNaturalDayOrderRemainsQueryableAndCheckoutAllowedWithoutLicense() {
+        LocalDate today = ZonedDateTime.now(ZONE).toLocalDate();
+        // 新单提交预约时已校验驾驶资格：预约阶段沿用 setup 的合格桩构造夹具。
+        var quote = orders.quote(new Dates(carId, today, today.plusDays(1)), Long.valueOf(driver.id()));
+        long id = Long.parseLong(orders.book(driver, UUID.randomUUID(),
+                new Booking(carId, today, today.plusDays(1), quote.quoteFingerprint())).id());
+        orders.decide(id, admin, UUID.randomUUID(),
+                new com.driveflow.modules.order.OrderData.Review(Decision.APPROVE, null));
+        // 模拟 V27 迁移已给迁移前的历史自然日单打上兼容标记。
+        db.update("UPDATE rental_order SET license_check_exempt=TRUE WHERE id=?", id);
+        // 交车前切回真实资格：该测试账号没有审核通过的驾驶证，但历史豁免单仍可交车。
+        org.mockito.Mockito.doCallRealMethod().when(licenses).eligibility(anyLong(), any(), any(), anyString());
+        assertEquals(APPROVED, orders.detail(id, driver, false).status());
+        assertTrue(orders.list(driver, false, null, null, 1, 100).items().stream()
+                .anyMatch(order -> order.id().equals(String.valueOf(id))));
+        var out = handovers.checkout(admin, id, UUID.randomUUID(), new HandoverInput(100, "正常", List.of()));
+        assertEquals(RENTING, out.status());
+        var returned = handovers.returnCar(admin, id, UUID.randomUUID(),
+                new HandoverInput(300, "正常", List.of()));
+        assertEquals(RETURNED, returned.status());
+    }
+
+    @Test
     void timedOrderPaysDepositThenOverdueBalanceThenSettlesAndReleasesDeposits() {
         long id = approvedTimedOrder(startAt, endAt);
         // 未付款、未冻结押金：交车被拒（A2 交车前条件），此时真实 payment_entry 表已存在。

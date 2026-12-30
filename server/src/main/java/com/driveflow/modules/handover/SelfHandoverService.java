@@ -16,6 +16,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
@@ -156,7 +157,7 @@ public class SelfHandoverService {
 
     // ---------- 门店复核自助还车 ----------
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public View decide(UserView actor, long orderId, long submissionId, UUID key, Review input) {
         requireAdmin(actor);
         return retries.execute(Long.parseLong(actor.id()),

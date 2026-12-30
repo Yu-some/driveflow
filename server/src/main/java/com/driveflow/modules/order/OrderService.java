@@ -380,17 +380,24 @@ public class OrderService {
                         """).param(row.vehicleId()).query(Long.class).list().isEmpty()) {
                     throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
                 }
-                // 交车前重新核对完整租期内的驾驶资格；时分单还要满足已付首款及押金条件。
-                LocalDate licenseFrom = row.startAt() != null
-                        ? row.startAt().atZone(Availability.ZONE).toLocalDate() : row.startDate();
-                LocalDate licenseThrough = row.endAt() != null
-                        ? row.endAt().atZone(Availability.ZONE).toLocalDate() : row.endDate();
-                String gearbox = db.sql("SELECT gearbox FROM vehicle WHERE id=?")
-                        .param(row.vehicleId()).query(String.class).single();
-                if (!licenses.eligibility(row.userId(), licenseFrom, licenseThrough,
-                        DriverLicenseService.requiredClass(gearbox)).eligible()) {
-                    throw new ResponseStatusException(CONFLICT, "LICENSE_REQUIRED");
+                // 历史自然日旧单由 V27 迁移标记豁免；其余新单（含新的自然日订单）交车前统一校验驾驶资格。
+                boolean legacyNaturalDay = row.startAt() == null && db.sql(
+                                "SELECT license_check_exempt FROM rental_order WHERE id=?")
+                        .param(row.id()).query(Boolean.class).single();
+                if (!legacyNaturalDay) {
+                    // 重新核对完整租期（含生效日与到期日）；时分单还要满足已付首款及押金条件。
+                    LocalDate licenseFrom = row.startAt() != null
+                            ? row.startAt().atZone(Availability.ZONE).toLocalDate() : row.startDate();
+                    LocalDate licenseThrough = row.endAt() != null
+                            ? row.endAt().atZone(Availability.ZONE).toLocalDate() : row.endDate();
+                    String gearbox = db.sql("SELECT gearbox FROM vehicle WHERE id=?")
+                            .param(row.vehicleId()).query(String.class).single();
+                    if (!licenses.eligibility(row.userId(), licenseFrom, licenseThrough,
+                            DriverLicenseService.requiredClass(gearbox)).eligible()) {
+                        throw new ResponseStatusException(CONFLICT, "LICENSE_REQUIRED");
+                    }
                 }
+                // 时分单沿用 T17/T18 的付款/押金前置条件；自然日新单只新增资格校验。
                 if (row.startAt() != null && !payments.paidAndDeposited(row.id())) {
                     throw new ResponseStatusException(CONFLICT, "PAYMENT_REQUIRED");
                 }

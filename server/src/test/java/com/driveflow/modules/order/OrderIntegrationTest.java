@@ -46,9 +46,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class OrderIntegrationTest {
     @Autowired JdbcTemplate db;
     @Autowired OrderService orders;
-    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
-    com.driveflow.modules.user.license.DriverLicenseService licenses;
     @MockitoSpyBean Availability calendar;
+    @MockitoSpyBean com.driveflow.modules.user.license.DriverLicenseService licenses;
     @Autowired OrderExpiry expiry;
     @Autowired TaskService tasks;
     @Autowired RuntimeService runtime;
@@ -95,6 +94,11 @@ class OrderIntegrationTest {
                 .when(licenses).eligibility(org.mockito.ArgumentMatchers.anyLong(),
                         org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString());
         booking = new Booking(dates.vehicleId(), start, dates.endDate(), quote.quoteFingerprint());
+        doReturn(new com.driveflow.modules.user.license.DriverLicenseData.Eligibility(
+                "ELIGIBLE", true, false, "C1", booking.endDate().plusYears(1)))
+                .when(licenses).eligibility(org.mockito.ArgumentMatchers.anyLong(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.anyString());
     }
 
     @AfterEach

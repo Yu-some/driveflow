@@ -181,3 +181,7 @@ PR 冲突处理：main 在 PR #59/#60 后推进到 `392a502`，与 `web/src/api/
 ## 2026-12-30 CI push check 偶发失败的排查与修复
 
 用户截图显示 PR #68 合并到 main 后 `DriveFlow / check (push)` 失败，但同一提交的 PR check 通过。读取 GitHub Actions job 162951130190 日志：161 项测试只剩 `NewsIntegrationTest.publicVisibilityFollowsExactPublishAndExpiryWindow` 报 Mockito `UnfinishedStubbingException`；同一时刻 `scheduling-1` 线程执行 `OrderExpiry.scan()` 并调用 `Availability.now()/clock.instant()`，与测试第 114 行用 `doReturn(...).when(clock).instant()` 给共享 `Clock` spy 打桩并发，日志中立即出现 `NullPointerException: instant`。这是既有定时任务与测试隔离的竞态，不是 C1/C2 业务断言失败。修复：把 `@EnableScheduling` 从 `OrderExpiry` 移到 `SchedulingConfig`，用 `driveflow.scheduling-enabled` 条件控制（缺省 true，生产不变）；在 `pom.xml` 的 surefire 配置中给自动测试设置 `driveflow.scheduling-enabled=false`，保留 `OrderExpiry`/`OrderReminderJob` Bean 供测试直接调用 `scan()`，只关闭后台调度线程。验证：空库全量 **161 项通过，0 失败 0 错误 0 跳过**，测试日志中无 `scheduling-` 线程活动；定向 News/Order/OrderTimeSlot/MessagePush 31 项通过。
+
+## 2026-12-30 P0：新自然日订单驾驶资格校验补齐
+
+用户给出 P0 卡片“新自然日订单可能跳过驾驶证检查”。排查确认：`OrderService.fulfill` 只在 `startAt != null` 时校验驾驶资格；前端仍提供自然日租，所以新自然日单可创建并在交车时绕过。处理：V27 给 `rental_order` 增加 `license_check_exempt`，迁移只把历史 `start_at IS NULL` 旧单标 TRUE，新单默认 FALSE；交车时除该历史标记外全部统一按准驾车型与有效期校验，时分单付款前置条件不变。新增自然日+时分同用户均被拒、恢复资格后可交车、历史标记旧单查询/列表/交车/还车仍可用等集成测试。空库 22 个迁移到 v29，全量 **163 项通过**；定向四类 **73 项通过**。
