@@ -676,14 +676,19 @@ public class OrderChanges {
                 """).params(reason, actorId, store.encode(p.newQuote()), p.delta().setScale(2, RoundingMode.HALF_UP),
                 ch.id()).update();
         if (updated != 1) throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
-        payments.recordChangeDelta(row.id(), ch.id(), p.delta(), actorId, simulatePaymentFailure);
+        // 续租差额不再在审批时自动补扣；订单应付随租期更新，由用户在收银台主动补款并在结算前结清。
+        if (p.kind() != Kind.EXTEND) {
+            payments.recordChangeDelta(row.id(), ch.id(), p.delta(), actorId, simulatePaymentFailure);
+        }
         String action = switch (p.kind()) { case MODIFY -> "CHANGE"; case EXTEND -> "EXTEND"; case SWAP -> "SWAP"; };
         long event = events.append(row.id(), action, row.status().name(), row.status().name(), actorId, actor.role(),
                 reason, store.encode(Map.of("changeId", ch.id(), "kind", p.kind().name(),
                         "delta", p.delta().toPlainString(), "orderVersion", row.orderVersion() + 1)));
         String text = switch (p.kind()) {
             case MODIFY -> "订单 " + row.orderNo() + " 改单已生效，请按新行程取还车";
-            case EXTEND -> "订单 " + row.orderNo() + " 续租已生效，新的约定归还时刻已更新";
+            case EXTEND -> "订单 " + row.orderNo() + " 续租已生效，新的约定归还时刻已更新"
+                    + (p.delta().signum() > 0 ? "；续租差额 ¥" + p.delta().setScale(2, RoundingMode.HALF_UP).toPlainString()
+                    + " 尚未支付，请在收银台补款，结清后方可结算" : "");
             case SWAP -> "订单 " + row.orderNo() + " 换车已确认，请按替代车辆办理交接";
         };
         if (!p.affectedIds().isEmpty()) text += "；原还车预约已释放，请重新预约";

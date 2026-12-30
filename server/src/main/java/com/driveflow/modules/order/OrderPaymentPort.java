@@ -123,7 +123,7 @@ public class OrderPaymentPort {
         messages.write(userId, event, content);
     }
 
-    /** 改单/续租生效的差额：已支付过才同时记一笔补款或退款；未支付只更新订单应付额。 */
+    /** 取车前改单生效的差额：已支付过才同时记一笔补款或退款；未支付只更新订单应付额。续租差额延后由收银台补款。 */
     public void recordChangeDelta(long orderId, long changeId, BigDecimal delta, long operatorId, boolean simulateFailure) {
         if (!available() || delta == null || delta.signum() == 0) return;
         // 零元首付没有 PAY 流水，但两类押金已成功冻结/免押，后续改单产生的差价也必须照常补退。

@@ -324,10 +324,11 @@ class OrderChangeIntegrationTest {
         assertEquals("CHANGE_APPOINTMENTS_CHANGED", assertThrows(ResponseStatusException.class,
                 () -> changes.decide(admin, id, view.id(), UUID.randomUUID(), new OrderChanges.Review(Decision.APPROVE, null))).getReason());
         db.update("UPDATE return_appointment SET status='APPROVED' WHERE order_id=?", id);
-        assertEquals("CHANGE_PAYMENT_FAILED", assertThrows(ResponseStatusException.class,
-                () -> changes.decide(admin, id, view.id(), UUID.randomUUID(), new OrderChanges.Review(Decision.APPROVE, null, true))).getReason());
         assertEquals(endAt, orders.detail(id, driver, false).endAt());
-        assertEquals("120.00", payments.ledger(driver, id).netPaid());
+        var beforeApproval = payments.ledger(driver, id);
+        assertEquals("120.00", beforeApproval.netPaid());
+        assertEquals("120.00", beforeApproval.payable());
+        assertEquals("0.00", beforeApproval.due());
         assertEquals("APPROVED", db.queryForObject("SELECT status FROM return_appointment WHERE order_id=?", String.class, id));
         assertEquals("PENDING", changes.list(driver, id).get(0).status());
         var done = changes.decide(admin, id, view.id(), UUID.randomUUID(), new OrderChanges.Review(Decision.APPROVE, null));
@@ -338,7 +339,15 @@ class OrderChangeIntegrationTest {
         assertEquals(2, detail.orderVersion());
         assertEquals("CANCELLED", db.queryForObject("SELECT status FROM return_appointment WHERE order_id=?", String.class, id));
         assertTrue(detail.quote().items().stream().filter(i -> i.code().equals("PREP_FEE")).count() == 1);
-        assertEquals("180.00", payments.ledger(driver, id).netPaid());
+        // 续租通过后只更新应付，不自动补扣；用户可在收银台主动补款。
+        var afterApproval = payments.ledger(driver, id);
+        assertEquals("120.00", afterApproval.netPaid());
+        assertEquals("180.00", afterApproval.payable());
+        assertEquals("60.00", afterApproval.due());
+        assertTrue(afterApproval.entries().stream().noneMatch(entry -> entry.kind().equals("SUPPLEMENT")));
+        var paid = payments.pay(driver, id, new Pay("BALANCE", false));
+        assertEquals("180.00", paid.netPaid());
+        assertEquals("0.00", paid.due());
     }
 
     @Test
@@ -378,7 +387,10 @@ class OrderChangeIntegrationTest {
             boolean extended = extend.get(20, TimeUnit.SECONDS);
             assertNotEquals(extended, book.get(20, TimeUnit.SECONDS));
             assertEquals(extended ? target.endAt() : endAt, orders.detail(id, driver, false).endAt());
-            assertEquals(extended ? "180.00" : "120.00", payments.ledger(driver, id).netPaid());
+            var ledger = payments.ledger(driver, id);
+            assertEquals("120.00", ledger.netPaid());
+            assertEquals(extended ? "180.00" : "120.00", ledger.payable());
+            assertEquals(extended ? "60.00" : "0.00", ledger.due());
         } finally {
             pool.shutdownNow();
         }

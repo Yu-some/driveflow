@@ -790,6 +790,53 @@ class TimedSettlementIntegrationTest {
     }
 
     @Test
+    void renewalDifferenceStaysPayableUntilUserTopsUpEvenAfterReturn() {
+        long id = approvedTimedOrder(startAt, endAt);
+        payments.pay(driver, id, new Pay("INITIAL", false));
+        // 将订单切到在租并写入出车交接，验证续租审批、还车与结算之间的收款时点。
+        db.update("UPDATE rental_order SET status='RENTING' WHERE id=?", id);
+        db.update("""
+                INSERT INTO handover(order_id,kind,operator_id,occurred_at,mileage_km,condition_note,
+                                     model_snapshot,store_id,energy_level,accepted_at)
+                VALUES (?,'OUT',?,NOW(3),100,'正常','S7',1,'100%',NOW(3))
+                """, id, Long.parseLong(admin.id()));
+        var newEnd = endAt.plusHours(2);
+        var target = new Target(null, newEnd, null, null, null);
+        var preview = changes.quote(driver, id, new OrderChanges.QuoteInput(Kind.EXTEND, target));
+        assertEquals("40.00", preview.delta());
+        changes.submit(driver, id, UUID.randomUUID(),
+                new SubmitInput(Kind.EXTEND, target, 1, preview.proposedQuote().quoteFingerprint(), false));
+        var pending = changes.list(driver, id).stream().filter(c -> c.status().equals("PENDING")).findFirst().orElseThrow();
+        changes.decide(admin, id, pending.id(), UUID.randomUUID(), new OrderChanges.Review(Decision.APPROVE, null));
+
+        // 续租生效但审批时不自动补扣；在租期间收银台显示待补款。
+        var extended = orders.detail(id, driver, false);
+        assertEquals(RENTING, extended.status());
+        assertEquals(newEnd.toInstant(), extended.endAt().toInstant());
+        var rentLedger = payments.ledger(driver, id);
+        assertEquals("160.00", rentLedger.payable());
+        assertEquals("120.00", rentLedger.netPaid());
+        assertEquals("40.00", rentLedger.due());
+        assertTrue(rentLedger.entries().stream().noneMatch(entry -> entry.kind().equals("SUPPLEMENT")));
+
+        // 用户选择还车时再补款：未补款前结算被阻止，补款后才能确认结算并解押。
+        handovers.returnCar(admin, id, UUID.randomUUID(), new HandoverInput(100, "正常", List.of()));
+        assertEquals(RETURNED, orders.detail(id, driver, false).status());
+        var returnedBill = payments.ledger(driver, id);
+        assertEquals("40.00", returnedBill.due());
+        assertEquals("BALANCE_UNPAID", assertThrows(ResponseStatusException.class,
+                () -> settlements.settle(admin, id, UUID.randomUUID())).getReason());
+        assertEquals(RETURNED, orders.detail(id, driver, false).status());
+
+        var topped = payments.pay(driver, id, new Pay("BALANCE", false, returnedBill.billNo()));
+        assertEquals("0.00", topped.due());
+        assertEquals("160.00", topped.netPaid());
+        assertEquals(1, topped.entries().stream().filter(entry -> entry.kind().equals("SUPPLEMENT")).count());
+        assertEquals(SETTLED, settlements.settle(admin, id, UUID.randomUUID()).status());
+        assertEquals("RELEASED", payments.ledger(driver, id).depositStatus());
+    }
+
+    @Test
     void overpaidSettlementRefundsAutomaticallyAndSimulatedFailuresCanBeRetried() {
         long id = approvedTimedOrder(startAt, endAt);
         payments.pay(driver, id, new Pay("INITIAL", false));

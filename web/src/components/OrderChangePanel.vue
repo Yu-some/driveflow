@@ -297,7 +297,7 @@ defineExpose({ canConfirm })
         <span v-else-if="pending.kind === 'EXTEND'">续至 {{ pending.newEndAt?.slice(5,16).replace('T',' ') }}</span>
         <span v-else>替代车辆编号 {{ pending.newVehicleId }}</span>
         <span v-if="pending.kind === 'SWAP'">　故障换车，原合同价格不变</span>
-        <span v-else>　差价 {{ money(pending.delta) }}（{{ Number(pending.delta) >= 0 ? '补款' : '退款' }}）</span>
+        <span v-else>　差价 {{ money(pending.delta) }}（{{ Number(pending.delta) >= 0 ? (pending.kind === 'EXTEND' ? '续租差额待补款' : '补款') : '退款' }}）</span>
       </p>
       <p v-if="pending.validUntil" class="sub">报价有效至 {{ expiryText(pending.validUntil) }}（北京时间）</p>
       <p v-if="pending.reason" class="sub">说明：{{ pending.reason }}</p>
@@ -321,7 +321,8 @@ defineExpose({ canConfirm })
         <label>审核意见（拒绝时必填）
           <textarea v-model="reason" rows="2" maxlength="300" :disabled="busy" />
         </label>
-        <label v-if="Number(pending.delta) !== 0" class="confirm">
+        <p v-if="pending.kind === 'EXTEND'" class="sub">通过后续租立即生效，续租差额不自动补扣；由用户在收银台主动补款，结清前无法完成结算。</p>
+        <label v-if="pending.kind === 'MODIFY' && Number(pending.delta) !== 0" class="confirm">
           <input v-model="simulatePaymentFailure" type="checkbox" :disabled="busy">
           模拟已付款订单的差额补退失败
         </label>
@@ -359,7 +360,7 @@ defineExpose({ canConfirm })
       <strong>在租续租</strong>
       <label>新的约定归还时刻（北京时间）<input v-model="newEnd" type="datetime-local" step="1800" :disabled="busy" required></label>
       <button class="soft" :disabled="busy">试算续租费用</button>
-      <p class="sub">续租只对新增时段按原计价版本与保障方案计费，不重复收取整备费与异地费。</p>
+      <p class="sub">续租只对新增时段按原计价版本与保障方案计费，不重复收取整备费与异地费。审批通过后仅更新租期与应付，续租差额不自动扣款，请在收银台主动补款；还车结算前必须补齐。</p>
     </form>
 
     <div v-if="preview" class="preview">
@@ -367,6 +368,7 @@ defineExpose({ canConfirm })
       <p class="split"><span>新价</span><strong>{{ money(preview.proposedPayable) }}</strong></p>
       <p class="split"><span>差额</span><strong>{{ deltaText }}</strong></p>
       <QuoteDiff :lines="preview.lines" />
+      <p v-if="kind === 'EXTEND'" class="sub">续租审批通过后只更新租期和应付金额，不自动扣款；请在“支付、押金与结算”收银台主动补款，还车结算前必须结清。</p>
       <p v-if="quoteExpired" class="error" role="status">报价已过期，请重新试算。</p>
       <p v-else class="sub">报价有效至 {{ expiryText(preview.validUntil) }}（北京时间）</p>
       <ul v-if="preview.affectedAppointments.length" class="appts">
