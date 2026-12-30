@@ -8,7 +8,6 @@ import com.driveflow.modules.user.entity.Account;
 import com.driveflow.modules.user.entity.Account.UserView;
 import com.driveflow.modules.user.mapper.AccountMapper;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;

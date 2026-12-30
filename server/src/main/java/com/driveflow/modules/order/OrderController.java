@@ -9,12 +9,17 @@ import com.driveflow.modules.workflow.ReservationWorkflow.Scope;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import org.slf4j.MDC;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.OffsetDateTime;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -34,14 +39,39 @@ public class OrderController {
         this.workflow = workflow;
     }
 
+    /**
+     * 新预约只支持分时：公开接口只接收 startAt/endAt（带偏移的半小时时刻），
+     * 不再接收自然日 startDate/endDate。历史自然日旧单已由 V23 数据迁移删除。
+     */
+    public record QuoteInput(@NotNull @Pattern(regexp = "[1-9][0-9]{0,17}") String vehicleId,
+                             OffsetDateTime startAt, OffsetDateTime endAt,
+                             Long pickupStoreId, Long returnStoreId, Long protectionPlanId,
+                             @Size(max = 32) String couponCode, @Size(max = 24) String packageCode) {}
+
+    public record BookingInput(@NotNull @Pattern(regexp = "[1-9][0-9]{0,17}") String vehicleId,
+                               OffsetDateTime startAt, OffsetDateTime endAt,
+                               @NotBlank String quoteFingerprint, Long pickupStoreId, Long returnStoreId,
+                               Long protectionPlanId, @Size(max = 32) String couponCode,
+                               @Size(max = 24) String packageCode) {}
+
+    private static void requireTimed(OffsetDateTime startAt, OffsetDateTime endAt) {
+        if (startAt == null || endAt == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "INVALID_TIME_RANGE");
+        }
+    }
+
     @GetMapping("/offers")
     public ApiResponse<BookingPricing.Offers> offers() {
         return ApiResponse.ok(pricing.offers());
     }
 
     @PostMapping("/quotes")
-    public ApiResponse<?> quote(@AuthenticationPrincipal UserView actor, @Valid @RequestBody Dates dates) {
+    public ApiResponse<?> quote(@AuthenticationPrincipal UserView actor, @Valid @RequestBody QuoteInput input) {
         Long userId = actor != null && "USER".equals(actor.role()) ? Long.valueOf(actor.id()) : null;
+        requireTimed(input.startAt(), input.endAt());
+        Dates dates = new Dates(input.vehicleId(), null, null, input.startAt(), input.endAt(),
+                input.pickupStoreId(), input.returnStoreId(), input.protectionPlanId(),
+                input.couponCode(), input.packageCode());
         return ApiResponse.ok(orders.quote(dates, userId));
     }
 
@@ -54,8 +84,12 @@ public class OrderController {
     @PostMapping("/orders")
     @ResponseStatus(HttpStatus.CREATED)
     public ApiResponse<Order> book(@AuthenticationPrincipal UserView actor,
-                                   @RequestHeader("Idempotency-Key") UUID key, @Valid @RequestBody Booking input) {
-        return ApiResponse.ok(orders.book(actor, key, input));
+                                   @RequestHeader("Idempotency-Key") UUID key, @Valid @RequestBody BookingInput input) {
+        requireTimed(input.startAt(), input.endAt());
+        Booking booking = new Booking(input.vehicleId(), null, null, input.startAt(), input.endAt(),
+                input.quoteFingerprint(), input.pickupStoreId(), input.returnStoreId(),
+                input.protectionPlanId(), input.couponCode(), input.packageCode());
+        return ApiResponse.ok(orders.book(actor, key, booking));
     }
 
     @GetMapping({"/orders", "/{admin:admin}/orders"})

@@ -14,24 +14,20 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.time.LocalDate;
 import java.time.OffsetDateTime;
-import java.time.ZoneId;
 import java.util.List;
 
 import static org.springframework.http.HttpStatus.BAD_REQUEST;
 import static org.springframework.http.HttpStatus.FORBIDDEN;
 
 /**
- * B 自己的试算入口，支持选择保障方案。
- * A 的 POST /quotes 暂时只接自然日与路线参数，等他按协作约定透传方案编号后可以合并到同一响应。
+ * B 的独立试算入口，只接受分时 startAt/endAt，支持选择保障方案与套餐/优惠。
  */
 @RestController
 @RequestMapping("/api/v1/pricing")
 public class PricingQuotes {
-    /** 二选一：旧的自然日 startDate/endDate，或带偏移的 startAt/endAt（半小时边界）。 */
+    /** 分时预约：startAt/endAt 为带偏移的半小时时刻；不再接受自然日日期入参。 */
     public record Preview(@NotNull @Pattern(regexp = "[1-9][0-9]{0,17}") String vehicleId,
-                          LocalDate startDate, LocalDate endDate,
                           OffsetDateTime startAt, OffsetDateTime endAt,
                           Long pickupStoreId, Long returnStoreId, Long protectionPlanId, String packageCode,
                           String couponCode, boolean usePoints) {}
@@ -68,17 +64,10 @@ public class PricingQuotes {
                                                    @Valid @RequestBody Preview input) {
         var vehicle = pricing.lockVehicle(Long.parseLong(input.vehicleId()));
         Long userId = actor == null ? null : Long.valueOf(actor.id());
-        boolean dated = input.startDate() != null || input.endDate() != null;
-        boolean timed = input.startAt() != null || input.endAt() != null;
-        if (dated == timed) throw new ResponseStatusException(BAD_REQUEST, "INVALID_DATES");
-        if (dated) {
-            availability.validate(input.startDate(), input.endDate());
-            Quote quote = pricing.route(vehicle, input.startDate(), input.endDate(),
-                    input.pickupStoreId(), input.returnStoreId(), input.protectionPlanId(), userId).quote();
-            return ApiResponse.ok(applyPromotions(quote, input, actor));
+        if (input.startAt() == null || input.endAt() == null) {
+            throw new ResponseStatusException(BAD_REQUEST, "INVALID_TIME_RANGE");
         }
-        OffsetDateTime now = availability.localTime().atZone(ZoneId.of("Asia/Shanghai")).toOffsetDateTime();
-        if (input.startAt().isBefore(now)) throw new ResponseStatusException(BAD_REQUEST, "INVALID_DATES");
+        availability.validateTime(input.startAt(), input.endAt());
         Quote quote = pricing.route(vehicle, input.startAt(), input.endAt(),
                 input.pickupStoreId(), input.returnStoreId(), input.protectionPlanId(), userId).quote();
         return ApiResponse.ok(applyPromotions(quote, input, actor));
