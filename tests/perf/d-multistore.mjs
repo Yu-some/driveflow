@@ -305,10 +305,17 @@ async function samples() {
 // ---------- NFR37 门店经营统计 ----------
 
 async function nfr37() {
-  const hq = await login('admin', true)
-  const branches = []
+  let hq = await login('admin', true)
+  let branches = []
   for (let i = 0; i < 10; i++) branches.push({ store: i + 1, token: await login('perfadmin' + i, true) })
   for (let round = 1; round <= rounds; round++) {
+    // 令牌有有效期，三轮连续压测会跨过它，每轮开始重新登录，避免把 401 记成接口失败。
+    if (round > 1) {
+      logins.clear()
+      hq = await login('admin', true)
+      branches = []
+      for (let i = 0; i < 10; i++) branches.push({ store: i + 1, token: await login('perfadmin' + i, true) })
+    }
     const branchRun = await run(`nfr37-branch-${round}`, 50, ['branch'], async i => {
       const user = branches[i % 10]
       return {
