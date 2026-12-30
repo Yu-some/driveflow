@@ -12,14 +12,19 @@ import jakarta.validation.constraints.*;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 import static org.springframework.http.HttpStatus.*;
@@ -33,6 +38,7 @@ public class StoreController {
     private final BookingPricing pricing;
     private final Availability availability;
     private final VehicleLifecycle lifecycle;
+    private final Map<LocalDateTime, CompletableFuture<ApiResponse<?>>> headquartersReads = new ConcurrentHashMap<>();
 
     public StoreController(JdbcClient db, BookingPricing pricing, Availability availability, AdminAuditService audit,
                            VehicleLifecycle lifecycle) {
@@ -195,8 +201,30 @@ public class StoreController {
     }
 
     @GetMapping("/admin/network")
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public ApiResponse<?> network(@AuthenticationPrincipal UserView actor) {
         var time = availability.localTime();
+        if (actor.storeId() != null) return readNetwork(actor.storeId(), time);
+
+        // Overlapping HQ requests for the same reporting hour share one database read.
+        // No request holds a database connection while waiting for that read.
+        var hour = time.truncatedTo(ChronoUnit.HOURS);
+        var current = new CompletableFuture<ApiResponse<?>>();
+        var pending = headquartersReads.putIfAbsent(hour, current);
+        if (pending != null) return pending.join();
+        try {
+            var result = readNetwork(null, time);
+            headquartersReads.remove(hour, current);
+            current.complete(result);
+            return result;
+        } catch (RuntimeException | Error failure) {
+            headquartersReads.remove(hour, current);
+            current.completeExceptionally(failure);
+            throw failure;
+        }
+    }
+
+    private ApiResponse<?> readNetwork(Long branch, LocalDateTime time) {
         var day = time.toLocalDate();
         var branches = db.sql("""
                 WITH live AS (
@@ -235,18 +263,18 @@ public class StoreController {
                     LEFT JOIN due d ON d.store_id=s.id LEFT JOIN returned r ON r.store_id=s.id
                     LEFT JOIN cross_returns c ON c.store_id=s.id LEFT JOIN revenue y ON y.store_id=s.id
                 WHERE :branch IS NULL OR s.id=:branch ORDER BY revenue DESC,s.id
-                """).param("branch", actor.storeId()).param("day", day).query().listOfRows();
+                """).param("branch", branch).param("day", day).query().listOfRows();
         var slots = db.sql("""
                 SELECT store_id AS storeId,start_hour AS hour,COUNT(*) AS amount FROM return_appointment
                 WHERE appointment_date=:day AND start_hour>=:hour AND active_order IS NOT NULL
                   AND (:branch IS NULL OR store_id=:branch)
                 GROUP BY store_id,start_hour ORDER BY start_hour
-                """).param("day", day).param("hour", time.getHour()).param("branch", actor.storeId()).query().listOfRows();
+                """).param("day", day).param("hour", time.getHour()).param("branch", branch).query().listOfRows();
         var flows = db.sql("""
                 SELECT from_store_id AS fromId,to_store_id AS toId,COUNT(*) AS amount FROM vehicle_transfer
                 WHERE status='COMPLETED' AND (:branch IS NULL OR :branch IN (from_store_id,to_store_id))
                 GROUP BY from_store_id,to_store_id ORDER BY amount DESC
-                """).param("branch", actor.storeId()).query().listOfRows();
+                """).param("branch", branch).query().listOfRows();
         return ApiResponse.ok(Map.of("branches", branches, "slots", slots, "flows", flows));
     }
 
