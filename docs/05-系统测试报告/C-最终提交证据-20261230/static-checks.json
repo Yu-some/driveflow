@@ -1,0 +1,72 @@
+{
+  "schema": "driveflow-c-final-static-checks-v1",
+  "generatedAt": "2026-12-30T05:55:03+00:00",
+  "sourceCommit": "765df29ae1a188e7ecab291066f0c575f97d055c",
+  "tools": {
+    "node": "24.22.3",
+    "eslint": "9.39.5",
+    "typescript": "5.9.3",
+    "vue-tsc": "3.4.5",
+    "vite": "7.3.8",
+    "maven": "3.9.11",
+    "jdk": "Temurin 21.0.13",
+    "jacoco": "0.8.14"
+  },
+  "checks": [
+    {
+      "name": "backend compile",
+      "command": "server> .\\mvnw.cmd -s target\\driveflow-mvn-settings.xml -o -B -ntp ... test",
+      "exitCode": 0,
+      "result": "pass",
+      "note": "最终提交的 173 项 JUnit/Spring Boot 测试随 Maven test 编译并运行，0 失败 0 错误 0 跳过；见 regression-summary.json。"
+    },
+    {
+      "name": "ESLint",
+      "command": "web> node node_modules/eslint/bin/eslint.js src --max-warnings 0",
+      "exitCode": 0,
+      "errors": 0,
+      "warnings": 0,
+      "result": "pass",
+      "stdout": "empty",
+      "stderr": "empty"
+    },
+    {
+      "name": "TypeScript / vue-tsc",
+      "command": "web> node node_modules/vue-tsc/bin/vue-tsc.js --noEmit",
+      "exitCode": 0,
+      "diagnostics": 0,
+      "result": "pass",
+      "stdout": "empty",
+      "stderr": "empty"
+    },
+    {
+      "name": "Vite production build",
+      "command": "web> node node_modules/vite/bin/vite.js build",
+      "exitCode": 0,
+      "modulesTransformed": 2366,
+      "seconds": 9.51,
+      "result": "pass",
+      "stdoutLog": "frontend-build.log"
+    },
+    {
+      "name": "Node syntax check (new probes)",
+      "command": "node --check tests/security/c-final-security-probe.mjs",
+      "exitCode": 0,
+      "result": "pass",
+      "note": "安全探针语法检查。"
+    }
+  ],
+  "notConfigured": [
+    {
+      "tool": "Checkstyle",
+      "result": "not configured",
+      "detail": "server/pom.xml 与 .github/workflows/ci.yml 未配置 Checkstyle 或等效 Java 风格静态检查插件；本项目最终摘要只列实际执行的 ESLint、vue-tsc、Vite build、Maven 编译/测试和脚本语法检查，不把未配置的 Checkstyle 写成通过。"
+    }
+  ],
+  "environmentNotes": [
+    "本机随附 Node 发行不带 npm，`pnpm --dir web run` 又尝试先校验/重装依赖并在无 TTY 时中止；因此按同一 node_modules 中的原始可执行文件运行等价 ESLint、vue-tsc、Vite build，判定以这些实际退出码和输出为准。",
+    "Vite build 首次在系统 TEMP 下清理 esbuild 临时文件时被 Windows 拒绝删除；将本次进程的 TEMP/TMP 指向 web/target/c-final-tmp 后原命令成功构建，未修改源码或依赖。",
+    "初次问题数没有独立基线日志：仓库中可核对的是最终提交的零告警/零诊断结果。历史迭代记录见过程记录；不推测未归档的初次计数。"
+  ],
+  "sourceCommitCheck": "被测源代码与 sourceCommit 一致；此轮只新增测试脚本、证据和文档，没有修改业务代码或依赖。"
+}
