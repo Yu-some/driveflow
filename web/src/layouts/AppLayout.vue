@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch, onUnmounted } from 'vue'
+import { computed, nextTick, ref, watch, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { HomeFilled, DataAnalysis, Tickets, Checked, Location, Service, Van, Connection, OfficeBuilding,
   PriceTag, User, Postcard, Reading, Picture, Fold, Expand, Menu } from '@element-plus/icons-vue'
@@ -11,6 +11,8 @@ import DriveIcon from '../components/DriveIcon.vue'
 import ServiceStatus from '../components/ServiceStatus.vue'
 import { useSession } from '../stores/session'
 import { connectInbox, inboxChanged, listMessages, type InboxConnection } from '../api/message'
+import { request } from '../api/client'
+import type { Order, Page } from '../api/order'
 
 const route = useRoute()
 const router = useRouter()
@@ -19,6 +21,74 @@ const menu = ref<HTMLDetailsElement>()
 const error = ref('')
 const unread = ref(false)
 const busy = ref(false)
+const selfPrompt = ref<HTMLDialogElement>()
+const selfPromptOrder = ref<Order>()
+let selfPromptBusy = false
+const SELF_PROMPT_KEY = 'driveflow:self-pickup-prompt:'
+const promptedThisSession = new Set<string>()
+
+function promptKey(order: Order) { return SELF_PROMPT_KEY + order.id + ':' + (order.orderVersion ?? 0) }
+function promptSeen(order: Order) {
+  const key = promptKey(order)
+  if (promptedThisSession.has(key)) return true
+  try { return localStorage.getItem(key) === '1' }
+  catch { return false }
+}
+function markPromptSeen(order: Order) {
+  const key = promptKey(order)
+  promptedThisSession.add(key)
+  try { localStorage.setItem(key, '1') }
+  catch { /* 本地存储不可用时仍可正常办理自助取车 */ }
+}
+function promptTime(value?: string | null) {
+  if (!value) return ''
+  const d = new Date(value)
+  if (Number.isNaN(d.getTime())) return ''
+  const parts = new Intl.DateTimeFormat('zh-CN', {
+    timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(d)
+  const get = (type: string) => parts.find(p => p.type === type)?.value ?? ''
+  return `${get('month')}-${get('day')} ${get('hour')}:${get('minute')}`
+}
+/**
+ * 普通用户订单审核通过后提醒进入自助取车。只在门店已开通自助取车、且该订单版本尚未提示过时弹出，
+ * 不改变订单状态，也不代替租车审批。管理员视图不弹。
+ */
+async function offerSelfPickup() {
+  if (route.meta.admin || session.user?.role !== 'USER' || selfPromptBusy || selfPrompt.value?.open) return
+  selfPromptBusy = true
+  try {
+    const pending = await request<Page<Order>>('/orders?status=APPROVED&page=1&size=20')
+    for (const order of pending.items) {
+      if (promptSeen(order)) continue
+      if (route.meta.admin || session.user?.role !== 'USER') return
+      const cap = await request<{ selfCheckout: boolean }>('/stores/' + order.pickupStoreId + '/self-service')
+      if (!cap.selfCheckout) continue
+      if (route.meta.admin || session.user?.role !== 'USER') return
+      selfPromptOrder.value = order
+      await nextTick()
+      if (!selfPrompt.value?.open) selfPrompt.value?.showModal()
+      // 用户正停在该订单详情页（SSE 不可用时也靠轮询发现审批结果）：通知详情重新拉取订单。
+      if (route.path === '/portal/orders' && String(route.query.id) === String(order.id))
+        window.dispatchEvent(new Event(inboxChanged))
+      return
+    }
+  } catch { /* 提示失败不阻断站内信与页面操作 */ }
+  finally { selfPromptBusy = false }
+}
+function dismissSelfPrompt() {
+  if (selfPromptOrder.value) markPromptSeen(selfPromptOrder.value)
+  selfPrompt.value?.close()
+  selfPromptOrder.value = undefined
+}
+function enterSelfPickup() {
+  const order = selfPromptOrder.value
+  if (!order) return
+  markPromptSeen(order)
+  selfPrompt.value?.close()
+  selfPromptOrder.value = undefined
+  void router.push({ path: '/portal/orders', query: { id: order.id, view: 'service', selfService: '1' } })
+}
 const links = [
   ['首页', '/portal'], ['车辆租赁', '/portal/vehicles'], ['优惠活动', '/portal/offers'],
   ['新闻资讯', '/portal/news'], ['帮助中心', '/portal/help'], ['我的订单', '/portal/orders'],
@@ -82,7 +152,10 @@ async function checkInbox() {
       try { unread.value = (await listMessages(true, 1, 1)).total > 0 }
       catch { unread.value = false }
     } while (inboxCheckAgain)
-  } finally { checkingInbox = false }
+  } finally {
+    checkingInbox = false
+    void offerSelfPickup()
+  }
 }
 function syncInbox() {
   const needed = !route.meta.admin && !!session.user
@@ -100,6 +173,10 @@ function syncInbox() {
 watch(() => [route.fullPath, route.meta.admin, session.user?.id], () => {
   drawer.value?.close()
   if (menu.value) menu.value.open = false
+  if (route.meta.admin || session.user?.role !== 'USER') {
+    selfPrompt.value?.close()
+    selfPromptOrder.value = undefined
+  }
   void checkInbox()
   syncInbox()
 }, { immediate: true })
@@ -109,6 +186,7 @@ onUnmounted(() => {
   clearInterval(countTimer)
   clearInterval(timer)
   inboxSocket?.close()
+  selfPrompt.value?.close()
 })
 </script>
 
@@ -183,6 +261,20 @@ onUnmounted(() => {
       <ServiceStatus :key="route.path" :admin="!!route.meta.admin && !session.user?.storeId" />
     </div>
   </footer>
+  <dialog ref="selfPrompt" class="self-prompt" aria-labelledby="self-prompt-title" @cancel.prevent="dismissSelfPrompt">
+    <template v-if="selfPromptOrder">
+      <div class="self-prompt-head">
+        <h3 id="self-prompt-title">订单已审核通过</h3>
+        <button type="button" class="soft" aria-label="关闭自助取车提示" @click="dismissSelfPrompt">×</button>
+      </div>
+      <p>订单 <b>{{ selfPromptOrder.orderNo }}</b> 已审核通过{{ selfPromptOrder.startAt ? `，约定取车时间为 ${promptTime(selfPromptOrder.startAt)}` : `，取车日期为 ${selfPromptOrder.startDate}` }}。取车门店已开通自助取车，可进入自助服务办理。</p>
+      <p class="self-prompt-tip">到达取车时间并完成付款、押金冻结后，在订单详情 →「单据与自助服务」核对里程、油电、车位并上传照片，模拟解锁成功后即可直接出车。</p>
+      <div class="self-prompt-actions">
+        <button type="button" class="soft" @click="dismissSelfPrompt">稍后办理</button>
+        <button type="button" class="go" @click="enterSelfPickup">进入自助取车</button>
+      </div>
+    </template>
+  </dialog>
   </div>
 </template>
 <style scoped>
@@ -191,6 +283,13 @@ onUnmounted(() => {
 .landing footer { margin-block:0; padding-block:clamp(12px,2vh,26px) }
 .menu p { padding: 8px 16px; }
 .guest { gap: 8px; }
+.self-prompt { width: min(480px, 94%); }
+.self-prompt-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.self-prompt-head h3 { margin: 0; font-size: 21px; }
+.self-prompt-head button { padding: 6px 10px; font-size: 18px; line-height: 1; }
+.self-prompt p { margin: 14px 0 0; line-height: 1.7; }
+.self-prompt-tip { color: var(--muted); font-size: 14px; }
+.self-prompt-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
 @media(max-width: 420px) {
   .brand { font-size: 17px; }
   .userbar { gap: 3px; }

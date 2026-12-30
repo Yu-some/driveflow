@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { request } from '../api/client'
 import { labels, orderError, orderWriter, type Order, type State } from '../api/order'
@@ -9,6 +9,7 @@ import { checkout, returnCar } from '../api/handover'
 import { settle } from '../api/settlement'
 import { events as loadEvents } from '../api/trace'
 import { uploadImage, loadAuthorizedPreview, uploadError } from '../api/file'
+import { inboxChanged } from '../api/message'
 import DriveIcon from './DriveIcon.vue'
 import CarPhoto from './CarPhoto.vue'
 import ReturnBooking from './ReturnBooking.vue'
@@ -204,6 +205,13 @@ watch(() => [props.id,props.admin,refreshKey.value], async (_,__,invalidate) => 
     if (current) { order.value = data; process.value = flow; events.value = timeline }
   } catch (e) { if (current) error.value = orderError(e) }
 }, { immediate:true })
+// 用户在订单详情页等待审批时，站内消息到达后重新拉取订单；审核通过后才会出现自助取车提醒和入口。
+// 仅在当前订单仍待审核时刷新，避免其他站内消息清空已载入页面（如自助取车表单）的填写内容。
+function refreshForInbox() {
+  if (!props.admin && order.value?.status === 'PENDING') refreshKey.value++
+}
+onMounted(() => window.addEventListener(inboxChanged, refreshForInbox))
+onUnmounted(() => window.removeEventListener(inboxChanged, refreshForInbox))
 
 function choose(action:string) {
   maintenance.value = false
