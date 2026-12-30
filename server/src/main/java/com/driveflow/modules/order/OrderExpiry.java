@@ -3,7 +3,6 @@ package com.driveflow.modules.order;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -11,7 +10,6 @@ import java.util.List;
 import java.util.function.LongConsumer;
 
 @Component
-@EnableScheduling
 public class OrderExpiry {
     private static final Logger LOG = LoggerFactory.getLogger(OrderExpiry.class);
     private final JdbcClient db;

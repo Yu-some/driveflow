@@ -177,3 +177,7 @@ PR 冲突处理：main 在 PR #59/#60 后推进到 `392a502`，与 `web/src/api/
 ## 2026-12-30 准驾车型 C2 修复
 
 用户问“为啥驾驶证认证只能 C1，不能 C2 吗”。排查确认认证接口和审核界面早已允许 C2，但 `OrderService`、`OrderChanges`、`BookingPricing`、`PaymentService` 四个调用点写死要求 `"C1"`，导致 C2 审核通过后交车/续租被拒、自动挡也无法享受模拟免押。新增 `DriverLicenseService.requiredClass(gearbox)`，按车辆挡位映射：手动挡 C1、自动挡 C2（C1/C2 均可），四个调用点全部改为读取当前车辆 gearbox；旧三参数 `applyDeposit` 保留 C1 兼容语义。补 C2 资格、报价/首付/交车挡位校验、续租桩测试，前端错误文案和认证提示同步。空库 21 个迁移到 v29，全量 **161 项通过**；定向三类 21 项通过；前端 typecheck、ESLint、Vite build 通过。
+
+## 2026-12-30 CI push check 偶发失败的排查与修复
+
+用户截图显示 PR #68 合并到 main 后 `DriveFlow / check (push)` 失败，但同一提交的 PR check 通过。读取 GitHub Actions job 162951130190 日志：161 项测试只剩 `NewsIntegrationTest.publicVisibilityFollowsExactPublishAndExpiryWindow` 报 Mockito `UnfinishedStubbingException`；同一时刻 `scheduling-1` 线程执行 `OrderExpiry.scan()` 并调用 `Availability.now()/clock.instant()`，与测试第 114 行用 `doReturn(...).when(clock).instant()` 给共享 `Clock` spy 打桩并发，日志中立即出现 `NullPointerException: instant`。这是既有定时任务与测试隔离的竞态，不是 C1/C2 业务断言失败。修复：把 `@EnableScheduling` 从 `OrderExpiry` 移到 `SchedulingConfig`，用 `driveflow.scheduling-enabled` 条件控制（缺省 true，生产不变）；在 `pom.xml` 的 surefire 配置中给自动测试设置 `driveflow.scheduling-enabled=false`，保留 `OrderExpiry`/`OrderReminderJob` Bean 供测试直接调用 `scan()`，只关闭后台调度线程。验证：空库全量 **161 项通过，0 失败 0 错误 0 跳过**，测试日志中无 `scheduling-` 线程活动；定向 News/Order/OrderTimeSlot/MessagePush 31 项通过。
