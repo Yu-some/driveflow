@@ -15,6 +15,8 @@ const router = createRouter({
       children: [
         { path: 'portal', component: () => import('../views/portal/PortalHome.vue') },
         { path: 'portal/vehicles', component: () => import('../views/portal/PortalHome.vue') },
+        { path: 'portal/license', component: () => import('../views/portal/user/LicenseView.vue'),
+          beforeEnter: () => useSession().user?.role === 'USER' || '/portal/profile' },
         { path: 'portal/profile', component: () => import('../views/portal/user/ProfileView.vue') },
         { path: 'portal/member', component: () => import('../views/portal/user/MemberCenterView.vue') },
         { path: 'portal/news', meta: { public: true }, component: () => import('../views/portal/PortalInfo.vue') },

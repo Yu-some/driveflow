@@ -1,10 +1,25 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useSession } from '../../../stores/session'
 import { updateProfile, userError } from '../../../api/user'
 import DriveIcon from '../../../components/DriveIcon.vue'
-import DriverLicensePanel from '../../../components/DriverLicensePanel.vue'
+import { getDriverLicense, type DriverLicense, type LicenseStatus } from '../../../api/license'
+
+const license = ref<DriverLicense>()
+const failed = ref(false)
+const labels: Record<LicenseStatus, [string, string]> = {
+  MISSING: ['未认证', '去认证'],
+  PENDING_REVIEW: ['审核中', '查看进度'],
+  VERIFIED: ['已认证', '查看认证'],
+  REJECTED: ['未通过', '重新提交'],
+  EXPIRED: ['已过期', '更新认证'],
+}
+onMounted(async () => {
+  if (session.user?.role !== 'USER') return
+  try { license.value = await getDriverLicense() }
+  catch { failed.value = true }
+})
 
 const router = useRouter()
 const route = useRoute()
@@ -13,7 +28,6 @@ const bookingReturn = computed(() => {
   const value = route.query.return
   return typeof value === 'string' && value.startsWith('/portal/book') ? value : ''
 })
-const licenseUpdate = computed(() => route.query.licenseUpdate === '1')
 const form = reactive({
   nickname: session.user?.nickname ?? '',
   phone: session.user?.phone ?? '',
@@ -78,6 +92,17 @@ function backToBooking() {
           <div><dt>账号状态</dt><dd><span class="pill active">{{ session.user?.status === 'ACTIVE' ? '正常使用' : '已停用' }}</span></dd></div>
           <div><dt>账号编号</dt><dd>{{ session.user?.id }}</dd></div>
         </dl>
+        <div v-if="session.user?.role === 'USER'" class="qualification">
+          <div class="split">
+            <b>驾驶资格认证</b>
+            <span v-if="license" class="pill" :class="{active: license.status === 'VERIFIED'}">{{ labels[license.status][0] }}</span>
+            <span v-else class="sub">{{ failed ? '暂时无法获取状态' : '查询中…' }}</span>
+          </div>
+          <p v-if="license?.license" class="sub">{{ license.license.licenseClass }} · 有效期至 {{ license.license.validUntil }}</p>
+          <RouterLink :to="{path:'/portal/license', query:bookingReturn ? {return:bookingReturn, licenseUpdate:route.query.licenseUpdate} : {}}">
+            {{ license ? labels[license.status][1] : '查看认证' }} ›
+          </RouterLink>
+        </div>
         <p class="note">账号、角色和状态由门店统一管理，个人资料页只能修改昵称与联系电话。</p>
       </section>
       <form class="box profile-form" @submit.prevent="save">
@@ -97,7 +122,6 @@ function backToBooking() {
           <button class="soft" type="button" @click="router.push('/portal')">返回首页</button>
         </div>
       </form>
-      <DriverLicensePanel :allow-update="!!bookingReturn && licenseUpdate" />
       <section v-if="session.user?.role === 'USER'" class="box member-entry">
         <div class="split">
           <h3><DriveIcon name="coins" />会员中心</h3>
@@ -110,6 +134,10 @@ function backToBooking() {
 </template>
 
 <style scoped>
+.qualification { padding:12px 14px; text-align:left; border-radius:10px; background:#f5f8fd }
+.qualification p { margin-top:5px }
+.qualification a { display:inline-block; margin-top:6px; font-size:14px; font-weight:600; color:#075ecc; text-decoration:none }
+.qualification a:hover { text-decoration:underline }
 .profile-grid { display:grid; grid-template-columns:minmax(260px,.72fr) minmax(0,1.4fr); gap:22px; align-items:start; }
 .identity { text-align:center; }
 .identity h3 { font-size:22px; margin-top:6px; }
