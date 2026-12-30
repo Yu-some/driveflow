@@ -41,7 +41,7 @@ public class OrderController {
 
     /**
      * 新预约只支持分时：公开接口只接收 startAt/endAt（带偏移的半小时时刻），
-     * 不再接收自然日 startDate/endDate。历史自然日旧单仍可查询、结算。
+     * 不再接收自然日 startDate/endDate。历史自然日旧单已由 V23 数据迁移删除。
      */
     public record QuoteInput(@NotNull @Pattern(regexp = "[1-9][0-9]{0,17}") String vehicleId,
                              OffsetDateTime startAt, OffsetDateTime endAt,

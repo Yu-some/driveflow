@@ -54,9 +54,9 @@ export interface Order {
   vehicleId: string
   startDate: string
   endDate: string
-  /** T16 时分订单的约定取还时刻（带偏移，北京时间）；旧自然日单为空 */
-  startAt?: string | null
-  endAt?: string | null
+  /** 约定取还时刻（带偏移，北京时间）；新单均为分时订单 */
+  startAt: string
+  endAt: string
   orderVersion?: number
   selfReturnPending?: boolean
   vehicleInRepair?: boolean
