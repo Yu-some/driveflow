@@ -64,7 +64,7 @@ public class VehicleAdmin {
     @ResponseStatus(CREATED)
     @Transactional
     public ApiResponse<AdminVehicle> create(@AuthenticationPrincipal UserView actor, @Valid @RequestBody Input input) {
-        if (input.status() == Status.TRANSFER)
+        if (isTransferStatus(input.status()))
             throw new ResponseStatusException(BAD_REQUEST, "INVALID_STATUS");
         long location = input.storeId() != null ? input.storeId() : actor.storeId() == null ? 1L : actor.storeId();
         actor.requireStore(location);
@@ -99,9 +99,9 @@ public class VehicleAdmin {
                 .param(id).query(String.class).optional()
                 .map(Status::valueOf)
                 .orElseThrow(() -> new ResponseStatusException(NOT_FOUND, "VEHICLE_NOT_FOUND"));
-        if (input.status() == Status.TRANSFER)
+        if (isTransferStatus(input.status()))
             throw new ResponseStatusException(BAD_REQUEST, "INVALID_STATUS");
-        if (current == Status.TRANSFER && input.status() != null)
+        if (isTransferStatus(current) && input.status() != null)
             throw new ResponseStatusException(CONFLICT, "VEHICLE_IN_TRANSFER");
         actor.requireStore(require(id).currentStoreId());
         var sets = new ArrayList<String>();
@@ -149,6 +149,10 @@ public class VehicleAdmin {
         long taken = db.sql("SELECT COUNT(*) FROM vehicle WHERE plate_no=? AND id<>?")
                 .params(plate, self).query(Long.class).single();
         if (taken > 0) throw new ResponseStatusException(CONFLICT, "PLATE_TAKEN");
+    }
+
+    private static boolean isTransferStatus(Status status) {
+        return status == Status.TRANSFER || status == Status.PENDING_INBOUND;
     }
 
     private void replaceImages(long vehicleId, List<String> imageIds) {

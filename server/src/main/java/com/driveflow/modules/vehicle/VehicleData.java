@@ -15,7 +15,7 @@ import java.util.List;
 public final class VehicleData {
     private VehicleData() {}
 
-    public enum Status { DRAFT, LISTED, MAINTENANCE, OFFLINE, TRANSFER }
+    public enum Status { DRAFT, LISTED, MAINTENANCE, OFFLINE, TRANSFER, PENDING_INBOUND }
     public enum Energy { PETROL, HYBRID, EV }
     public enum Gearbox { AUTO, MANUAL }
 

@@ -5956,8 +5956,8 @@
     },
     "/admin/transfer-requests/{requestId}/items/{itemId}/receive": {
       "post": {
-        "summary": "确认到店",
-        "description": "仅调入店管理员；车辆迁入申请门店并恢复在售",
+        "summary": "到店检查并入库",
+        "description": "仅调入店管理员；核对到店检查结果并记录入库后的车辆状态（已上架/维保中/已下架），确认后车辆迁入申请门店并设置为所选状态",
         "parameters": [
           {
             "name": "requestId",
@@ -5980,6 +5980,16 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferInboundInput"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "操作成功",
@@ -6145,7 +6155,8 @@
               "LISTED",
               "MAINTENANCE",
               "OFFLINE",
-              "TRANSFER"
+              "TRANSFER",
+              "PENDING_INBOUND"
             ]
           },
           "plateNo": {
@@ -7915,6 +7926,19 @@
           "type": "string",
           "format": "date-time",
           "nullable": true
+        },
+        "inboundStatus": {
+          "type": "string",
+          "enum": [
+            "LISTED",
+            "MAINTENANCE",
+            "OFFLINE"
+          ],
+          "nullable": true
+        },
+        "inspectionNote": {
+          "type": "string",
+          "nullable": true
         }
       },
       "required": [
@@ -8034,6 +8058,26 @@
       "required": [
         "requests",
         "models"
+      ]
+    },
+    "TransferInboundInput": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "LISTED",
+            "MAINTENANCE",
+            "OFFLINE"
+          ]
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 300
+        }
+      },
+      "required": [
+        "status"
       ]
     }
     }

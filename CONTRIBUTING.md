@@ -31,7 +31,7 @@ V1–V15 已合入的迁移保持不变。新迁移按负责人使用约定号�
 | V24–V27 | C | 会员、积分、评价、券包及账号、权限、消息、文件、服务工单补充 |
 | V28–V31 | D | 收银台、押金、退款、资金流水、交接、结算、合同/发票、租后账务补充（V29、V30 已由 A 的已合入迁移占用；D 使用 V31，V28 尚未使用） |
 
-其中各人末尾的号码预留给本人。新增迁移前先检查最新 main 与同行分支；号段用完再统一协商顺延，不修改已合入的历史脚本。截至 2026-12-30：`V29__swap_handover_evidence.sql`、`V30__rental_flow.sql` 由 A 提交并已合入 main，占用原 D 号段中的 V29、V30；D 的门店统计索引迁移使用 `V31__store_network_indexes.sql`（PR #81），V28 尚未使用；C 已使用 `V24__payment_sessions.sql` 与 `V25__order_reminders.sql`；B 的车辆调入申请四步流程使用 `V20__vehicle_transfer_request.sql`。后续不再复用已占用号码，需要更多号码时协商顺延。
+其中各人末尾的号码预留给本人。新增迁移前先检查最新 main 与同行分支；号段用完再统一协商顺延，不修改已合入的历史脚本。截至 2026-12-30：`V29__swap_handover_evidence.sql`、`V30__rental_flow.sql` 由 A 提交并已合入 main，占用原 D 号段中的 V29、V30；D 的门店统计索引迁移使用 `V31__store_network_indexes.sql`（PR #81），V28 尚未使用；C 已使用 `V24__payment_sessions.sql` 与 `V25__order_reminders.sql`；B 的车辆调入申请四步流程使用 `V20__vehicle_transfer_request.sql`，后续的待入库与入库检查使用 `V21__inbound_inspection.sql`。后续不再复用已占用号码，需要更多号码时协商顺延。
 
 Flyway 启用 `out-of-order`，以便已经迁移到 V26 的库补跑订单报价有效期 V17。各号段的新增脚本应同时验证空库和现有主分支数据库的升级。
 

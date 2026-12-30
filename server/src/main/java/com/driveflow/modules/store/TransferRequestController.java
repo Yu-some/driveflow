@@ -30,6 +30,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -39,15 +40,14 @@ import static org.springframework.http.HttpStatus.FORBIDDEN;
 import static org.springframework.http.HttpStatus.NOT_FOUND;
 
 /**
- * 车辆调入申请：缺车门店发起，总部匹配车辆并批准，调出店确认发车，调入店确认到店。
+ * 车辆调入申请：缺车门店发起，总部匹配车辆并批准（车辆进入待入库），
+ * 调出店确认发车，调入店检查并记录最终状态后确认入库。
  * 原有的单车直接调度接口保留，新的申请单流程不复用旧接口的状态机。
  */
 @RestController
 @RequestMapping("/api/v1")
 @Transactional(isolation = Isolation.READ_COMMITTED)
 public class TransferRequestController {
-    private static final Set<String> ACTIVE_TRANSFER_STATUSES = Set.of("PENDING", "MATCHED", "DISPATCHED");
-
     private final JdbcClient db;
     private final BookingPricing pricing;
     private final Availability availability;
@@ -74,6 +74,8 @@ public class TransferRequestController {
             List<@Positive Long> vehicleIds,
             @Size(max = 300) String note) {}
 
+    public record InboundInput(@NotBlank String status, @Size(max = 300) String note) {}
+
     public record Candidate(long vehicleId, String plateNo, String brand, String model, String category,
                             long homeStoreId, long currentStoreId) {}
 
@@ -81,7 +83,7 @@ public class TransferRequestController {
                            long fromStoreId, long toStoreId, String status,
                            Long dispatchedBy, String dispatchedByName, LocalDateTime dispatchedAt,
                            Long receivedBy, String receivedByName, LocalDateTime receivedAt,
-                           LocalDateTime movedAt) {}
+                           LocalDateTime movedAt, String inboundStatus, String inspectionNote) {}
 
     public record RequestView(long id, long requestingStoreId, String model, int quantity,
                               LocalDateTime expectedArrivalAt, String reason, String status,
@@ -207,7 +209,7 @@ public class TransferRequestController {
         if (!"PENDING".equals(lockedRequest.status()))
             throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
         for (LockedVehicle vehicle : lockedVehicles) {
-            lifecycle.changeStatus(vehicle.id(), Status.TRANSFER);
+            lifecycle.changeStatus(vehicle.id(), Status.PENDING_INBOUND);
             db.sql("""
                     INSERT INTO vehicle_transfer(
                         request_id,vehicle_id,from_store_id,to_store_id,operator_id,reviewer_id,status)
@@ -237,7 +239,7 @@ public class TransferRequestController {
         if (!"APPROVED".equals(request.status()) || !"MATCHED".equals(item.status()))
             throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
         var vehicle = pricing.lockVehicle(item.vehicleId());
-        if (!"TRANSFER".equals(vehicle.status()) || pricing.location(item.vehicleId()) != item.fromStoreId())
+        if (!"PENDING_INBOUND".equals(vehicle.status()) || pricing.location(item.vehicleId()) != item.fromStoreId())
             throw new ResponseStatusException(CONFLICT, "TRANSFER_CONFLICT");
         db.sql("""
                 UPDATE vehicle_transfer
@@ -251,8 +253,10 @@ public class TransferRequestController {
 
     @PostMapping("/admin/transfer-requests/{requestId}/items/{itemId}/receive")
     public ApiResponse<RequestView> receive(@AuthenticationPrincipal UserView actor, @PathVariable long requestId,
-                                            @PathVariable long itemId) {
+                                            @PathVariable long itemId, @Valid @RequestBody InboundInput input) {
         requireManager(actor);
+        Status finalStatus = inboundStatus(input.status());
+        String note = input.note() == null || input.note().isBlank() ? null : input.note().strip();
         TransferRow snapshot = transferRow(requestId, itemId, false);
         pricing.lockVehicle(snapshot.vehicleId());
         TransferRow item = transferRow(requestId, itemId, true);
@@ -261,22 +265,24 @@ public class TransferRequestController {
         if (!"APPROVED".equals(request.status()) || !"DISPATCHED".equals(item.status()))
             throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
         var vehicle = pricing.lockVehicle(item.vehicleId());
-        if (!"TRANSFER".equals(vehicle.status()) || pricing.location(item.vehicleId()) != item.fromStoreId())
+        if (!"PENDING_INBOUND".equals(vehicle.status()) || pricing.location(item.vehicleId()) != item.fromStoreId())
             throw new ResponseStatusException(CONFLICT, "TRANSFER_CONFLICT");
         lifecycle.relocate(item.vehicleId(), item.toStoreId());
-        lifecycle.changeStatus(item.vehicleId(), Status.LISTED);
+        lifecycle.changeStatus(item.vehicleId(), finalStatus);
         db.sql("""
                 UPDATE vehicle_transfer
-                   SET status='COMPLETED',received_by=?,received_at=NOW(3),moved_at=NOW(3)
+                   SET status='COMPLETED',received_by=?,received_at=NOW(3),moved_at=NOW(3),
+                       inbound_status=?,inspection_note=?
                  WHERE id=? AND status='DISPATCHED'
-                """).params(Long.valueOf(actor.id()), itemId).update();
+                """).params(Long.valueOf(actor.id()), finalStatus.name(), note, itemId).update();
         int remaining = db.sql("SELECT COUNT(*) FROM vehicle_transfer WHERE request_id=? AND status<>'COMPLETED'")
                 .param(requestId).query(Integer.class).single();
         if (remaining == 0)
             db.sql("UPDATE vehicle_transfer_request SET status='COMPLETED' WHERE id=? AND status='APPROVED'")
                     .param(requestId).update();
         audit.record(Long.parseLong(actor.id()), "TRANSFER_RECEIVED", "TRANSFER", itemId,
-                Map.of("requestId", requestId, "vehicleId", item.vehicleId(), "toStoreId", item.toStoreId()));
+                Map.of("requestId", requestId, "vehicleId", item.vehicleId(), "toStoreId", item.toStoreId(),
+                        "inboundStatus", finalStatus.name(), "inspectionNote", note == null ? "" : note));
         return ApiResponse.ok(view(requestId));
     }
 
@@ -326,6 +332,7 @@ public class TransferRequestController {
                         db.sql("""
                                 SELECT t.id,t.vehicle_id,v.plate_no,v.model,v.category,t.from_store_id,t.to_store_id,
                                        t.status,t.dispatched_by,t.dispatched_at,t.received_by,t.received_at,t.moved_at,
+                                       t.inbound_status,t.inspection_note,
                                        du.nickname AS dispatched_name,ru.nickname AS received_name
                                   FROM vehicle_transfer t
                                   JOIN vehicle v ON v.id=t.vehicle_id
@@ -340,7 +347,8 @@ public class TransferRequestController {
                                 tr.getObject("dispatched_at", LocalDateTime.class),
                                 tr.getObject("received_by", Long.class), tr.getString("received_name"),
                                 tr.getObject("received_at", LocalDateTime.class),
-                                tr.getObject("moved_at", LocalDateTime.class))).list()))
+                                tr.getObject("moved_at", LocalDateTime.class),
+                                tr.getString("inbound_status"), tr.getString("inspection_note"))).list()))
                 .single();
     }
 
@@ -349,6 +357,15 @@ public class TransferRequestController {
                 SELECT COUNT(*) FROM vehicle_transfer
                  WHERE vehicle_id=? AND status IN ('PENDING','MATCHED','DISPATCHED')
                 """).param(vehicleId).query(Integer.class).single() > 0;
+    }
+
+    private static Status inboundStatus(String value) {
+        return switch (value == null ? "" : value.strip().toUpperCase(Locale.ROOT)) {
+            case "LISTED" -> Status.LISTED;
+            case "MAINTENANCE" -> Status.MAINTENANCE;
+            case "OFFLINE" -> Status.OFFLINE;
+            default -> throw new ResponseStatusException(BAD_REQUEST, "INVALID_INBOUND_STATUS");
+        };
     }
 
     private static void requireManager(UserView actor) {

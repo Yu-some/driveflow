@@ -6,7 +6,8 @@ import {
   approveTransferRequest, createTransferRequest, dispatchTransfer, listTransferCandidates,
   listTransferRequests, receiveTransfer, rejectTransferRequest, transferError,
   transferItemStatusLabels, transferRequestStatusLabels,
-  type TransferBoard, type TransferCandidate, type TransferItem, type TransferRequest, type TransferRequestInput,
+  type TransferBoard, type TransferCandidate, type TransferInboundInput, type TransferItem,
+  type TransferRequest, type TransferRequestInput,
 } from '../../api/transfer'
 
 const session = useSession()
@@ -23,8 +24,15 @@ const candidates = reactive<Record<number, TransferCandidate[]>>({})
 const selected = reactive<Record<number, number[]>>({})
 const candidateOpen = reactive<Record<number, boolean>>({})
 const candidateLoading = reactive<Record<number, boolean>>({})
+const inspectionOpen = reactive<Record<number, boolean>>({})
+const inspectionStatus = reactive<Record<number, string>>({})
+const inspectionNote = reactive<Record<number, string>>({})
 
-const steps = ['门店申请', '总部匹配批准', '调出店确认发车', '调入店确认到店']
+const steps = ['门店申请', '总部匹配批准', '调出店确认发车', '调入店检查入库']
+const inboundStatuses: [string, string][] = [
+  ['LISTED', '已上架（可租）'], ['MAINTENANCE', '维保中'], ['OFFLINE', '已下架'],
+]
+const inboundStatusLabels: Record<string, string> = Object.fromEntries(inboundStatuses)
 
 function defaultArrival() {
   const date = new Date()
@@ -155,7 +163,7 @@ async function approve(req: TransferRequest) {
   busy.value = true
   try {
     await approveTransferRequest(req.id, [...ids])
-    notice.value = `申请 #${req.id} 已批准并匹配 ${req.quantity} 辆车，等待调出店确认发车。`
+    notice.value = `申请 #${req.id} 已批准并匹配 ${req.quantity} 辆车，车辆已标记为“待入库”，等待调出店确认发车。`
     delete candidates[req.id]
     delete candidateOpen[req.id]
     await load()
@@ -184,19 +192,40 @@ async function reject(req: TransferRequest) {
   }
 }
 
-async function act(req: TransferRequest, item: TransferItem, action: 'dispatch' | 'receive') {
+async function dispatchItem(req: TransferRequest, item: TransferItem) {
   if (busy.value) return
   error.value = ''
   notice.value = ''
   busy.value = true
   try {
-    if (action === 'dispatch') {
-      await dispatchTransfer(req.id, item.id)
-      notice.value = `${item.plateNo} 已确认发车，等待调入店确认到店。`
-    } else {
-      await receiveTransfer(req.id, item.id)
-      notice.value = `${item.plateNo} 已确认到店。`
-    }
+    await dispatchTransfer(req.id, item.id)
+    notice.value = `${item.plateNo} 已确认发车，车辆保持“待入库”，等待调入店检查并入库。`
+    await load()
+  } catch (e) {
+    error.value = transferError(e)
+  } finally {
+    busy.value = false
+  }
+}
+
+function openInspection(item: TransferItem) {
+  inspectionOpen[item.id] = true
+  if (!inspectionStatus[item.id]) inspectionStatus[item.id] = 'LISTED'
+}
+
+async function completeInbound(req: TransferRequest, item: TransferItem) {
+  if (busy.value) return
+  const input: TransferInboundInput = {
+    status: inspectionStatus[item.id] || 'LISTED',
+    note: (inspectionNote[item.id] || '').trim(),
+  }
+  error.value = ''
+  notice.value = ''
+  busy.value = true
+  try {
+    await receiveTransfer(req.id, item.id, input)
+    notice.value = `${item.plateNo} 已检查并入库，车辆状态：${inboundStatusLabels[input.status] || input.status}。`
+    inspectionOpen[item.id] = false
     await load()
   } catch (e) {
     error.value = transferError(e)
@@ -213,7 +242,7 @@ onMounted(() => { void load() })
     <div class="split title">
       <div>
         <h2>车辆调拨</h2>
-        <p class="sub">缺车门店发起调入申请 → 总部匹配车辆并批准 → 调出店确认发车 → 调入店确认到店</p>
+        <p class="sub">缺车门店发起调入申请 → 总部匹配车辆并批准（车辆待入库）→ 调出店确认发车 → 调入店检查车辆、记录状态后入库</p>
       </div>
       <button class="soft" :disabled="loading" @click="refresh">{{ loading ? '加载中…' : '刷新' }}</button>
     </div>
@@ -230,7 +259,7 @@ onMounted(() => { void load() })
 
     <section v-if="branch" class="box request-create">
       <h3>发起调入申请</h3>
-      <p class="sub">当前门店：{{ name(branch) }}。提交后由总部匹配车辆，调出店确认发车后，再由本店确认到店。</p>
+      <p class="sub">当前门店：{{ name(branch) }}。提交后由总部匹配车辆，调出店确认发车后，车辆进入待入库；本店到店检查并记录车辆状态后才正式入库。</p>
       <form @submit.prevent="submitRequest">
         <div class="grid">
           <label>车型（车辆型号）
@@ -287,6 +316,7 @@ onMounted(() => { void load() })
           <template v-if="req.reviewedAt"> · 审批：{{ req.reviewedByName || ('用户 ' + req.reviewedBy) }} {{ formatTime(req.reviewedAt) }}</template>
         </p>
         <p v-if="req.reviewNote" class="error"><b>审批备注：</b>{{ req.reviewNote }}</p>
+        <p v-if="req.status === 'APPROVED'" class="sub approved-tip">车辆已标记为“待入库”，需调入店检查并记录车辆状态后才会正式入库并恢复可租。</p>
 
         <div v-if="req.items.length" class="transfer-items">
           <div v-for="item in req.items" :key="item.id" class="transfer-item">
@@ -298,17 +328,39 @@ onMounted(() => { void load() })
             <span :class="itemStatusClass(item.status)">{{ transferItemStatusLabels[item.status] || item.status }}</span>
             <div class="item-actions">
               <button v-if="item.status === 'MATCHED' && item.fromStoreId === branch" class="go"
-                :disabled="busy" @click="act(req, item, 'dispatch')">确认发车</button>
+                :disabled="busy" @click="dispatchItem(req, item)">确认发车</button>
               <button v-if="item.status === 'DISPATCHED' && item.toStoreId === branch" class="go"
-                :disabled="busy" @click="act(req, item, 'receive')">确认到店</button>
+                :disabled="busy" @click="openInspection(item)">到店检查并入库</button>
             </div>
             <p v-if="item.dispatchedAt || item.receivedAt" class="sub item-times">
               <template v-if="item.dispatchedAt">发车：{{ item.dispatchedByName || ('用户 ' + item.dispatchedBy) }} {{ formatTime(item.dispatchedAt) }}　</template>
-              <template v-if="item.receivedAt">到店：{{ item.receivedByName || ('用户 ' + item.receivedBy) }} {{ formatTime(item.receivedAt) }}</template>
+              <template v-if="item.receivedAt">入库：{{ item.receivedByName || ('用户 ' + item.receivedBy) }} {{ formatTime(item.receivedAt) }}</template>
             </p>
+            <p v-if="item.inboundStatus" class="sub item-times">
+              入库状态：{{ inboundStatusLabels[item.inboundStatus] || item.inboundStatus }}
+              <template v-if="item.inspectionNote">　检查记录：{{ item.inspectionNote }}</template>
+            </p>
+            <div v-if="item.status === 'DISPATCHED' && item.toStoreId === branch && inspectionOpen[item.id]" class="inspection-box">
+              <p class="sub">请核对车辆后选择入库后的实际车辆状态；提交前车辆保持“待入库”，不会恢复可租。</p>
+              <div class="grid">
+                <label>入库后车辆状态
+                  <select v-model="inspectionStatus[item.id]">
+                    <option v-for="[value, label] in inboundStatuses" :key="value" :value="value">{{ label }}</option>
+                  </select>
+                </label>
+                <label>检查记录（选填）
+                  <input v-model="inspectionNote[item.id]" maxlength="300"
+                    placeholder="例如：外观正常，里程和随车物品已核对">
+                </label>
+              </div>
+              <div class="row">
+                <button type="button" class="go" :disabled="busy" @click="completeInbound(req, item)">确认入库</button>
+                <button type="button" class="soft" :disabled="busy" @click="inspectionOpen[item.id] = false">取消</button>
+              </div>
+            </div>
           </div>
         </div>
-        <p v-else-if="req.status === 'PENDING'" class="sub">等待总部匹配车辆并批准；批准后这里会出现具体车辆及发车、到店状态。</p>
+        <p v-else-if="req.status === 'PENDING'" class="sub">等待总部匹配车辆并批准；批准后这里会出现具体车辆及发车、待入库状态。</p>
         <p v-else-if="req.status === 'REJECTED'" class="sub">申请已驳回，没有匹配车辆。</p>
 
         <div v-if="isHeadquarters && req.status === 'PENDING'" class="hq-match">
@@ -365,6 +417,7 @@ onMounted(() => { void load() })
 .flow-progress span.done { background:#e5f8ef; color:#0b7949; }
 .flow-progress span.current { background:#e8f3ff; color:#1763b8; font-weight:700; }
 .request-reason { margin:8px 0; }
+.approved-tip { color:#1763b8; }
 .transfer-items { margin-top:12px; border:1px solid var(--line); border-radius:12px; overflow:hidden; }
 .transfer-item { display:grid; grid-template-columns:minmax(180px,1.2fr) minmax(180px,1.2fr) auto auto; align-items:center;
   gap:10px 16px; padding:12px 14px; border-top:1px solid var(--line); }
@@ -374,6 +427,10 @@ onMounted(() => { void load() })
 .item-route { color:#42566c; }
 .item-actions { display:flex; justify-content:flex-end; }
 .item-times { grid-column:1/-1; margin:0; }
+.inspection-box { grid-column:1/-1; padding:12px; border:1px solid #cfe0f5; border-radius:10px; background:#f7fbff; }
+.inspection-box .grid { display:grid; grid-template-columns:minmax(190px,.8fr) minmax(260px,1.4fr); gap:12px; margin:10px 0; }
+.inspection-box label { display:flex; flex-direction:column; gap:6px; font-weight:600; }
+.inspection-box .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin:0; }
 .hq-match { margin-top:14px; padding-top:14px; border-top:1px dashed var(--line); }
 .hq-match .row { display:flex; flex-wrap:wrap; gap:10px; margin:0 0 10px; align-items:center; }
 .candidate-box { display:flex; flex-direction:column; gap:8px; padding:12px; background:#f8fbff; border-radius:10px; }
@@ -384,5 +441,6 @@ onMounted(() => { void load() })
 @media(max-width:900px) {
   .transfer-item { grid-template-columns:1fr; }
   .item-actions { justify-content:flex-start; }
+  .inspection-box .grid { grid-template-columns:1fr; }
 }
 </style>
