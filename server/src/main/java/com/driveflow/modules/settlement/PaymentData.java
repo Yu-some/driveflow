@@ -13,7 +13,7 @@ public final class PaymentData {
     /** 单笔资金流水。businessKey 固定为「订单 + 阶段 + 押金类型」，同一业务动作重试复用同一条记录。 */
     public record Entry(long id, String businessKey, String kind, String amount, String status,
                         Long sourceEntryId, String billNo, String failureReason,
-                        String createdAt, String succeededAt) {}
+                        String createdAt, String succeededAt, String channel) {}
 
     /** 押金明细：VEHICLE 车辆押金、TRAFFIC 违章押金；状态 FROZEN/WAIVED/RELEASED/PARTIALLY_DEDUCTED/DEDUCTED/RELEASE_FAILED。 */
     public record Deposit(String type, String amount, String status) {}
@@ -27,8 +27,22 @@ public final class PaymentData {
     }
 
     /** 付款入参：INITIAL 首付租金与押金，BALANCE 归还后补款；simulateFailure 用于演练失败分支。 */
-    public record Pay(String kind, Boolean simulateFailure, String billNo, Integer orderVersion) {
-        public Pay(String kind, Boolean simulateFailure) { this(kind, simulateFailure, null, null); }
-        public Pay(String kind, Boolean simulateFailure, String billNo) { this(kind, simulateFailure, billNo, null); }
+    public record Pay(String kind, Boolean simulateFailure, String billNo, Integer orderVersion,
+                      String channel, Long paymentSessionId) {
+        public Pay(String kind, Boolean simulateFailure) { this(kind, simulateFailure, null, null, null, null); }
+        public Pay(String kind, Boolean simulateFailure, String billNo) {
+            this(kind, simulateFailure, billNo, null, null, null);
+        }
+        public Pay(String kind, Boolean simulateFailure, String billNo, Integer orderVersion) {
+            this(kind, simulateFailure, billNo, orderVersion, null, null);
+        }
     }
+
+    /** 创建（或刷新）一笔模拟付款二维码的入参。 */
+    public record SessionInput(String kind, String channel, Integer orderVersion, String billNo) {}
+
+    /** 十分钟有效的模拟付款会话。qrPayload 仅供前端绘制演示二维码，不对接真实支付。 */
+    public record PaymentSession(long id, long orderId, String kind, String channel, String amount,
+                                 String status, String qrToken, String qrPayload, Integer orderVersion,
+                                 String billNo, Instant createdAt, Instant expiresAt, long remainingSeconds) {}
 }

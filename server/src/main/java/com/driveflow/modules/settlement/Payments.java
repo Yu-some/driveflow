@@ -3,8 +3,11 @@ package com.driveflow.modules.settlement;
 import com.driveflow.common.ApiResponse;
 import com.driveflow.modules.settlement.PaymentData.Ledger;
 import com.driveflow.modules.settlement.PaymentData.Pay;
+import com.driveflow.modules.settlement.PaymentData.PaymentSession;
+import com.driveflow.modules.settlement.PaymentData.SessionInput;
 import com.driveflow.modules.user.entity.Account.UserView;
 import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -13,6 +16,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.UUID;
@@ -36,6 +40,13 @@ public class Payments {
             throw new ResponseStatusException(BAD_REQUEST, "ORDER_VERSION_REQUIRED");
         }
         return ApiResponse.ok(payments.pay(actor, id, input));
+    }
+
+    @PostMapping("/orders/{id}/payment-sessions")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ApiResponse<PaymentSession> createSession(@AuthenticationPrincipal UserView actor, @PathVariable long id,
+                                                     @RequestBody SessionInput input) {
+        return ApiResponse.ok(payments.createSession(actor, id, input));
     }
 
     @GetMapping({"/orders/{id}/ledger", "/admin/orders/{id}/ledger"})

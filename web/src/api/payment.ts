@@ -11,6 +11,26 @@ export interface Entry {
   failureReason?: string | null
   createdAt: string
   succeededAt?: string | null
+  channel?: string | null
+}
+
+export type PaymentChannel = 'WECHAT' | 'ALIPAY' | 'UNIONPAY'
+export type PaymentKind = 'INITIAL' | 'BALANCE'
+
+export interface PaymentSession {
+  id: number
+  orderId: number
+  kind: PaymentKind
+  channel: PaymentChannel
+  amount: string
+  status: string
+  qrToken: string
+  qrPayload: string
+  orderVersion?: number | null
+  billNo?: string | null
+  createdAt: string
+  expiresAt: string
+  remainingSeconds: number
 }
 
 export interface Deposit {
@@ -40,10 +60,19 @@ export function ledger(orderId: string, admin: boolean) {
   return request<Ledger>((admin ? '/admin' : '') + '/orders/' + orderId + '/ledger')
 }
 
-export function pay(orderId: string, kind: 'INITIAL' | 'BALANCE', orderVersion: number, billNo?: string | null) {
+export function pay(orderId: string, kind: PaymentKind, orderVersion: number, billNo?: string | null,
+                    paymentSessionId?: number, channel?: PaymentChannel) {
   return request<Ledger>('/orders/' + orderId + '/payments', {
     method: 'POST',
-    body: JSON.stringify({ kind, orderVersion, billNo }),
+    body: JSON.stringify({ kind, orderVersion, billNo, paymentSessionId, channel }),
+  })
+}
+
+export function createPaymentSession(orderId: string, input: {
+  kind: PaymentKind, channel: PaymentChannel, orderVersion?: number | null, billNo?: string | null,
+}) {
+  return request<PaymentSession>('/orders/' + orderId + '/payment-sessions', {
+    method: 'POST', body: JSON.stringify(input),
   })
 }
 
