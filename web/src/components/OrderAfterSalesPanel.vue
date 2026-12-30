@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { request, sessionToken } from '../api/client'
 import { orderError, pickupGuide as getPickupGuide, savePickupGuide, type Order, type PickupGuide } from '../api/order'
 import { uploadUserImage, loadAuthorizedPreview } from '../api/file'
@@ -15,6 +16,7 @@ interface AfterRentalTargets { handovers: HandoverOption[], serviceRequests: Ser
 
 const props = defineProps<{ order: Order, admin: boolean, branch?: number }>()
 const emit = defineEmits<{ changed: [] }>()
+const route = useRoute()
 const { stores } = useStores()
 const pickupStore = computed(() => stores.value.find(store => store.id === props.order.pickupStoreId))
 const returnStore = computed(() => stores.value.find(store => store.id === props.order.returnStoreId))
@@ -54,6 +56,15 @@ const photoBusy = ref(false)
 const photoError = ref('')
 const previews = ref<Record<string, string>>({})
 const simulateFailure = ref(false)
+const now = ref(Date.now())
+let clockTimer: number | undefined
+onMounted(() => {
+  clockTimer = window.setInterval(() => { now.value = Date.now() }, 1000)
+})
+onUnmounted(() => {
+  if (clockTimer !== undefined) window.clearInterval(clockTimer)
+})
+const selfServiceBlock = ref<HTMLElement>()
 
 const money = (v: string) => '¥' + Number(v).toFixed(2)
 const kindLabels: Record<string, string> = { CHECKOUT: '自助取车', RETURN: '自助还车' }
@@ -66,13 +77,43 @@ const serviceRequestStatusLabels: Record<string, string> = { SUBMITTED: '待受�
 
 const timed = computed(() => !!(props.order.startAt && props.order.endAt))
 const pendingSub = computed(() => subs.value.find(s => s.kind === 'RETURN' && s.status === 'PENDING_REVIEW'))
-const canSelfCheckout = computed(() => !props.admin && props.order.status === 'APPROVED' && capPickup.value.selfCheckout
-  && (!timed.value || (!!props.order.startAt && new Date(props.order.startAt).getTime() <= Date.now())))
+const selfPickupOffered = computed(() => !props.admin && props.order.status === 'APPROVED' && capPickup.value.selfCheckout)
+// 自然日订单只能取车当天自助出车，和服务端 startDate 等于上海当天日期的校验保持一致。
+const shanghaiToday = computed(() => new Date(now.value + 8 * 3600_000).toISOString().slice(0, 10))
+const canSelfCheckout = computed(() => {
+  if (!selfPickupOffered.value) return false
+  if (!timed.value) return !!props.order.startDate && props.order.startDate === shanghaiToday.value
+  return !!props.order.startAt && new Date(props.order.startAt).getTime() <= now.value
+})
+const selfPickupWaiting = computed(() => selfPickupOffered.value && !canSelfCheckout.value
+  && (timed.value || (!!props.order.startDate && props.order.startDate > shanghaiToday.value)))
+const pickupOpenText = computed(() => {
+  if (!timed.value) return props.order.startDate ?? ''
+  const raw = props.order.startAt
+  if (!raw) return ''
+  const value = new Date(raw)
+  if (Number.isNaN(value.getTime())) return ''
+  return new Intl.DateTimeFormat('zh-CN', {
+    timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).format(value).replaceAll('/', '-')
+})
+const pickupOpenLabel = computed(() => timed.value ? '约定取车时间' : '约定取车日期')
 const canSelfReturn = computed(() => !props.admin && props.order.status === 'RENTING' && capReturn.value.selfReturn && !pendingSub.value)
 const canReview = computed(() => props.admin && !!pendingSub.value && (!props.branch || props.branch === props.order.returnStoreId))
 const canCase = computed(() => props.admin && ['RETURNED', 'SETTLED'].includes(props.order.status) && (!props.branch || props.branch === props.order.returnStoreId))
 const canEditGuide = computed(() => props.admin && ['PENDING', 'APPROVED'].includes(props.order.status)
   && (!props.branch || props.branch === props.order.pickupStoreId))
+// 从“审核通过”弹窗进入时滚动到自助取车表单；等待门店能力查询和订单加载完成后执行。
+watch(() => [route.query.selfService, route.query.view, selfPickupOffered.value, canSelfCheckout.value] as const, async () => {
+  if (route.query.selfService !== '1' || route.query.view !== 'service' || !selfPickupOffered.value) return
+  await nextTick()
+  // 订单详情已打开时，路由的 scrollBehavior 会在本次查询参数变化后把页面滚回顶部，
+  // 等两帧再滚动，避免刚发起的平滑滚动被它取消。
+  window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
+    if (route.query.selfService !== '1' || route.query.view !== 'service' || !selfPickupOffered.value) return
+    selfServiceBlock.value?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  }))
+}, { immediate: true })
 
 async function load() {
   try {
@@ -241,7 +282,7 @@ defineExpose({ pendingCases })
   <section class="panel after-sales">
     <h3>单据与自助服务</h3>
     <p v-if="!admin && !error && !pickupGuideInfo && !pickupStore?.directions && !returnStore?.directions
-      && !canSelfCheckout && !canSelfReturn && !pendingSub && order.status !== 'SETTLED' && !invoices.length && !cases.length" class="sub">
+      && !canSelfCheckout && !selfPickupWaiting && !canSelfReturn && !pendingSub && order.status !== 'SETTLED' && !invoices.length && !cases.length" class="sub">
       当前没有需要办理的事项。如需取还车帮助，请联系门店。
     </p>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
@@ -280,27 +321,30 @@ defineExpose({ pendingCases })
     </div>
 
     <!-- 自助交接：用户提交 -->
-    <div v-if="canSelfCheckout || canSelfReturn" class="block">
-      <h4>{{ canSelfCheckout ? '自助取车（模拟解锁）' : '自助还车（提交后待门店复核）' }}</h4>
-      <p v-if="canSelfReturn" class="sub">提交照片不会立即释放车辆，门店复核通过后才生成归还凭证并按提交时刻计费。</p>
-      <div class="cols">
-        <label>里程表读数（km）<input v-model.number="mileageKm" type="number" min="0" :disabled="busy" required></label>
-        <label>油量 / 电量<input v-model="energyLevel" maxlength="4" placeholder="如 65%" :disabled="busy"></label>
-        <label>{{ canSelfCheckout ? '停车位置' : '还车停车位置' }}<input v-model="parkingSpot" maxlength="80" placeholder="如 B1-A12" :disabled="busy"></label>
-        <label>车况 / 异常说明<input v-model="condition" maxlength="500" :disabled="busy" required></label>
-      </div>
-      <label>外观与仪表照片（PNG/JPEG，≤5MiB）
-        <input type="file" accept="image/jpeg,image/png" multiple :disabled="busy || photoBusy" @change="pickPhoto">
-      </label>
-      <p class="sub">已上传 {{ photoIds.length }} 张</p>
-      <p v-if="photoError" class="error">{{ photoError }}</p>
-      <label class="confirm-check"><input v-model="simulateFailure" type="checkbox" :disabled="busy">
-        演练模拟解锁/锁车失败（失败不产生记录、不出车；可转人工）</label>
-      <button type="button" class="go" :disabled="busy || photoBusy || !photoIds.length || !condition.trim() || mileageKm == null"
-        @click="submitSelf(canSelfCheckout ? 'CHECKOUT' : 'RETURN')">
-        {{ canSelfCheckout ? '确认模拟解锁并出车' : '提交自助还车资料' }}
-      </button>
-      <p class="sub">演示环境不会联系真实车锁；资料无效或状态不符时不会出车。</p>
+    <div v-if="canSelfCheckout || selfPickupWaiting || canSelfReturn" id="self-service" ref="selfServiceBlock" class="block">
+      <h4>{{ selfPickupOffered ? '自助取车（模拟解锁）' : '自助还车（提交后待门店复核）' }}</h4>
+      <p v-if="selfPickupWaiting" class="sub">订单已审核通过，自助取车将在{{ pickupOpenLabel }} {{ pickupOpenText }} 开放。到达后本页会显示办理表单；请先完成付款与押金冻结。</p>
+      <p v-else-if="canSelfReturn" class="sub">提交照片不会立即释放车辆，门店复核通过后才生成归还凭证并按提交时刻计费。</p>
+      <template v-if="canSelfCheckout || canSelfReturn">
+        <div class="cols">
+          <label>里程表读数（km）<input v-model.number="mileageKm" type="number" min="0" :disabled="busy" required></label>
+          <label>油量 / 电量<input v-model="energyLevel" maxlength="4" placeholder="如 65%" :disabled="busy"></label>
+          <label>{{ canSelfCheckout ? '停车位置' : '还车停车位置' }}<input v-model="parkingSpot" maxlength="80" placeholder="如 B1-A12" :disabled="busy"></label>
+          <label>车况 / 异常说明<input v-model="condition" maxlength="500" :disabled="busy" required></label>
+        </div>
+        <label>外观与仪表照片（PNG/JPEG，≤5MiB）
+          <input type="file" accept="image/jpeg,image/png" multiple :disabled="busy || photoBusy" @change="pickPhoto">
+        </label>
+        <p class="sub">已上传 {{ photoIds.length }} 张</p>
+        <p v-if="photoError" class="error">{{ photoError }}</p>
+        <label class="confirm-check"><input v-model="simulateFailure" type="checkbox" :disabled="busy">
+          演练模拟解锁/锁车失败（失败不产生记录、不出车；可转人工）</label>
+        <button type="button" class="go" :disabled="busy || photoBusy || !photoIds.length || !condition.trim() || mileageKm == null"
+          @click="submitSelf(canSelfCheckout ? 'CHECKOUT' : 'RETURN')">
+          {{ canSelfCheckout ? '确认模拟解锁并出车' : '提交自助还车资料' }}
+        </button>
+        <p class="sub">演示环境不会联系真实车锁；资料无效或状态不符时不会出车。</p>
+      </template>
     </div>
 
     <!-- 自助交接：待复核 -->
