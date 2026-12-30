@@ -136,7 +136,9 @@ function currentBookingPath() {
   return router.resolve({ path: route.path, query: {...query, step: confirming.value ? 'confirm' : undefined} }).fullPath
 }
 function openLicense() {
-  router.push({ path: '/portal/profile', query: { return: currentBookingPath() } })
+  const query: Record<string, string> = { return: currentBookingPath() }
+  if (licenseNotice.value?.actionLabel === '更新认证') query.licenseUpdate = '1'
+  router.push({ path: '/portal/profile', query })
 }
 async function loadLicense() {
   if (session.user?.role !== 'USER') {
@@ -278,7 +280,7 @@ async function submit() {
           <button type="button" :class="{on: mode === 'DAY'}" :disabled="busy" @click="mode = 'DAY'">自然日租</button>
           <button type="button" :class="{on: mode === 'TIME'}" :disabled="busy" @click="mode = 'TIME'">分时预约</button>
         </div>
-        <div v-if="confirming && session.user?.role === 'USER' && licenseNotice" class="license-gate" :class="licenseNotice.tone" role="status" aria-live="polite">
+        <div v-if="session.user?.role === 'USER' && licenseNotice" class="license-gate" :class="licenseNotice.tone" role="status" aria-live="polite">
           <div class="split">
             <strong>{{ licenseNotice.title }}</strong>
             <span class="pill">{{ licenseNotice.status }}</span>
