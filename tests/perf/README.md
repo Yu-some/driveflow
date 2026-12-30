@@ -118,3 +118,38 @@ node tests/perf/c-upload.mjs
 `GET /api/v1/admin/monitor` 是 C 新增的管理员稳定性监测快照：返回 PID、启动时刻、uptime、可用 CPU 数、进程/系统 CPU、JVM 堆与非堆内存、线程数和 Hikari 连接池 active/idle/total/awaiting/max。匿名 401、普通用户 403；不返回数据库 URL、凭据、线程栈或请求内容。它只用于采样，不代替业务健康检查或正式 APM。
 
 原始 `*.jsonl` 只留在本机 `server/target/perf-c` 供复查，不提交；凭证、令牌和数据库口令不得写入测试结果或 Issue。当前仓库中保存的是汇总表、环境、数据规模、判定和脱敏证据，见 [C 线性能验收记录](../../docs/05-系统测试报告/C-账号文件消息性能验收.md)。
+
+## B 组 P07–P09 收尾：NFR29 / NFR34 / NFR35 / NFR37 / NFR39
+
+`b-multistore-gaps.mjs` 在 A 的百店共享快照上补齐还车余位（NFR29）、门店与总部经营统计（NFR37）、跨店验收入库（NFR34）、人工调度（NFR35）的独立负载，并核对 10 万条历史还车预约（NFR39）。它复用 `multistore.mjs seed` 生成的 100 家门店、1,000 辆车、100,000 笔历史租赁、100,000 笔历史还车预约与 202 张在租订单；不使用 A 的 `p08`/`p10` 结果代替独立负载。
+
+环境与 A 的正式 P08/P10 对齐：MySQL 8.4 独立实例（`innodb_buffer_pool_size=2 GiB`、`innodb_redo_log_capacity=1 GiB`、`innodb_flush_log_at_trx_commit=1`），应用 `-Xmx1536m` 并设置 `--spring.datasource.hikari.maximum-pool-size=20`，`DEMO_ENABLED=true`。在隔离库空库首次启动应用后先执行 `node tests/perf/multistore.mjs seed`。
+
+脚本通过 `mysql2` 连接隔离库做前置恢复和落库核对，需将其路径通过 `MYSQL2_MODULE` 指向 `mysql2/promise.js`（可在独立临时目录 `npm install mysql2`，不要把临时依赖提交仓库）。同时设置 `DB_HOST/DB_PORT/DB_NAME=driveflow_perf_a/DB_USER/DB_PASSWORD`、`DEMO_USER_PASSWORD`、`DEMO_ADMIN_PASSWORD`、`MYSQL`、`PERF_PORT=18239`、`PERF_OUT`。
+
+```powershell
+node tests/perf/b-multistore-gaps.mjs nfr39
+node tests/perf/b-multistore-gaps.mjs nfr29
+node tests/perf/b-multistore-gaps.mjs nfr37 --allow-fail
+node tests/perf/b-multistore-gaps.mjs nfr35
+node tests/perf/b-multistore-gaps.mjs nfr34
+```
+
+- 默认与 P07–P09 口径一致：50/100 并发、预热 30 秒、采样 120 秒、重复 3 轮；`--smoke` 只做 1 秒预热、4 秒采样、1 轮，不能作为验收数据。`--allow-fail` 仅在需要完整记录未达标轮次时使用，仍会把技术错误或业务错误判为失败。
+- `nfr35` 在每次计时的请求前，在计时区间外恢复车辆前置状态；申请、拒绝、确认分别计时、分别核对 `vehicle_transfer.status` 与 `vehicle.current_store_id`，每轮结束清空该批车辆的转移记录并还原位置。
+- `nfr34` 使用 MSA000–MSA049 的 50 张在租订单，分别运行正常入库和异常转维保。它要求快照中这 50 张订单没有旧的还车预约；每单在计时前上传一张真实 HANDOVER 图片，经真实预约/审批接口准备好跨店归还路线，每个请求前清理上一轮的 IN 凭证、转移、RETURN 事件和账单快照，再核对订单状态、`bill_no` 冻结、位置、车辆状态、预约完成、照片关联和流转记录。
+- `nfr29` 的功能核对与压测使用不同订单：功能核对验证容量 3、待审+已通过各 1 时第三人余 1、本人排除自己的占位、其他日期独立、满额 409 和容量 0 的暂停时段；压测使用前 100 张 MSA 在租订单。`nfr37` 的 50 个门店账号只看到本店，50 个总部账号看到 100 店，并逐轮对照数据库台账。`nfr35` 使用车辆 1001–1050，确认分支的车辆位置会在两店之间交替移动，轮末还原。
+- 如需重跑 `nfr34`，请先重建隔离库并重新执行 `multistore.mjs seed`，避免上一轮已归还的订单或已有预约影响前置条件。测试结果保存到 `PERF_OUT/accept-*`，原始样本含账号/令牌，禁止提交仓库。
+
+### P06 固定局域网独立客户端
+
+`p06-lan-upload.mjs` 不访问数据库，只通过 HTTP 访问后端。把后端绑定到局域网（例如启动参数 `--server.address=0.0.0.0`），防火墙只在本机固定局域网放行端口，然后在**另一台设备**上复制 `tests/perf/p06-lan-upload.mjs`、`tests/perf/c-fixtures.mjs` 和 `tests/perf/c-common.mjs`（三者均只用 Node 内置模块），保持三者在同一目录并运行：
+
+```powershell
+$env:P06_BASE_URL='http://<后端局域网IP>:18239'
+$env:DEMO_ADMIN_PASSWORD='<演示管理员口令>'
+$env:P06_LINK_BANDWIDTH_MBPS='<固定局域网链路速率，例如 1000>'
+node tests/perf/p06-lan-upload.mjs
+```
+
+默认上传 30 个各 5 MiB 的 PNG/JPEG（15 张 VEHICLE + 15 张 HANDOVER），车图匿名回读、交接凭证由同一总部管理员回读，逐文件核对 MIME、字节数和 SHA-256，分别输出上传和回读 P90、平均耗时、最大耗时及实际吞吐；判定上传 P90 ≤ 3,000 ms、30 个全部成功、全部回读字节与哈希一致。`P06_FILES` 可做本地联调预演，但固定局域网正式记录必须使用默认 30 个。脚本把客户端主机名、非回环 IPv4 地址、服务地址、链路速率和逐文件结果写入 `server/target/perf-c/p06-lan-*/p06-lan-upload-summary.json`；同一台机器访问回环地址的结果不能冒充固定局域网独立客户端验收。
