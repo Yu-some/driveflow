@@ -9,6 +9,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
+@org.springframework.core.annotation.Order(1)
 @Component
 @ConditionalOnProperty(name = "driveflow.demo-enabled", havingValue = "true")
 public class DevelopmentData implements ApplicationRunner {
