@@ -119,9 +119,9 @@ node tests/perf/c-upload.mjs
 
 原始 `*.jsonl` 只留在本机 `server/target/perf-c` 供复查，不提交；凭证、令牌和数据库口令不得写入测试结果或 Issue。当前仓库中保存的是汇总表、环境、数据规模、判定和脱敏证据，见 [C 线性能验收记录](../../docs/05-系统测试报告/C-账号文件消息性能验收.md)。
 
-## B 组 P07–P09 收尾：NFR29 / NFR34 / NFR35 / NFR37 / NFR39
+## B 组 P07/P08 收尾：NFR29 / NFR37 / NFR39
 
-`b-multistore-gaps.mjs` 在 A 的百店共享快照上补齐还车余位（NFR29）、门店与总部经营统计（NFR37）、跨店验收入库（NFR34）、人工调度（NFR35）的独立负载，并核对 10 万条历史还车预约（NFR39）。它复用 `multistore.mjs seed` 生成的 100 家门店、1,000 辆车、100,000 笔历史租赁、100,000 笔历史还车预约与 202 张在租订单；不使用 A 的 `p08`/`p10` 结果代替独立负载。
+`b-multistore-gaps.mjs` 在 A 的百店共享快照上补齐还车余位（NFR29）、门店与总部经营统计（NFR37），并核对 10 万条历史还车预约（NFR39）。P09（跨店验收入库、人工调度）由 D 的验收报告覆盖，不在本脚本范围。它复用 `multistore.mjs seed` 生成的 100 家门店、1,000 辆车、100,000 笔历史租赁、100,000 笔历史还车预约与 202 张在租订单；不使用 A 的 `p08`/`p10` 结果代替独立负载。
 
 环境与 A 的正式 P08/P10 对齐：MySQL 8.4 独立实例（`innodb_buffer_pool_size=2 GiB`、`innodb_redo_log_capacity=1 GiB`、`innodb_flush_log_at_trx_commit=1`），应用 `-Xmx1536m` 并设置 `--spring.datasource.hikari.maximum-pool-size=20`，`DEMO_ENABLED=true`。在隔离库空库首次启动应用后先执行 `node tests/perf/multistore.mjs seed`。
 
@@ -131,15 +131,12 @@ node tests/perf/c-upload.mjs
 node tests/perf/b-multistore-gaps.mjs nfr39
 node tests/perf/b-multistore-gaps.mjs nfr29
 node tests/perf/b-multistore-gaps.mjs nfr37 --allow-fail
-node tests/perf/b-multistore-gaps.mjs nfr35
-node tests/perf/b-multistore-gaps.mjs nfr34
 ```
 
-- 默认与 P07–P09 口径一致：50/100 并发、预热 30 秒、采样 120 秒、重复 3 轮；`--smoke` 只做 1 秒预热、4 秒采样、1 轮，不能作为验收数据。`--allow-fail` 仅在需要完整记录未达标轮次时使用，仍会把技术错误或业务错误判为失败。
-- `nfr35` 在每次计时的请求前，在计时区间外恢复车辆前置状态；申请、拒绝、确认分别计时、分别核对 `vehicle_transfer.status` 与 `vehicle.current_store_id`，每轮结束清空该批车辆的转移记录并还原位置。
-- `nfr34` 使用 MSA000–MSA049 的 50 张在租订单，分别运行正常入库和异常转维保。它要求快照中这 50 张订单没有旧的还车预约；每单在计时前上传一张真实 HANDOVER 图片，经真实预约/审批接口准备好跨店归还路线，每个请求前清理上一轮的 IN 凭证、转移、RETURN 事件和账单快照，再核对订单状态、`bill_no` 冻结、位置、车辆状态、预约完成、照片关联和流转记录。
-- `nfr29` 的功能核对与压测使用不同订单：功能核对验证容量 3、待审+已通过各 1 时第三人余 1、本人排除自己的占位、其他日期独立、满额 409 和容量 0 的暂停时段；压测使用前 100 张 MSA 在租订单。`nfr37` 的 50 个门店账号只看到本店，50 个总部账号看到 100 店，并逐轮对照数据库台账。`nfr35` 使用车辆 1001–1050，确认分支的车辆位置会在两店之间交替移动，轮末还原。
-- 如需重跑 `nfr34`，请先重建隔离库并重新执行 `multistore.mjs seed`，避免上一轮已归还的订单或已有预约影响前置条件。测试结果保存到 `PERF_OUT/accept-*`，原始样本含账号/令牌，禁止提交仓库。
+- 默认与 P07/P08 口径一致：100 并发、预热 30 秒、采样 120 秒、重复 3 轮；`--smoke` 只做 1 秒预热、4 秒采样、1 轮，不能作为验收数据。`--allow-fail` 仅在需要完整记录未达标轮次时使用，仍会把技术错误或业务错误判为失败。
+- `nfr29` 的功能核对与压测使用不同订单：功能核对验证容量 3、待审+已通过各 1 时第三人余 1、本人排除自己的占位、其他日期独立、满额 409 和容量 0 的暂停时段；压测使用前 100 张 MSA 在租订单。
+- `nfr37` 的 50 个门店账号只看到本店，50 个总部账号看到 100 店，并逐轮对照数据库台账。当前实测门店端通过、总部端未达标，需优化 `/admin/network` 后复测。
+- 测试结果保存到 `PERF_OUT/accept-*`，原始样本含账号/令牌，禁止提交仓库。
 
 ### P06 固定局域网独立客户端
 
