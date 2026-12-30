@@ -28,9 +28,9 @@ const benefits = [
   ['bolt','快速审核','在线预约 · 高效处理'], ['support','贴心服务','取还车与费用指引'],
 ]
 const slide = ref(0)
-const start = ref(today())
-const end = ref(plus(today(), 7))
-const mode = ref<'DAY' | 'TIME'>('DAY')
+const defaultStart = plus(today(), 1)
+const start = ref(defaultStart)
+const end = ref(plus(defaultStart, 7))
 const startTime = ref('10:00')
 const endTime = ref('10:00')
 const slots = Array.from({ length: 48 }, (_, i) => String(Math.floor(i / 2)).padStart(2, '0') + ':' + (i % 2 ? '30' : '00'))
@@ -103,10 +103,10 @@ function clear() {
   sort.value = minimum.value = limit.value = minSeats.value = minLuggage.value = 0
   saved.value = false
 }
-const filters = [start, end, mode, startTime, endTime, pickup, destination, brand, model, category,
+const filters = [start, end, startTime, endTime, pickup, destination, brand, model, category,
   minimum, limit, sort, energy, gearbox, minSeats, minLuggage, saved]
 watch(filters, () => { page.value = 1 }, { flush: 'sync' })
-watch([start, end, mode, startTime, endTime, pickup, destination], () => { compared.value = []; compareNotice.value = '' })
+watch([start, end, startTime, endTime, pickup, destination], () => { compared.value = []; compareNotice.value = '' })
 watch(() => route.fullPath, () => {
   clear()
   pickup.value = String(route.query.pickupStoreId || '1')
@@ -114,15 +114,15 @@ watch(() => route.fullPath, () => {
   const timedStart = String(route.query.startAt || '')
   const timedEnd = String(route.query.endAt || '')
   if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(timedStart) && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(timedEnd)) {
-    mode.value = 'TIME'
     start.value = timedStart.slice(0, 10)
     end.value = timedEnd.slice(0, 10)
     startTime.value = timedStart.slice(11, 16)
     endTime.value = timedEnd.slice(11, 16)
   } else {
-    mode.value = 'DAY'
-    start.value = String(route.query.startDate || today())
-    end.value = String(route.query.endDate || plus(today(), 7))
+    start.value = defaultStart
+    end.value = plus(defaultStart, 7)
+    startTime.value = '10:00'
+    endTime.value = '10:00'
   }
   category.value = String(route.query.category || '')
   brand.value = String(route.query.brand || '')
@@ -152,9 +152,7 @@ async function loadFleet() {
       favoritesOnly: saved.value || undefined, sort: sorting[sort.value], page: page.value,
       size: pageSize,
     }
-    const data = mode.value === 'TIME'
-      ? await fleet({ ...base, startAt: startAt.value, endAt: endAt.value })
-      : await fleet({ ...base, startDate: start.value, endDate: end.value })
+    const data = await fleet({ ...base, startAt: startAt.value, endAt: endAt.value })
     if (revision !== fleetRevision) return
     if (page.value > 1 && !data.items.length && !home.value) {
       page.value = Math.max(1, Math.ceil(data.total / pageSize))
@@ -169,11 +167,9 @@ async function loadFleet() {
 watch([...filters, page, home], loadFleet, { immediate: true })
 function open(id?: string) {
   if (!start.value || !end.value || loading.value) return
-  if (mode.value === 'TIME' && endAt.value <= startAt.value) { error.value = '还车时刻必须晚于取车时刻。'; return }
-  if (mode.value === 'DAY' && end.value <= start.value) { error.value = '还车日期必须晚于取车日期。'; return }
-  const query = mode.value === 'TIME'
-    ? { vehicleId:id, pickupStoreId:pickup.value, returnStoreId:destination.value || undefined, startAt:startAt.value, endAt:endAt.value, category:category.value || undefined }
-    : { vehicleId:id, pickupStoreId:pickup.value, returnStoreId:destination.value || undefined, startDate:start.value, endDate:end.value, category:category.value || undefined }
+  if (endAt.value <= startAt.value) { error.value = '还车时刻必须晚于取车时刻。'; return }
+  const query = { vehicleId:id, pickupStoreId:pickup.value, returnStoreId:destination.value || undefined,
+    startAt:startAt.value, endAt:endAt.value, category:category.value || undefined }
   router.push({ path: id ? '/portal/book' : '/portal/vehicles', query: {
     ...query, brand: brand.value || undefined, model: model.value || undefined, sort: sorting[sort.value],
     energy: energy.value || undefined, gearbox: gearbox.value || undefined, minPrice: minimum.value || undefined,
@@ -198,11 +194,7 @@ watch(home, isHome => {
   </section>
   <div class="wrap">
     <div v-if="!home" class="title split"><h2>车辆租赁</h2><button class="soft" @click="router.push('/portal')">返回首页</button></div>
-    <form class="searchbar" :class="{ timed: mode === 'TIME' }" @submit.prevent="open()">
-      <div class="mode-tabs" role="tablist" aria-label="租期方式">
-        <button type="button" role="tab" :aria-selected="mode === 'DAY'" :class="{ on: mode === 'DAY' }" @click="mode = 'DAY'">自然日租</button>
-        <button type="button" role="tab" :aria-selected="mode === 'TIME'" :class="{ on: mode === 'TIME' }" @click="mode = 'TIME'">分时预约</button>
-      </div>
+    <form class="searchbar" @submit.prevent="open()">
       <label>取车城市与门店<select v-model="pickup" required>
         <optgroup v-for="city in cities" :key="city" :label="city">
           <option v-for="s in stores.filter(x => x.city === city)" :key="s.id" :value="String(s.id)">{{ s.name }}</option>
@@ -214,16 +206,16 @@ watch(home, isHome => {
           <option v-for="s in stores.filter(x => x.city === city)" :key="s.id" :value="String(s.id)">{{ s.name }}</option>
         </optgroup>
       </select></label>
-      <label>{{ mode === 'TIME' ? '取车日期与时刻（北京时间）' : '取车日期' }}
+      <label>取车日期与时刻（北京时间）
         <span class="date-time">
           <input v-model="start" type="date" :min="today()" required>
-          <select v-if="mode === 'TIME'" v-model="startTime" aria-label="取车时刻"><option v-for="s in slots" :key="s" :value="s">{{ s }}</option></select>
+          <select v-model="startTime" aria-label="取车时刻"><option v-for="s in slots" :key="s" :value="s">{{ s }}</option></select>
         </span>
       </label>
-      <label>{{ mode === 'TIME' ? '还车日期与时刻（北京时间）' : '还车日期' }}
+      <label>还车日期与时刻（北京时间）
         <span class="date-time">
           <input v-model="end" type="date" :min="start || today()" required>
-          <select v-if="mode === 'TIME'" v-model="endTime" aria-label="还车时刻"><option v-for="s in slots" :key="s" :value="s">{{ s }}</option></select>
+          <select v-model="endTime" aria-label="还车时刻"><option v-for="s in slots" :key="s" :value="s">{{ s }}</option></select>
         </span>
       </label>
       <label>车型<select v-model="category"><option v-for="(c,i) in categories" :key="c" :value="i ? c : ''">{{ c }}</option></select></label>
@@ -232,7 +224,7 @@ watch(home, isHome => {
     <p v-if="home && error" class="note warning" role="alert">{{ error }}</p>
     <p v-if="storeError" role="alert">{{ storeError }}</p>
     <StoreMap v-if="!home" :stores="stores" :pickup="pickup" :destination="destination"
-      :start-date="start" :end-date="end" :start-at="mode === 'TIME' ? startAt : undefined" :end-at="mode === 'TIME' ? endAt : undefined"
+      :start-at="startAt" :end-at="endAt"
       @update:pickup="pickup = $event" @update:destination="destination = $event" />
     <p v-if="!home && promoCatalog.packages.length" class="note promo-line">可选套餐：
       <span v-for="p in promoCatalog.packages" :key="p.code" class="tag">{{ p.name }} · 满 {{ p.minDays }} 个完整日，长租折扣后租金再 {{ foldText(p.discountRate) }} 折</span>
@@ -316,24 +308,19 @@ watch(home, isHome => {
 .searchbar > *, .date-time input { min-width:0 }
 .mode-tabs button { flex:1; padding-inline:5px; white-space:nowrap }
 @media(min-width:1160px) {
-  .searchbar { grid-template-columns: 174px repeat(4,minmax(0,1fr)) minmax(95px,.75fr) 124px; gap:14px; padding-block:22px }
-  .searchbar.timed { grid-template-columns:164px repeat(2,minmax(0,1fr)) repeat(2,minmax(222px,1.5fr)) 100px 120px; gap:8px }
-  .timed label { font-size:12px }
+  .searchbar { grid-template-columns:repeat(2,minmax(0,1fr)) repeat(2,minmax(222px,1.5fr)) 100px 120px; gap:8px; padding-block:22px }
+  .searchbar label { font-size:12px }
 }
 @media(min-width:761px) and (max-width:1159px) {
   .searchbar { grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px }
-  .mode-tabs { grid-column:1/-1; justify-self:start; width:190px }
 }
 @media(max-width:760px) {
   .searchbar { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
-  .mode-tabs, .timed label:has(.date-time) { grid-column:1/-1 }
+  .searchbar label:has(.date-time) { grid-column:1/-1 }
 }
 .promo-line .tag { margin: 0 6px 4px 0; }
 .compare table { width: 100%; border-collapse: collapse; margin-top: 8px; }
 .compare th, .compare td { padding: 6px 8px; text-align: left; border-bottom: 1px solid #eef2f7; }
-.mode-tabs { display: inline-flex; border: 1px solid #dbe3ef; border-radius: 8px; overflow: hidden; align-self: flex-end; }
-.mode-tabs button { border: 0; border-radius: 0; background: #fff; padding: 8px 5px; cursor: pointer; }
-.mode-tabs button.on { background: #1f6feb; color: #fff; }
 .date-time { display: flex; gap: 4px; align-items: center; }
 .date-time select { min-width: 76px; }
 </style>

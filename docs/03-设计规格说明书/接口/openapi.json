@@ -633,14 +633,20 @@
     "/vehicles": {
       "get": {
         "summary": "检索车辆",
-        "description": "访问范围为登录",
+        "description": "仅支持分时检索：必须提供带偏移的 startAt、endAt（北京时间半小时档），按取车至归还（含整备间隔）的占用计算可租车辆与预计总价。",
         "parameters": [
           {
             "name": "sort",
             "in": "query",
             "schema": {
               "type": "string",
-              "enum": ["DEFAULT", "DAILY_ASC", "DAILY_DESC", "TOTAL_ASC", "TOTAL_DESC"],
+              "enum": [
+                "DEFAULT",
+                "DAILY_ASC",
+                "DAILY_DESC",
+                "TOTAL_ASC",
+                "TOTAL_DESC"
+              ],
               "default": "DEFAULT"
             }
           },
@@ -698,21 +704,21 @@
             }
           },
           {
-            "name": "startDate",
+            "name": "startAt",
             "in": "query",
-            "required": false,
+            "required": true,
             "schema": {
               "type": "string",
-              "format": "date"
+              "format": "date-time"
             }
           },
           {
-            "name": "endDate",
+            "name": "endAt",
             "in": "query",
-            "required": false,
+            "required": true,
             "schema": {
               "type": "string",
-              "format": "date"
+              "format": "date-time"
             }
           },
           {
@@ -857,105 +863,6 @@
                     },
                     "data": {
                       "$ref": "#/components/schemas/Vehicle"
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message",
-                    "requestId",
-                    "data"
-                  ]
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "400 参数、401 身份、403 权限、404 资源、409 冲突、500 失败",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/vehicles/{id}/calendar": {
-      "get": {
-        "summary": "查询日历",
-        "description": "登录后按选定取还门店查看日历，每项对应当日取车、次日归还。未指定门店时按车辆当前店同店归还，完整租期由试算与下单复核。",
-        "parameters": [
-          {
-            "name": "startDate",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "date"
-            }
-          },
-          {
-            "name": "endDate",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "date"
-            }
-          },
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "pickupStoreId",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64",
-              "minimum": 1
-            }
-          },
-          {
-            "name": "returnStoreId",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64",
-              "minimum": 1
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "操作成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "string"
-                    },
-                    "message": {
-                      "type": "string"
-                    },
-                    "requestId": {
-                      "type": "string"
-                    },
-                    "data": {
-                      "type": "array",
-                      "items": {
-                        "$ref": "#/components/schemas/Calendar"
-                      }
                     }
                   },
                   "required": [
@@ -1951,14 +1858,6 @@
                   "vehicleId": {
                     "type": "string"
                   },
-                  "startDate": {
-                    "type": "string",
-                    "format": "date"
-                  },
-                  "endDate": {
-                    "type": "string",
-                    "format": "date"
-                  },
                   "pickupStoreId": {
                     "type": "integer",
                     "format": "int64",
@@ -1994,49 +1893,9 @@
                   }
                 },
                 "required": [
-                  "vehicleId"
-                ],
-                "oneOf": [
-                  {
-                    "required": [
-                      "startDate",
-                      "endDate"
-                    ],
-                    "not": {
-                      "anyOf": [
-                        {
-                          "required": [
-                            "startAt"
-                          ]
-                        },
-                        {
-                          "required": [
-                            "endAt"
-                          ]
-                        }
-                      ]
-                    }
-                  },
-                  {
-                    "required": [
-                      "startAt",
-                      "endAt"
-                    ],
-                    "not": {
-                      "anyOf": [
-                        {
-                          "required": [
-                            "startDate"
-                          ]
-                        },
-                        {
-                          "required": [
-                            "endDate"
-                          ]
-                        }
-                      ]
-                    }
-                  }
+                  "vehicleId",
+                  "startAt",
+                  "endAt"
                 ]
               }
             }
@@ -2111,14 +1970,6 @@
                   "vehicleId": {
                     "type": "string"
                   },
-                  "startDate": {
-                    "type": "string",
-                    "format": "date"
-                  },
-                  "endDate": {
-                    "type": "string",
-                    "format": "date"
-                  },
                   "quoteFingerprint": {
                     "type": "string"
                   },
@@ -2158,49 +2009,9 @@
                 },
                 "required": [
                   "vehicleId",
+                  "startAt",
+                  "endAt",
                   "quoteFingerprint"
-                ],
-                "oneOf": [
-                  {
-                    "required": [
-                      "startDate",
-                      "endDate"
-                    ],
-                    "not": {
-                      "anyOf": [
-                        {
-                          "required": [
-                            "startAt"
-                          ]
-                        },
-                        {
-                          "required": [
-                            "endAt"
-                          ]
-                        }
-                      ]
-                    }
-                  },
-                  {
-                    "required": [
-                      "startAt",
-                      "endAt"
-                    ],
-                    "not": {
-                      "anyOf": [
-                        {
-                          "required": [
-                            "startDate"
-                          ]
-                        },
-                        {
-                          "required": [
-                            "endDate"
-                          ]
-                        }
-                      ]
-                    }
-                  }
                 ]
               }
             }
@@ -5847,22 +5658,6 @@
           "dailyPrice",
           "imageIds",
           "status"
-        ]
-      },
-      "Calendar": {
-        "type": "object",
-        "properties": {
-          "date": {
-            "type": "string",
-            "format": "date"
-          },
-          "available": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "date",
-          "available"
         ]
       },
       "News": {

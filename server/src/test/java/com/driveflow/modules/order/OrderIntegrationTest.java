@@ -26,6 +26,9 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.temporal.TemporalAdjusters;
 import java.util.*;
 import java.util.concurrent.*;
@@ -68,6 +71,28 @@ class OrderIntegrationTest {
                 name, name, role);
         return new UserView(db.queryForObject("SELECT id FROM user_account WHERE username=?", String.class, name),
                 name, name, role, "ACTIVE");
+    }
+
+    private OffsetDateTime timedStart() {
+        return LocalDate.now(ZoneId.of("Asia/Shanghai")).plusDays(2)
+                .atTime(10, 0).atOffset(ZoneOffset.ofHours(8));
+    }
+
+    private Booking timedBooking(OffsetDateTime startAt, OffsetDateTime endAt) {
+        var quote = orders.quote(new Dates(String.valueOf(car), startAt, endAt, 1L, 1L, null));
+        return new Booking(String.valueOf(car), startAt, endAt, quote.quoteFingerprint(), 1L, 1L, null);
+    }
+
+    private Map<String, Object> timedHttpBody(Booking timed) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("vehicleId", timed.vehicleId());
+        body.put("startAt", timed.startAt());
+        body.put("endAt", timed.endAt());
+        body.put("quoteFingerprint", timed.quoteFingerprint());
+        body.put("pickupStoreId", timed.pickupStoreId());
+        body.put("returnStoreId", timed.returnStoreId());
+        body.put("protectionPlanId", timed.protectionPlanId());
+        return body;
     }
 
     @BeforeEach
@@ -415,16 +440,18 @@ class OrderIntegrationTest {
 
     @Test
     void catalogCalendarTimelineAndInboxRespectScope() throws Exception {
-        String dates = "?startDate=" + booking.startDate() + "&endDate=" + booking.endDate();
+        var from = timedStart();
+        var to = from.plusHours(2);
         String cars = "/api/v1/vehicles";
         http.perform(get(cars + "/" + car).with(as(driver))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.plateNo").doesNotExist());
-        http.perform(get(cars + dates).with(as(driver))).andExpect(status().isOk())
+        http.perform(get(cars).with(as(driver)).param("startAt", from.toString()).param("endAt", to.toString()))
+                .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.items[0].dailyPrice").value("300.00"));
-        var order = orders.book(driver, UUID.randomUUID(), booking);
-        http.perform(get(cars + "/" + car + "/calendar" + dates).with(as(other)))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].available").value(false));
-        assertFalse(calendar.occupied(List.of(car), booking.startDate(), booking.endDate()).isEmpty());
+        var order = orders.book(driver, UUID.randomUUID(), timedBooking(from, to));
+        http.perform(get(cars + "/" + car + "/calendar/timed").with(as(other))
+                        .param("startAt", from.toString()).param("endAt", to.toString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.available").value(false));
         orders.decide(Long.parseLong(order.id()), admin, UUID.randomUUID(), new Review(Decision.REJECT, "资料不全"));
         String events = "/api/v1/orders/" + order.id() + "/events";
         http.perform(get(events).with(as(other))).andExpect(status().isNotFound());
@@ -453,20 +480,26 @@ class OrderIntegrationTest {
                     .andExpect(jsonPath("$.trace").doesNotExist());
         }
         db.update("UPDATE vehicle SET model=? WHERE id=?", "D'Art " + tag, car);
-        http.perform(get(cars).param("model", "D'Art " + tag).with(as(driver)))
+        var from = timedStart();
+        var to = from.plusHours(2);
+        http.perform(get(cars).param("model", "D'Art " + tag).with(as(driver))
+                        .param("startAt", from.toString()).param("endAt", to.toString()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(1))
                 .andExpect(jsonPath("$.data.items[0].id").value(String.valueOf(car)));
     }
 
     @Test
     void endpointsEnforceScope() throws Exception {
+        var from = timedStart();
+        var to = from.plusHours(2);
+        var timed = timedBooking(from, to);
         http.perform(get("/api/v1/orders")).andExpect(status().isUnauthorized());
         http.perform(get("/api/v1/admin/tasks").with(as(driver))).andExpect(status().isForbidden());
         http.perform(post("/api/v1/orders").with(as(admin)).contentType("application/json")
-                .content(json.writeValueAsBytes(booking)).header("Idempotency-Key", UUID.randomUUID()))
+                .content(json.writeValueAsBytes(timedHttpBody(timed))).header("Idempotency-Key", UUID.randomUUID()))
                 .andExpect(status().isForbidden());
         var response = http.perform(post("/api/v1/orders").with(as(driver)).contentType("application/json")
-                .content(json.writeValueAsBytes(booking)).header("Idempotency-Key", UUID.randomUUID()))
+                .content(json.writeValueAsBytes(timedHttpBody(timed))).header("Idempotency-Key", UUID.randomUUID()))
                 .andExpect(status().isCreated()).andReturn().getResponse();
         var id = json.readTree(response.getContentAsByteArray()).at("/data/id").asText();
         http.perform(get("/api/v1/orders/" + id).with(as(other))).andExpect(status().isNotFound());
