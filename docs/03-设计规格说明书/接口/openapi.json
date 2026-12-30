@@ -5956,6 +5956,76 @@
     },
     "/admin/transfer-requests/{requestId}/items/{itemId}/receive": {
       "post": {
+        "summary": "确认到店",
+        "description": "仅调入店管理员；确认车辆已到达申请门店，车辆仍保持待入库并等待检查入库",
+        "parameters": [
+          {
+            "name": "requestId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "itemId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TransferRequest"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "requestId",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 请求、401 未登录、403 权限、404 资源、409 冲突、500 失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/transfer-requests/{requestId}/items/{itemId}/inbound": {
+      "post": {
         "summary": "到店检查并入库",
         "description": "仅调入店管理员；核对到店检查结果并记录入库后的车辆状态（已上架/维保中/已下架），确认后车辆迁入申请门店并设置为所选状态",
         "parameters": [
@@ -7890,6 +7960,7 @@
             "PENDING",
             "MATCHED",
             "DISPATCHED",
+            "ARRIVED",
             "COMPLETED",
             "REJECTED"
           ]
@@ -7904,6 +7975,20 @@
           "nullable": true
         },
         "dispatchedAt": {
+          "type": "string",
+          "format": "date-time",
+          "nullable": true
+        },
+        "arrivedBy": {
+          "type": "integer",
+          "format": "int64",
+          "nullable": true
+        },
+        "arrivedByName": {
+          "type": "string",
+          "nullable": true
+        },
+        "arrivedAt": {
           "type": "string",
           "format": "date-time",
           "nullable": true

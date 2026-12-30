@@ -4,7 +4,7 @@ import { useSession } from '../../stores/session'
 import { useStores } from '../../api/stores'
 import {
   approveTransferRequest, createTransferRequest, dispatchTransfer, listTransferCandidates,
-  listTransferRequests, receiveTransfer, rejectTransferRequest, transferError,
+  listTransferRequests, receiveTransfer, inboundTransfer, rejectTransferRequest, transferError,
   transferItemStatusLabels, transferRequestStatusLabels,
   type TransferBoard, type TransferCandidate, type TransferInboundInput, type TransferItem,
   type TransferRequest, type TransferRequestInput,
@@ -28,7 +28,7 @@ const inspectionOpen = reactive<Record<number, boolean>>({})
 const inspectionStatus = reactive<Record<number, string>>({})
 const inspectionNote = reactive<Record<number, string>>({})
 
-const steps = ['门店申请', '总部匹配批准', '调出店确认发车', '调入店检查入库']
+const steps = ['门店申请', '总部匹配批准', '调出店确认发车', '调入店确认到店', '到店检查入库']
 const inboundStatuses: [string, string][] = [
   ['LISTED', '已上架（可租）'], ['MAINTENANCE', '维保中'], ['OFFLINE', '已下架'],
 ]
@@ -69,10 +69,14 @@ function stepClass(req: TransferRequest, index: number) {
   if (req.status === 'PENDING') return index === 0 ? 'done' : index === 1 ? 'current' : ''
   if (req.status === 'COMPLETED') return 'done'
   if (req.status === 'APPROVED') {
-    const allDispatched = req.items.length > 0 && req.items.every(item => ['DISPATCHED', 'COMPLETED'].includes(item.status))
+    const allDispatched = req.items.length > 0 && req.items.every(item => ['DISPATCHED', 'ARRIVED', 'COMPLETED'].includes(item.status))
+    const allArrived = req.items.length > 0 && req.items.every(item => ['ARRIVED', 'COMPLETED'].includes(item.status))
     if (index <= 1) return 'done'
     if (!allDispatched) return index === 2 ? 'current' : ''
-    return index === 2 ? 'done' : index === 3 ? 'current' : ''
+    if (index === 2) return 'done'
+    if (!allArrived) return index === 3 ? 'current' : ''
+    if (index === 3) return 'done'
+    return index === 4 ? 'current' : ''
   }
   return ''
 }
@@ -199,7 +203,23 @@ async function dispatchItem(req: TransferRequest, item: TransferItem) {
   busy.value = true
   try {
     await dispatchTransfer(req.id, item.id)
-    notice.value = `${item.plateNo} 已确认发车，车辆保持“待入库”，等待调入店检查并入库。`
+    notice.value = `${item.plateNo} 已确认发车，车辆保持“待入库”，等待调入店确认到店。`
+    await load()
+  } catch (e) {
+    error.value = transferError(e)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function arriveItem(req: TransferRequest, item: TransferItem) {
+  if (busy.value) return
+  error.value = ''
+  notice.value = ''
+  busy.value = true
+  try {
+    await receiveTransfer(req.id, item.id)
+    notice.value = `${item.plateNo} 已确认到店，车辆仍为“待入库”，等待检查并记录车辆状态后入库。`
     await load()
   } catch (e) {
     error.value = transferError(e)
@@ -223,7 +243,7 @@ async function completeInbound(req: TransferRequest, item: TransferItem) {
   notice.value = ''
   busy.value = true
   try {
-    await receiveTransfer(req.id, item.id, input)
+    await inboundTransfer(req.id, item.id, input)
     notice.value = `${item.plateNo} 已检查并入库，车辆状态：${inboundStatusLabels[input.status] || input.status}。`
     inspectionOpen[item.id] = false
     await load()
@@ -242,7 +262,7 @@ onMounted(() => { void load() })
     <div class="split title">
       <div>
         <h2>车辆调拨</h2>
-        <p class="sub">缺车门店发起调入申请 → 总部匹配车辆并批准（车辆待入库）→ 调出店确认发车 → 调入店检查车辆、记录状态后入库</p>
+        <p class="sub">缺车门店发起调入申请 → 总部匹配车辆并批准（车辆待入库）→ 调出店确认发车 → 调入店确认到店 → 到店检查并入库</p>
       </div>
       <button class="soft" :disabled="loading" @click="refresh">{{ loading ? '加载中…' : '刷新' }}</button>
     </div>
@@ -259,7 +279,7 @@ onMounted(() => { void load() })
 
     <section v-if="branch" class="box request-create">
       <h3>发起调入申请</h3>
-      <p class="sub">当前门店：{{ name(branch) }}。提交后由总部匹配车辆，调出店确认发车后，车辆进入待入库；本店到店检查并记录车辆状态后才正式入库。</p>
+      <p class="sub">当前门店：{{ name(branch) }}。提交后由总部匹配车辆，调出店确认发车后，调入店先确认到店，再检查并记录车辆状态，确认后才正式入库。</p>
       <form @submit.prevent="submitRequest">
         <div class="grid">
           <label>车型（车辆型号）
@@ -316,7 +336,7 @@ onMounted(() => { void load() })
           <template v-if="req.reviewedAt"> · 审批：{{ req.reviewedByName || ('用户 ' + req.reviewedBy) }} {{ formatTime(req.reviewedAt) }}</template>
         </p>
         <p v-if="req.reviewNote" class="error"><b>审批备注：</b>{{ req.reviewNote }}</p>
-        <p v-if="req.status === 'APPROVED'" class="sub approved-tip">车辆已标记为“待入库”，需调入店检查并记录车辆状态后才会正式入库并恢复可租。</p>
+        <p v-if="req.status === 'APPROVED'" class="sub approved-tip">车辆已标记为“待入库”。调出店发车后，需调入店先确认到店，再检查并记录车辆状态后才会正式入库并恢复可租。</p>
 
         <div v-if="req.items.length" class="transfer-items">
           <div v-for="item in req.items" :key="item.id" class="transfer-item">
@@ -330,17 +350,20 @@ onMounted(() => { void load() })
               <button v-if="item.status === 'MATCHED' && item.fromStoreId === branch" class="go"
                 :disabled="busy" @click="dispatchItem(req, item)">确认发车</button>
               <button v-if="item.status === 'DISPATCHED' && item.toStoreId === branch" class="go"
-                :disabled="busy" @click="openInspection(item)">到店检查并入库</button>
+                :disabled="busy" @click="arriveItem(req, item)">确认到店</button>
+              <button v-if="item.status === 'ARRIVED' && item.toStoreId === branch" class="go"
+                :disabled="busy" @click="openInspection(item)">检查并入库</button>
             </div>
-            <p v-if="item.dispatchedAt || item.receivedAt" class="sub item-times">
+            <p v-if="item.dispatchedAt || item.arrivedAt || item.receivedAt" class="sub item-times">
               <template v-if="item.dispatchedAt">发车：{{ item.dispatchedByName || ('用户 ' + item.dispatchedBy) }} {{ formatTime(item.dispatchedAt) }}　</template>
+              <template v-if="item.arrivedAt">到店：{{ item.arrivedByName || ('用户 ' + item.arrivedBy) }} {{ formatTime(item.arrivedAt) }}　</template>
               <template v-if="item.receivedAt">入库：{{ item.receivedByName || ('用户 ' + item.receivedBy) }} {{ formatTime(item.receivedAt) }}</template>
             </p>
             <p v-if="item.inboundStatus" class="sub item-times">
               入库状态：{{ inboundStatusLabels[item.inboundStatus] || item.inboundStatus }}
               <template v-if="item.inspectionNote">　检查记录：{{ item.inspectionNote }}</template>
             </p>
-            <div v-if="item.status === 'DISPATCHED' && item.toStoreId === branch && inspectionOpen[item.id]" class="inspection-box">
+            <div v-if="item.status === 'ARRIVED' && item.toStoreId === branch && inspectionOpen[item.id]" class="inspection-box">
               <p class="sub">请核对车辆后选择入库后的实际车辆状态；提交前车辆保持“待入库”，不会恢复可租。</p>
               <div class="grid">
                 <label>入库后车辆状态
@@ -360,7 +383,7 @@ onMounted(() => { void load() })
             </div>
           </div>
         </div>
-        <p v-else-if="req.status === 'PENDING'" class="sub">等待总部匹配车辆并批准；批准后这里会出现具体车辆及发车、待入库状态。</p>
+        <p v-else-if="req.status === 'PENDING'" class="sub">等待总部匹配车辆并批准；批准后这里会出现具体车辆及发车、到店、入库状态。</p>
         <p v-else-if="req.status === 'REJECTED'" class="sub">申请已驳回，没有匹配车辆。</p>
 
         <div v-if="isHeadquarters && req.status === 'PENDING'" class="hq-match">
@@ -410,6 +433,7 @@ onMounted(() => { void load() })
 .status-pending { background:#fff5df; color:#966000; }
 .status-approved, .status-matched { background:#e8f3ff; color:#1763b8; }
 .status-dispatched { background:#eeeaff; color:#5740a4; }
+.status-arrived { background:#fff1e3; color:#a35a00; }
 .status-completed { background:#e5f8ef; color:#0b7949; }
 .status-rejected { background:#fff0ee; color:#b93c2a; }
 .flow-progress { display:flex; flex-wrap:wrap; gap:8px; margin:14px 0; }

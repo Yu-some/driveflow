@@ -41,7 +41,7 @@ import static org.springframework.http.HttpStatus.NOT_FOUND;
 
 /**
  * 车辆调入申请：缺车门店发起，总部匹配车辆并批准（车辆进入待入库），
- * 调出店确认发车，调入店检查并记录最终状态后确认入库。
+ * 调出店确认发车，调入店先确认到店（车辆仍待入库），检查并记录最终状态后才入库。
  * 原有的单车直接调度接口保留，新的申请单流程不复用旧接口的状态机。
  */
 @RestController
@@ -82,6 +82,7 @@ public class TransferRequestController {
     public record ItemView(long id, long vehicleId, String plateNo, String model, String category,
                            long fromStoreId, long toStoreId, String status,
                            Long dispatchedBy, String dispatchedByName, LocalDateTime dispatchedAt,
+                           Long arrivedBy, String arrivedByName, LocalDateTime arrivedAt,
                            Long receivedBy, String receivedByName, LocalDateTime receivedAt,
                            LocalDateTime movedAt, String inboundStatus, String inspectionNote) {}
 
@@ -253,10 +254,8 @@ public class TransferRequestController {
 
     @PostMapping("/admin/transfer-requests/{requestId}/items/{itemId}/receive")
     public ApiResponse<RequestView> receive(@AuthenticationPrincipal UserView actor, @PathVariable long requestId,
-                                            @PathVariable long itemId, @Valid @RequestBody InboundInput input) {
+                                            @PathVariable long itemId) {
         requireManager(actor);
-        Status finalStatus = inboundStatus(input.status());
-        String note = input.note() == null || input.note().isBlank() ? null : input.note().strip();
         TransferRow snapshot = transferRow(requestId, itemId, false);
         pricing.lockVehicle(snapshot.vehicleId());
         TransferRow item = transferRow(requestId, itemId, true);
@@ -267,13 +266,39 @@ public class TransferRequestController {
         var vehicle = pricing.lockVehicle(item.vehicleId());
         if (!"PENDING_INBOUND".equals(vehicle.status()) || pricing.location(item.vehicleId()) != item.fromStoreId())
             throw new ResponseStatusException(CONFLICT, "TRANSFER_CONFLICT");
+        db.sql("""
+                UPDATE vehicle_transfer
+                   SET status='ARRIVED',arrived_by=?,arrived_at=NOW(3)
+                 WHERE id=? AND status='DISPATCHED'
+                """).params(Long.valueOf(actor.id()), itemId).update();
+        audit.record(Long.parseLong(actor.id()), "TRANSFER_ARRIVED", "TRANSFER", itemId,
+                Map.of("requestId", requestId, "vehicleId", item.vehicleId(), "toStoreId", item.toStoreId()));
+        return ApiResponse.ok(view(requestId));
+    }
+
+    @PostMapping("/admin/transfer-requests/{requestId}/items/{itemId}/inbound")
+    public ApiResponse<RequestView> inbound(@AuthenticationPrincipal UserView actor, @PathVariable long requestId,
+                                            @PathVariable long itemId, @Valid @RequestBody InboundInput input) {
+        requireManager(actor);
+        Status finalStatus = inboundStatus(input.status());
+        String note = input.note() == null || input.note().isBlank() ? null : input.note().strip();
+        TransferRow snapshot = transferRow(requestId, itemId, false);
+        pricing.lockVehicle(snapshot.vehicleId());
+        TransferRow item = transferRow(requestId, itemId, true);
+        requireBranchStore(actor, item.toStoreId());
+        RequestRow request = lockRequest(requestId);
+        if (!"APPROVED".equals(request.status()) || !"ARRIVED".equals(item.status()))
+            throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
+        var vehicle = pricing.lockVehicle(item.vehicleId());
+        if (!"PENDING_INBOUND".equals(vehicle.status()) || pricing.location(item.vehicleId()) != item.fromStoreId())
+            throw new ResponseStatusException(CONFLICT, "TRANSFER_CONFLICT");
         lifecycle.relocate(item.vehicleId(), item.toStoreId());
         lifecycle.changeStatus(item.vehicleId(), finalStatus);
         db.sql("""
                 UPDATE vehicle_transfer
                    SET status='COMPLETED',received_by=?,received_at=NOW(3),moved_at=NOW(3),
                        inbound_status=?,inspection_note=?
-                 WHERE id=? AND status='DISPATCHED'
+                 WHERE id=? AND status='ARRIVED'
                 """).params(Long.valueOf(actor.id()), finalStatus.name(), note, itemId).update();
         int remaining = db.sql("SELECT COUNT(*) FROM vehicle_transfer WHERE request_id=? AND status<>'COMPLETED'")
                 .param(requestId).query(Integer.class).single();
@@ -330,14 +355,17 @@ public class TransferRequestController {
                         rs.getObject("reviewed_by", Long.class), rs.getString("reviewed_name"),
                         rs.getObject("reviewed_at", LocalDateTime.class), rs.getString("review_note"),
                         db.sql("""
-                                SELECT t.id,t.vehicle_id,v.plate_no,v.model,v.category,t.from_store_id,t.to_store_id,
-                                       t.status,t.dispatched_by,t.dispatched_at,t.received_by,t.received_at,t.moved_at,
-                                       t.inbound_status,t.inspection_note,
-                                       du.nickname AS dispatched_name,ru.nickname AS received_name
-                                  FROM vehicle_transfer t
-                                  JOIN vehicle v ON v.id=t.vehicle_id
-                                  LEFT JOIN user_account du ON du.id=t.dispatched_by
-                                  LEFT JOIN user_account ru ON ru.id=t.received_by
+                SELECT t.id,t.vehicle_id,v.plate_no,v.model,v.category,t.from_store_id,t.to_store_id,
+                       t.status,t.dispatched_by,t.dispatched_at,t.arrived_by,t.arrived_at,
+                       t.received_by,t.received_at,t.moved_at,
+                       t.inbound_status,t.inspection_note,
+                       du.nickname AS dispatched_name,au.nickname AS arrived_name,
+                       ru.nickname AS received_name
+                  FROM vehicle_transfer t
+                  JOIN vehicle v ON v.id=t.vehicle_id
+                  LEFT JOIN user_account du ON du.id=t.dispatched_by
+                  LEFT JOIN user_account au ON au.id=t.arrived_by
+                  LEFT JOIN user_account ru ON ru.id=t.received_by
                                  WHERE t.request_id=? ORDER BY t.id
                                 """).param(id).query((tr, m) -> new ItemView(
                                 tr.getLong("id"), tr.getLong("vehicle_id"), tr.getString("plate_no"),
@@ -345,6 +373,8 @@ public class TransferRequestController {
                                 tr.getLong("to_store_id"), tr.getString("status"),
                                 tr.getObject("dispatched_by", Long.class), tr.getString("dispatched_name"),
                                 tr.getObject("dispatched_at", LocalDateTime.class),
+                                tr.getObject("arrived_by", Long.class), tr.getString("arrived_name"),
+                                tr.getObject("arrived_at", LocalDateTime.class),
                                 tr.getObject("received_by", Long.class), tr.getString("received_name"),
                                 tr.getObject("received_at", LocalDateTime.class),
                                 tr.getObject("moved_at", LocalDateTime.class),
@@ -355,7 +385,7 @@ public class TransferRequestController {
     private boolean hasActiveTransfer(long vehicleId) {
         return db.sql("""
                 SELECT COUNT(*) FROM vehicle_transfer
-                 WHERE vehicle_id=? AND status IN ('PENDING','MATCHED','DISPATCHED')
+                 WHERE vehicle_id=? AND status IN ('PENDING','MATCHED','DISPATCHED','ARRIVED')
                 """).param(vehicleId).query(Integer.class).single() > 0;
     }
 

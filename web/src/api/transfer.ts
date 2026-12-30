@@ -12,6 +12,9 @@ export interface TransferItem {
   dispatchedBy?: number | null
   dispatchedByName?: string | null
   dispatchedAt?: string | null
+  arrivedBy?: number | null
+  arrivedByName?: string | null
+  arrivedAt?: string | null
   receivedBy?: number | null
   receivedByName?: string | null
   receivedAt?: string | null
@@ -74,7 +77,8 @@ export const transferRequestStatusLabels: Record<string, string> = {
 
 export const transferItemStatusLabels: Record<string, string> = {
   MATCHED: '待调出店发车',
-  DISPATCHED: '已发车，待检查入库',
+  DISPATCHED: '已发车，待确认到店',
+  ARRIVED: '已到店，待检查入库',
   COMPLETED: '已入库',
   PENDING: '待总部确认',
   REJECTED: '已拒绝',
@@ -119,8 +123,15 @@ export function dispatchTransfer(requestId: number, itemId: number) {
   })
 }
 
-export function receiveTransfer(requestId: number, itemId: number, input: TransferInboundInput) {
+export function receiveTransfer(requestId: number, itemId: number) {
   return request<TransferRequest>('/admin/transfer-requests/' + requestId + '/items/' + itemId + '/receive', {
+    method: 'POST',
+    headers: { 'Idempotency-Key': crypto.randomUUID() },
+  })
+}
+
+export function inboundTransfer(requestId: number, itemId: number, input: TransferInboundInput) {
+  return request<TransferRequest>('/admin/transfer-requests/' + requestId + '/items/' + itemId + '/inbound', {
     method: 'POST',
     headers: { 'Idempotency-Key': crypto.randomUUID() },
     body: JSON.stringify(input),
@@ -132,7 +143,7 @@ export function transferError(error: unknown) {
   const messages: Record<string, string> = {
     INVALID_ARRIVAL_TIME: '期望到店时间必须晚于当前时间。',
     INVALID_VEHICLE_COUNT: '请选择与申请数量相同的车辆，且不能重复。',
-    TRANSFER_CONFLICT: '车辆状态已变化：必须是在售、无在租/待取订单、未被其他调拨占用且车型相符的车辆。',
+    TRANSFER_CONFLICT: '车辆状态已变化，请刷新后重试；匹配车辆须在售、无有效订单且未被其他调拨占用。',
     INVALID_STATE: '当前状态不允许此操作，请刷新后重试。',
     INVALID_INBOUND_STATUS: '入库后车辆状态只能是已上架、维保中或已下架。',
     TRANSFER_REQUEST_NOT_FOUND: '调拨申请不存在，请刷新。',

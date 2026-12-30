@@ -25,6 +25,8 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
@@ -104,7 +106,7 @@ class TransferRequestIntegrationTest {
     }
 
     @Test
-    void branchRequestHqMatchSourceDispatchTargetReceive() {
+    void branchRequestHqMatchSourceDispatchTargetArrivalAndInbound() {
         long requestId = request(1);
         assertFalse(transfers.board(source).data().requests().stream().anyMatch(r -> r.id() == requestId));
 
@@ -149,17 +151,50 @@ class TransferRequestIntegrationTest {
         assertEquals("PENDING_INBOUND", db.queryForObject("SELECT status FROM vehicle WHERE id=?", String.class, car));
         assertEquals(sourceStore, db.queryForObject("SELECT current_store_id FROM vehicle WHERE id=?", Long.class, car));
 
+        // 尚未确认到店时不能直接检查入库，确认到店与检查入库必须是两个独立动作。
+        var earlyInbound = assertThrows(ResponseStatusException.class,
+                () -> transfers.inbound(requester, requestId, item.id(),
+                        new TransferRequestController.InboundInput("LISTED", "提前入库")));
+        assertEquals("INVALID_STATE", earlyInbound.getReason());
+
         var sourceReceive = assertThrows(ResponseStatusException.class,
-                () -> transfers.receive(source, requestId, item.id(),
-                        new TransferRequestController.InboundInput("LISTED", "检查正常")));
+                () -> transfers.receive(source, requestId, item.id()));
         assertEquals(403, sourceReceive.getStatusCode().value());
 
-        var received = transfers.receive(requester, requestId, item.id(),
+        var arrived = transfers.receive(requester, requestId, item.id()).data();
+        assertEquals("APPROVED", arrived.status());
+        assertEquals("ARRIVED", arrived.items().get(0).status());
+        assertEquals(Long.valueOf(requester.id()), arrived.items().get(0).arrivedBy());
+        assertNotNull(arrived.items().get(0).arrivedAt());
+        assertNull(arrived.items().get(0).receivedBy());
+        assertNull(arrived.items().get(0).receivedAt());
+        assertNull(arrived.items().get(0).movedAt());
+        assertNull(arrived.items().get(0).inboundStatus());
+        assertEquals("PENDING_INBOUND", db.queryForObject("SELECT status FROM vehicle WHERE id=?", String.class, car));
+        assertEquals(sourceStore, db.queryForObject("SELECT current_store_id FROM vehicle WHERE id=?", Long.class, car));
+        assertEquals(1, db.queryForObject("""
+                SELECT COUNT(*) FROM vehicle_transfer WHERE id=? AND status='ARRIVED' AND arrived_by=? AND arrived_at IS NOT NULL
+                """, Integer.class, item.id(), Long.valueOf(requester.id())));
+
+        var againArrive = assertThrows(ResponseStatusException.class,
+                () -> transfers.receive(requester, requestId, item.id()));
+        assertEquals("INVALID_STATE", againArrive.getReason());
+
+        var sourceInbound = assertThrows(ResponseStatusException.class,
+                () -> transfers.inbound(source, requestId, item.id(),
+                        new TransferRequestController.InboundInput("LISTED", "越权入库")));
+        assertEquals(403, sourceInbound.getStatusCode().value());
+
+        var received = transfers.inbound(requester, requestId, item.id(),
                 new TransferRequestController.InboundInput("LISTED", "外观、随车物品检查正常")).data();
         assertEquals("COMPLETED", received.status());
         assertEquals("COMPLETED", received.items().get(0).status());
         assertEquals("LISTED", received.items().get(0).inboundStatus());
         assertEquals("外观、随车物品检查正常", received.items().get(0).inspectionNote());
+        assertEquals(Long.valueOf(requester.id()), received.items().get(0).receivedBy());
+        assertNotNull(received.items().get(0).receivedAt());
+        assertNotNull(received.items().get(0).movedAt());
+        assertNotNull(received.items().get(0).arrivedAt());
         assertEquals("LISTED", db.queryForObject("SELECT status FROM vehicle WHERE id=?", String.class, car));
         assertEquals(requesterStore, db.queryForObject("SELECT current_store_id FROM vehicle WHERE id=?", Long.class, car));
         assertEquals(1, db.queryForObject("""
@@ -170,7 +205,7 @@ class TransferRequestIntegrationTest {
                 """, Integer.class, car));
 
         var again = assertThrows(ResponseStatusException.class,
-                () -> transfers.receive(requester, requestId, item.id(),
+                () -> transfers.inbound(requester, requestId, item.id(),
                         new TransferRequestController.InboundInput("LISTED", "重复")));
         assertEquals("INVALID_STATE", again.getReason());
     }
@@ -182,13 +217,20 @@ class TransferRequestIntegrationTest {
                 new TransferRequestController.Decision(true, List.of(car), null)).data();
         var item = approved.items().get(0);
         transfers.dispatch(source, requestId, item.id());
+        var arrived = transfers.receive(requester, requestId, item.id()).data();
+        assertEquals("ARRIVED", arrived.items().get(0).status());
+        assertEquals("APPROVED", arrived.status());
+        assertEquals("PENDING_INBOUND", db.queryForObject("SELECT status FROM vehicle WHERE id=?", String.class, car));
+        assertEquals(sourceStore, db.queryForObject("SELECT current_store_id FROM vehicle WHERE id=?", Long.class, car));
 
-        var invalid = assertThrows(ResponseStatusException.class, () -> transfers.receive(
+        var invalid = assertThrows(ResponseStatusException.class, () -> transfers.inbound(
                 requester, requestId, item.id(), new TransferRequestController.InboundInput("PENDING_INBOUND", "非法状态")));
         assertEquals("INVALID_INBOUND_STATUS", invalid.getReason());
         assertEquals("PENDING_INBOUND", db.queryForObject("SELECT status FROM vehicle WHERE id=?", String.class, car));
+        assertEquals("ARRIVED", db.queryForObject("SELECT status FROM vehicle_transfer WHERE id=?", String.class, item.id()));
+        assertEquals(sourceStore, db.queryForObject("SELECT current_store_id FROM vehicle WHERE id=?", Long.class, car));
 
-        var received = transfers.receive(requester, requestId, item.id(),
+        var received = transfers.inbound(requester, requestId, item.id(),
                 new TransferRequestController.InboundInput("MAINTENANCE", "右后门划痕，转维保")).data();
         assertEquals("COMPLETED", received.status());
         assertEquals("COMPLETED", received.items().get(0).status());
