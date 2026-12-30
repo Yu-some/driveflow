@@ -639,6 +639,12 @@ public class BookingPricing {
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public Quote earlyReturnQuote(Quote original, Instant startAt, Instant actualReturn) {
+        return earlyReturnQuote(original, startAt, actualReturn, new BigDecimal(original.relocationFee()));
+    }
+
+    /** 改店后按订单最后确认的异地费重算；原成交报价快照保持不变，费用差额另行结算。 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Quote earlyReturnQuote(Quote original, Instant startAt, Instant actualReturn, BigDecimal relocationFee) {
         Rate rate = rateOf(original.ruleVersion());
         Plan plan = original.protectionPlanId() == null ? null : planVersion(original.protectionPlanId());
         Vehicle vehicle = snapshotVehicle(original);
@@ -650,13 +656,19 @@ public class BookingPricing {
         to = to.plusSeconds(59).truncatedTo(ChronoUnit.MINUTES);
         if (to.isBefore(from)) to = from;
         Quote base = calculateSegment(vehicle, from, to, rate, plan, pickup, destination,
-                new BigDecimal(original.relocationFee()), true, "RENT");
+                relocationFee, true, "RENT");
         return retainOriginalDiscounts(original, base);
     }
 
     /** 自然日旧单的提前归还重算；提前当日归仍至少计一日。 */
     @Transactional(propagation = Propagation.MANDATORY)
     public Quote earlyReturnQuote(Quote original, LocalDate startDate, LocalDate actualReturnDate) {
+        return earlyReturnQuote(original, startDate, actualReturnDate, new BigDecimal(original.relocationFee()));
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Quote earlyReturnQuote(Quote original, LocalDate startDate, LocalDate actualReturnDate,
+                                  BigDecimal relocationFee) {
         Rate rate = rateOf(original.ruleVersion());
         Plan plan = original.protectionPlanId() == null ? null : planVersion(original.protectionPlanId());
         Vehicle vehicle = snapshotVehicle(original);
@@ -664,8 +676,29 @@ public class BookingPricing {
         long destination = original.returnStoreId() == null ? pickup : original.returnStoreId();
         LocalDate end = actualReturnDate.isBefore(startDate.plusDays(1)) ? startDate.plusDays(1) : actualReturnDate;
         Quote base = calculate(vehicle, startDate, end, rate, plan, pickup, destination,
-                new BigDecimal(original.relocationFee()));
+                relocationFee);
         return retainOriginalDiscounts(original, base);
+    }
+
+    /**
+     * 续租新增时段的提前归还重算。续租从上次约定归还时刻起独立分段，不重新套用首段或跨段合并后的长租档位；
+     * 该段未重复享受套餐/优惠券，故只按原成交日价、计价版本和保障方案计算实际使用部分。
+     */
+    public Quote earlyRenewalQuote(Quote original, Instant startAt, Instant actualReturn) {
+        return earlyRenewalQuote(original, rateOf(original.ruleVersion()),
+                original.protectionPlanId() == null ? null : planVersion(original.protectionPlanId()),
+                startAt, actualReturn);
+    }
+
+    static Quote earlyRenewalQuote(Quote original, Rate rate, Plan plan, Instant startAt, Instant actualReturn) {
+        Vehicle vehicle = snapshotVehicle(original);
+        OffsetDateTime from = startAt.atZone(BEIJING).toOffsetDateTime();
+        OffsetDateTime to = actualReturn.atZone(BEIJING).toOffsetDateTime();
+        // 与普通时分尾段相同：不足一分钟按已经开始的小时向上取整，续租段不收整备费。
+        to = to.plusSeconds(59).truncatedTo(ChronoUnit.MINUTES);
+        if (to.isBefore(from)) to = from;
+        return calculateSegment(vehicle, from, to, rate, plan, 0L, 0L,
+                BigDecimal.ZERO.setScale(2), false, "EXTEND");
     }
 
     private static Vehicle snapshotVehicle(Quote quote) {

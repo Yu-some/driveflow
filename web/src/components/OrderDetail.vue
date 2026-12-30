@@ -404,9 +404,13 @@ async function submit() {
       <section v-if="admin || view === 'costs'" class="panel costs">
         <h3><DriveIcon name="coins" />价格明细</h3>
         <template v-if="order.quote.items?.length">
-          <div v-for="(item,i) in order.quote.items" :key="i" class="charge">
+          <div v-for="(item,i) in order.quote.items.filter(item => item.code !== 'RELOCATION')" :key="i" class="charge">
             <span>{{ item.label }}<small v-if="Number(item.quantity) > 1"> × {{ item.quantity }}</small></span>
             <b :class="{ saving: item.amount.startsWith('-') }">{{ item.amount.startsWith('-') ? '− ' : '' }}{{ money(item.amount.replace(/^-/, '')) }}</b>
+          </div>
+          <div class="charge">异地还车费<b>{{ money(order.relocationFee) }}</b></div>
+          <div v-if="order.quote.relocationFee && order.quote.relocationFee !== order.relocationFee" class="charge">
+            <span>原报价异地费<small>仅留档，不重复计入</small></span><b>{{ money(order.quote.relocationFee) }}</b>
           </div>
           <div v-if="Number(order.earlyReturnRefund) > 0" class="charge">
             <span>提前还车退款<small>按实际租期重算</small></span><b class="saving">− {{ money(order.earlyReturnRefund!) }}</b>
@@ -429,7 +433,9 @@ async function submit() {
             </div>
           </details>
           <div class="charge">异地还车费<b>{{ money(order.relocationFee) }}</b></div>
-          <div v-if="order.quote.relocationFee && order.quote.relocationFee !== order.relocationFee" class="charge">下单时异地费<b>{{ money(order.quote.relocationFee) }}</b></div>
+          <div v-if="order.quote.relocationFee && order.quote.relocationFee !== order.relocationFee" class="charge">
+            <span>原报价异地费<small>仅留档，不重复计入</small></span><b>{{ money(order.quote.relocationFee) }}</b>
+          </div>
           <div v-if="Number(order.earlyReturnRefund) > 0" class="charge">
             <span>提前还车退款<small>按实际租期重算</small></span><b class="saving">− {{ money(order.earlyReturnRefund!) }}</b>
           </div>

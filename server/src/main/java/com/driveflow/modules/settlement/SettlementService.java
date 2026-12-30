@@ -49,20 +49,24 @@ public class SettlementService {
 
     @Transactional
     public Order settle(UserView actor, long id, UUID key, boolean simulateRefundFailure, boolean simulateReleaseFailure) {
+        // 幂等重放前先复核当前还车店范围，不能把旧门店的完整结算结果回给已调离的账号。
+        orders.lockForHandover(id, actor);
         long actorId = Long.parseLong(actor.id());
         String route = "POST /admin/orders/" + id + "/settle";
         return retries.execute(actorId, route, key, Map.of(), Order.class, () -> {
             Row row = orders.lockForHandover(id, actor);
             row.status().requireNext(OrderStatus.SETTLED);
-            // 无流水的兼容路径仅向迁移前的历史自然日单开放。
-            if (!orders.legacyCashier(id) && !payments.hasEntries(id))
+            // 新流程订单统一走收银台。零元首付没有 PAY 流水，但已用两类押金流水完成首付确认，必须继续可结算；
+            // 无任何收银基础的历史自然日订单仍走旧的线下收款结算口径。
+            boolean cashier = !orders.legacyCashier(id);
+            if (cashier && !payments.hasPaidBasis(id))
                 throw new ResponseStatusException(CONFLICT, "PAYMENT_REQUIRED");
             if (db.sql("""
                     SELECT id FROM service_request WHERE order_id=? AND type IN ('ACCIDENT','FAULT')
                     AND status<>'CLOSED' LIMIT 1 FOR UPDATE
                     """).param(id).query(Long.class).optional().isPresent())
                 throw new ResponseStatusException(CONFLICT, "INCIDENT_PENDING");
-            if (payments.hasEntries(id) && payments.netPaid(id).compareTo(PaymentService.payable(row)) < 0) {
+            if (cashier && payments.netPaid(id).compareTo(PaymentService.payable(row)) < 0) {
                 throw new ResponseStatusException(CONFLICT, "BALANCE_UNPAID");
             }
             if (db.sql("SELECT 1 FROM after_rental_case WHERE order_id=? AND status IN ('OPEN','CONFIRMED','DISPUTED','DUE') LIMIT 1 FOR UPDATE").param(id)
@@ -70,14 +74,14 @@ public class SettlementService {
                 throw new ResponseStatusException(CONFLICT, "AFTER_RENTAL_PENDING");
             }
             // 最终应付低于净已付：差额为负，结算时自动登记原路模拟退款；模拟失败留待原流水重试。
-            if (payments.hasEntries(id)) payments.refundOverpaid(row, actorId, simulateRefundFailure);
+            if (cashier) payments.refundOverpaid(row, actorId, simulateRefundFailure);
             BigDecimal overdue = row.overdueAmount() == null ? BigDecimal.ZERO : row.overdueAmount();
             BigDecimal paid = settledPaid(row.rentAmount().add(row.relocationFee()), overdue);
             BigDecimal original = db.sql("""
                     SELECT COALESCE(quote_snapshot->>'$.relocationFee',0) FROM rental_order WHERE id=?
                     """).param(id).query(BigDecimal.class).single();
             BigDecimal receivable = paid;
-            BigDecimal netPaid = payments.hasEntries(id) ? payments.netPaid(id) : paid;
+            BigDecimal netPaid = cashier ? payments.netPaid(id) : paid;
             BigDecimal balance = receivable.subtract(netPaid).setScale(2, RoundingMode.HALF_UP);
             String receiptNo = receiptNo(id);
             db.sql("""

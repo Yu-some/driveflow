@@ -61,6 +61,7 @@ public class HandoverService {
 
     @Transactional
     public Order checkout(UserView actor, long id, UUID key, HandoverInput input) {
+        orders.lockForHandover(id, actor);
         long actorId = Long.parseLong(actor.id());
         String route = "POST /admin/orders/" + id + "/checkout";
         return retries.execute(actorId, route, key, input, Order.class, () -> {
@@ -74,6 +75,7 @@ public class HandoverService {
 
     @Transactional
     public Order returnCar(UserView actor, long id, UUID key, HandoverInput input) {
+        orders.lockForHandover(id, actor);
         long actorId = Long.parseLong(actor.id());
         String route = "POST /admin/orders/" + id + "/return";
         return retries.execute(actorId, route, key, input, Order.class, () -> {

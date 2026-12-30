@@ -101,9 +101,16 @@ public class SelfHandoverService {
     public Map<String, Object> configure(UserView actor, long storeId, Map<String, Object> body) {
         if (!"ADMIN".equals(actor.role()) || actor.storeId() != null)
             throw new ResponseStatusException(FORBIDDEN, "FORBIDDEN");
-        db.sql("UPDATE store SET self_pickup=?, self_return=? WHERE id=?")
-                .params(Boolean.TRUE.equals(body.get("selfCheckout")), Boolean.TRUE.equals(body.get("selfReturn")), storeId)
-                .update();
+        if (body == null) body = Map.of();
+        // PATCH 只改本次明确传入的开关；未出现的字段必须保持原值，否则勾一个会静默关掉另一个。
+        if (body.containsKey("selfCheckout")) {
+            db.sql("UPDATE store SET self_pickup=? WHERE id=?")
+                    .params(Boolean.TRUE.equals(body.get("selfCheckout")), storeId).update();
+        }
+        if (body.containsKey("selfReturn")) {
+            db.sql("UPDATE store SET self_return=? WHERE id=?")
+                    .params(Boolean.TRUE.equals(body.get("selfReturn")), storeId).update();
+        }
         return capability(storeId);
     }
 
@@ -111,6 +118,8 @@ public class SelfHandoverService {
 
     @Transactional
     public View selfCheckout(UserView owner, long orderId, UUID key, Input input) {
+        if (owner == null || !"USER".equals(owner.role())) throw new ResponseStatusException(FORBIDDEN, "FORBIDDEN");
+        orders.requireVisible(orderId, owner, false);
         long userId = Long.parseLong(owner.id());
         return retries.execute(userId, "POST /orders/" + orderId + "/self-checkout", key, input, View.class, () -> {
             Row row = orders.lockForSelfService(orderId, owner);
@@ -125,6 +134,7 @@ public class SelfHandoverService {
                     ? !now.isBefore(row.startAt()) && now.isBefore(Availability.pickupDeadline(row.startAt(), row.endAt()))
                     : row.startDate().equals(availability.today());
             if (!window) throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
+            requireCurrentVehicle(row, input);
             List<Long> photos = validatedPhotos(userId, input.photoIds());
             long handoverId = insertHandover(row, "OUT", userId, row.pickupStoreId(), input, now, photos);
             orders.fulfill(orderId, owner, OrderStatus.RENTING, null,
@@ -139,6 +149,8 @@ public class SelfHandoverService {
 
     @Transactional
     public View selfReturn(UserView owner, long orderId, UUID key, Input input) {
+        if (owner == null || !"USER".equals(owner.role())) throw new ResponseStatusException(FORBIDDEN, "FORBIDDEN");
+        orders.requireVisible(orderId, owner, false);
         long userId = Long.parseLong(owner.id());
         return retries.execute(userId, "POST /orders/" + orderId + "/self-return", key, input, View.class, () -> {
             Row row = orders.lockForSelfService(orderId, owner);
@@ -146,11 +158,7 @@ public class SelfHandoverService {
                 throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
             requireFlag(row.returnStoreId(), "self_return", "SELF_RETURN_UNSUPPORTED");
             validate(input);
-            if ((input.vehicleId() != null && input.vehicleId() != row.vehicleId())
-                    || (input.orderVersion() != null && input.orderVersion() != row.orderVersion())
-                    || (input.vehicleId() == null && db.sql("SELECT id FROM handover WHERE order_id=? AND kind='SWAP' LIMIT 1")
-                        .param(orderId).query(Long.class).optional().isPresent()))
-                throw new ResponseStatusException(CONFLICT, "ORDER_VERSION_CHANGED");
+            requireCurrentVehicle(row, input);
             orders.requireReturnMileage(orderId, input.mileageKm());
             if (Boolean.TRUE.equals(input.simulateFailure()))
                 throw new ResponseStatusException(CONFLICT, "LOCK_FAILED");
@@ -159,7 +167,9 @@ public class SelfHandoverService {
             List<Long> photos = validatedPhotos(userId, input.photoIds());
             long id = insertSubmission(row, userId, row.returnStoreId(), "RETURN", "PENDING_REVIEW", input, clock.instant(),
                     photos, null, null);
-            addEvent(row, "SELF_RETURN_SUBMIT", owner.role(), "用户提交自助还车资料，等待门店复核", Map.of("submissionId", id));
+            long event = addEvent(row, "SELF_RETURN_SUBMIT", owner.role(), "用户提交自助还车资料，等待门店复核",
+                    Map.of("submissionId", id));
+            notifyReturnStore(row, event, "自助还车资料待复核，请核对车辆与后单");
             return view(id);
         });
     }
@@ -169,6 +179,7 @@ public class SelfHandoverService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public View decide(UserView actor, long orderId, long submissionId, UUID key, Review input) {
         requireAdmin(actor);
+        orders.lockForHandover(orderId, actor);
         return retries.execute(Long.parseLong(actor.id()),
                 "POST /admin/orders/" + orderId + "/self-returns/" + submissionId + "/decision", key, input, View.class, () -> {
                     Row row = orders.lockForHandover(orderId, actor);
@@ -277,6 +288,16 @@ public class SelfHandoverService {
         }
     }
 
+    /** 自助操作必须基于用户当前看到的车辆与订单版本，故障换车后旧页面不能继续提交原车资料。 */
+    private void requireCurrentVehicle(Row row, Input input) {
+        boolean swapped = db.sql("SELECT id FROM handover WHERE order_id=? AND kind='SWAP' LIMIT 1")
+                .param(row.id()).query(Long.class).optional().isPresent();
+        if ((input.vehicleId() != null && input.vehicleId() != row.vehicleId())
+                || (input.orderVersion() != null && input.orderVersion() != row.orderVersion())
+                || (input.vehicleId() == null && swapped))
+            throw new ResponseStatusException(CONFLICT, "ORDER_VERSION_CHANGED");
+    }
+
     private static String energy(String value) {
         if (value == null || value.isBlank()) return null;
         String text = value.strip();
@@ -354,14 +375,24 @@ public class SelfHandoverService {
         }
     }
 
-    private void addEvent(Row row, String action, String role, String reason, Map<String, Object> payload) {
+    private long addEvent(Row row, String action, String role, String reason, Map<String, Object> payload) {
         long event = events.append(row.id(), action, row.status().name(), row.status().name(),
                 null, role, reason, encode(payload));
         notifications(row, event, reason);
+        return event;
     }
 
     private void notifications(Row row, long event, String text) {
         messages.write(row.userId(), event, "订单 " + row.orderNo() + " " + text);
+    }
+
+    /** 待复核会暂停该车后续新约，通知目标还车店（总部同步可见）及时处理，避免后单被搁置。 */
+    private void notifyReturnStore(Row row, long event, String text) {
+        db.sql("""
+                SELECT id FROM user_account
+                 WHERE role='ADMIN' AND status='ACTIVE' AND (store_id IS NULL OR store_id=?)
+                """).param(row.returnStoreId()).query(Long.class).list()
+                .forEach(admin -> messages.write(admin, event, "订单 " + row.orderNo() + " " + text));
     }
 
     private View load(long id) {

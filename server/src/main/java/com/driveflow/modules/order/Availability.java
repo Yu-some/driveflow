@@ -128,7 +128,9 @@ public class Availability {
 
     // 异地归还会改变后续取车位置。只允许在该车最后一笔有效预约之后安排异地订单。
     public Set<Long> blocked(Collection<Long> ids, LocalDate start, LocalDate end, Long destination) {
-        var result = occupied(ids, start, end);
+        var result = new HashSet<>(occupied(ids, start, end));
+        // 自助还车提交后、复核完成前由原单继续占车，等待期间不能再承诺给新订单。
+        result.addAll(pendingSelfReturns(ids, null));
         if (ids.isEmpty() || destination == null) return result;
         result.addAll(db.sql("""
                 SELECT DISTINCT o.vehicle_id FROM rental_order o JOIN vehicle v ON v.id=o.vehicle_id
@@ -146,15 +148,26 @@ public class Availability {
      * 调用方须已持有车辆行锁，并在同一事务内复核。
      */
     public Set<Long> blockedAt(Collection<Long> ids, Instant startAt, Instant endAt, Long destination) {
-        return blockedAt(ids, startAt, endAt, destination, null);
+        return blockedAt(ids, startAt, endAt, destination, null, latestPrepMinutes());
     }
 
     /** 同上，排除正在申请改单/续租/换车的本单，避免与自己冲突。 */
     public Set<Long> blockedAt(Collection<Long> ids, Instant startAt, Instant endAt, Long destination, Long excludeOrderId) {
+        return blockedAt(ids, startAt, endAt, destination, excludeOrderId, latestPrepMinutes());
+    }
+
+    /**
+     * 新行程按 [取车, 归还 + 本单整备) 占车；既有订单按各自成交版本的整备时长占车。
+     * 改单/续租/换车调用时必须传入本单将要采用的整备时长，不能统一用最新规则。
+     */
+    public Set<Long> blockedAt(Collection<Long> ids, Instant startAt, Instant endAt, Long destination,
+                               Long excludeOrderId, int prepMinutes) {
         if (ids.isEmpty()) return Set.of();
         Instant now = clock.instant();
+        Instant newEndWithPrep = endAt.plus(Duration.ofMinutes(Math.max(0, prepMinutes)));
         long exclude = excludeOrderId == null ? -1L : excludeOrderId;
         Set<Long> result = new HashSet<>();
+        result.addAll(pendingSelfReturns(ids, excludeOrderId));
         // 逾期未还（时分按约定归还时刻，旧单按归还日）暂停该车所有新约。
         result.addAll(db.sql("""
                 SELECT DISTINCT vehicle_id FROM rental_order
@@ -178,14 +191,14 @@ public class Availability {
                  WHERE o.vehicle_id IN (:ids) AND o.start_at IS NOT NULL
                    AND (o.status='RENTING' OR (o.status IN ('PENDING','APPROVED')
                         AND :now < LEAST(DATE_ADD(o.start_at, INTERVAL 2 HOUR), o.end_at)))
-                   AND o.start_at < :end AND (DATE_ADD(o.end_at, INTERVAL p.prep_minutes MINUTE) > :start
+                   AND o.start_at < :endWithPrep AND (DATE_ADD(o.end_at, INTERVAL p.prep_minutes MINUTE) > :start
                         OR o.pickup_store_id <> o.return_store_id)
                    AND (:exclude < 0 OR o.id <> :exclude)
                 """).param("ids", ids).param("now", Timestamp.from(now)).param("start", Timestamp.from(startAt))
-                .param("end", Timestamp.from(endAt)).param("exclude", exclude).query(Long.class).list());
+                .param("endWithPrep", Timestamp.from(newEndWithPrep)).param("exclude", exclude).query(Long.class).list());
         // 旧自然日单继续占车：按其覆盖的北京日期与新时段保守判断。
         LocalDate first = startAt.atZone(ZONE).toLocalDate();
-        LocalDate last = endAt.atZone(ZONE).toLocalDate();
+        LocalDate last = newEndWithPrep.atZone(ZONE).toLocalDate();
         result.addAll(db.sql("""
                 SELECT DISTINCT vehicle_id FROM rental_order
                  WHERE vehicle_id IN (:ids) AND start_at IS NULL
@@ -202,13 +215,25 @@ public class Availability {
                      WHERE o.vehicle_id IN (:ids) AND o.status IN ('PENDING','APPROVED')
                        AND v.current_store_id <> :dest
                        AND ((o.start_at IS NULL AND o.start_date >= :last)
-                         OR (o.start_at >= :end AND :now < LEAST(DATE_ADD(o.start_at, INTERVAL 2 HOUR), o.end_at)))
+                         OR (o.start_at >= :endWithPrep AND :now < LEAST(DATE_ADD(o.start_at, INTERVAL 2 HOUR), o.end_at)))
                        AND (:exclude < 0 OR o.id <> :exclude)
                     """).param("ids", ids).param("dest", destination).param("last", last)
-                    .param("end", Timestamp.from(endAt)).param("now", Timestamp.from(now))
+                    .param("endWithPrep", Timestamp.from(newEndWithPrep)).param("now", Timestamp.from(now))
                     .param("exclude", exclude).query(Long.class).list());
         }
         return result;
+    }
+
+    /** 同一车辆存在待复核的自助还车时停接新单，直到门店通过或退回。 */
+    private Set<Long> pendingSelfReturns(Collection<Long> ids, Long excludeOrderId) {
+        if (ids.isEmpty()) return Set.of();
+        return new HashSet<>(db.sql("""
+                SELECT DISTINCT o.vehicle_id
+                  FROM self_handover s JOIN rental_order o ON o.id=s.order_id
+                 WHERE o.vehicle_id IN (:ids) AND s.kind='RETURN' AND s.status='PENDING_REVIEW'
+                   AND (:exclude < 0 OR o.id <> :exclude)
+                """).param("ids", ids).param("exclude", excludeOrderId == null ? -1L : excludeOrderId)
+                .query(Long.class).list());
     }
 
     public record Day(LocalDate date, boolean available) {}
@@ -217,6 +242,7 @@ public class Availability {
 
     public List<Day> calendar(long id, LocalDate start, LocalDate end, boolean pickupMatches, boolean crossStore) {
         var blocked = periods(List.of(id), start, end);
+        boolean waitingSelfReturn = !pendingSelfReturns(List.of(id), null).isEmpty();
         LocalDate nextPickup = crossStore ? db.sql("""
                 SELECT MIN(d) FROM (
                   SELECT start_date AS d FROM rental_order
@@ -229,7 +255,7 @@ public class Availability {
                 """).params(id, start, id, start).query((rs, n) -> rs.getObject(1, LocalDate.class))
                 .optional().orElse(null) : null;
         return start.datesUntil(end).map(day -> new Day(day,
-                pickupMatches && (nextPickup == null || !nextPickup.isAfter(day))
+                pickupMatches && !waitingSelfReturn && (nextPickup == null || !nextPickup.isAfter(day))
                 && blocked.stream().noneMatch(p -> p.overdue() || (!day.isBefore(p.startDate())
                     && (p.crossStore() || day.isBefore(p.endDate())))))).toList();
     }
@@ -267,8 +293,22 @@ public class Availability {
                     return new Period(rs.getLong("vehicle_id"), from, to, overdue, rs.getBoolean("cross_store"));
                 }).list();
         var result = new java.util.ArrayList<Period>(legacy);
-        // 仅保留与查询日期区间有交集的时分单，避免远端时段误占本次查询。
-        timed.stream().filter(p -> p.startDate().isBefore(end) && p.endDate().isAfter(start)).forEach(result::add);
+        // 时分单按日期与查询区间相交时保留；逾期未还和跨店在租会持续改变可租资格，
+        // 即使其日期块已经过去，也要继续阻断后续新约（与 blockedAt 的规则一致）。
+        timed.stream().filter(p -> p.overdue()
+                || (p.crossStore() ? p.startDate().isBefore(end)
+                    : p.startDate().isBefore(end) && p.endDate().isAfter(start))).forEach(result::add);
         return result;
+    }
+
+    /** 新建订单使用最新版本；改单/续租/换车按各自成交版本读取整备时长。 */
+    public int latestPrepMinutes() {
+        return db.sql("SELECT prep_minutes FROM pricing_version ORDER BY version_no DESC LIMIT 1")
+                .query(Integer.class).optional().orElse(0);
+    }
+
+    public int prepMinutes(long pricingVersionId) {
+        return db.sql("SELECT prep_minutes FROM pricing_version WHERE id=?")
+                .param(pricingVersionId).query(Integer.class).optional().orElse(0);
     }
 }

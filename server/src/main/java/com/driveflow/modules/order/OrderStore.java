@@ -145,6 +145,9 @@ public class OrderStore {
                 earlyReturnRefund = adjustment.get()[1];
             }
         }
+        boolean earlyRefundRequested = detail && db.sql("""
+                SELECT 1 FROM order_event WHERE order_id=? AND action='EARLY_REFUND_REQUEST' LIMIT 1
+                """).param(row.id()).query(Long.class).optional().isPresent();
         try {
             return new Order(Long.toString(row.id()), row.orderNo(), Long.toString(row.vehicleId()), row.model(),
                     row.startDate(), row.endDate(),
@@ -163,7 +166,7 @@ public class OrderStore {
                     detail && (row.status() == OrderStatus.PENDING || row.status() == OrderStatus.APPROVED)
                             && db.sql("SELECT id FROM vehicle WHERE id=? AND status='MAINTENANCE'")
                             .param(row.vehicleId()).query(Long.class).optional().isPresent(),
-                    originalRentAmount, earlyReturnRefund);
+                    originalRentAmount, earlyReturnRefund, earlyRefundRequested);
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("订单快照无效", e);
         }

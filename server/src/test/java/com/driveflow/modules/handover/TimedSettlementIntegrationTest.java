@@ -359,6 +359,32 @@ class TimedSettlementIntegrationTest {
     }
 
     @Test
+    void fullyDiscountedZeroOrderSettlesAndReleasesDeposits() {
+        db.update("INSERT INTO coupon_rule(code,name,kind,value,min_spend) VALUES (?,?,'AMOUNT',9999,0)", tag, tag);
+        coupons.claim(driver, tag);
+        LocalDate today = LocalDate.now(ZONE);
+        var quoted = new Dates(carId, today, today.plusDays(1), null, null, 1L, 1L, null, tag, null);
+        var quote = orders.quote(quoted, Long.valueOf(driver.id()));
+        assertEquals("0.00", quote.total());
+        var order = orders.book(driver, UUID.randomUUID(), new Booking(carId, today, today.plusDays(1),
+                null, null, quote.quoteFingerprint(), 1L, 1L, null, tag, null));
+        long id = Long.parseLong(order.id());
+        orders.decide(id, admin, UUID.randomUUID(), new Review(Decision.APPROVE, null));
+
+        // 零元首付不产生 PAY 流水，但两类押金照常冻结；这仍是新收银台订单，不能落到旧线下收款口径。
+        var paid = payments.pay(driver, id, new Pay("INITIAL", false));
+        assertEquals("0.00", paid.netPaid());
+        assertEquals("2500.00", paid.depositAmount());
+        handovers.checkout(admin, id, UUID.randomUUID(), new HandoverInput(100, "正常", List.of()));
+        handovers.returnCar(admin, id, UUID.randomUUID(), new HandoverInput(200, "正常", List.of()));
+
+        var settled = settlements.settle(admin, id, UUID.randomUUID());
+        assertEquals(SETTLED, settled.status());
+        assertEquals("0.00", settled.settlement().paidAmount());
+        assertEquals("RELEASED", payments.ledger(driver, id).depositStatus());
+    }
+
+    @Test
     void timedOrderPaysDepositThenOverdueBalanceThenSettlesAndReleasesDeposits() {
         long id = approvedTimedOrder(startAt, endAt);
         // 未付款、未冻结押金：交车被拒（A2 交车前条件），此时真实 payment_entry 表已存在。
