@@ -34,7 +34,7 @@ export function environment() {
 }
 
 // 每名虚拟用户串行发请求。以发出请求的时刻划分预热与采样，等待最后一批响应。
-export async function measure(name, clients, labels, request, pause=0) {
+export async function measure(name, clients, labels, request, pause=0, thresholds=limits) {
   const samples=[], start=performance.now(), end=start+(warm+seconds)*1000
   await Promise.all(Array.from({length:clients},async (_,i)=>{
     let turn=0
@@ -52,13 +52,13 @@ export async function measure(name, clients, labels, request, pause=0) {
       } catch(e) {
         row.ms ??= performance.now()-t
         row.technical=/^HTTP 5/.test(e.message) || ['TypeError','TimeoutError','AbortError'].includes(e.name)
-        row.error=/^HTTP \d+/.test(e.message)?e.message.slice(0,60):e.name
+        row.error=e.message.slice(0,160) || e.name
       }
       if(t-start>=warm*1000) samples.push(row)
       else if(row.error) throw Error(name+' warmup '+label+' '+row.error)
     }
   }))
-  const result=labels.map(l=>summarize(l,samples.filter(s=>s.label===l),seconds))
+  const result=labels.map(l=>summarize(l,samples.filter(s=>s.label===l),seconds,thresholds[l]))
   save(name+'-samples',samples)
   console.log(name,new Date().toISOString())
   console.table(result)
