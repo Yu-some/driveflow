@@ -125,6 +125,7 @@ class D3D4D5IntegrationTest {
             }
         }
         db.update("DELETE FROM after_rental_case WHERE order_id IN (SELECT id FROM rental_order WHERE vehicle_id=?)", car);
+        db.update("DELETE FROM service_request WHERE order_id IN (SELECT id FROM rental_order WHERE vehicle_id=?)", car);
         db.update("DELETE FROM invoice_request WHERE order_id IN (SELECT id FROM rental_order WHERE vehicle_id=?)", car);
         db.update("DELETE sh FROM self_handover sh JOIN rental_order o ON o.id=sh.order_id WHERE o.vehicle_id=?", car);
         db.update("UPDATE payment_entry p JOIN rental_order o ON p.order_id=o.id SET p.source_entry_id=NULL WHERE o.vehicle_id=?", car);
@@ -264,6 +265,9 @@ class D3D4D5IntegrationTest {
                 new java.math.BigDecimal("200.00"), "右前门划痕", fileId, inHandover, null));
         var pendingCase = assertThrows(ResponseStatusException.class, () -> settlements.settle(admin, id, UUID.randomUUID()));
         assertEquals("AFTER_RENTAL_PENDING", pendingCase.getReason());
+        assertThrows(ResponseStatusException.class, () -> documents.decideCase(admin, id, opened.data().id(),
+                new OrderDocuments.Decision("DEDUCT", "用户未确认")));
+        documents.respond(driver, id, opened.data().id(), new OrderDocuments.Decision("CONFIRM", null));
         documents.decideCase(admin, id, opened.data().id(), new OrderDocuments.Decision("DEDUCT", "定损扣款 200"));
         assertEquals("200.00", db.queryForObject("SELECT amount FROM payment_entry WHERE order_id=? AND kind='DEDUCT'", java.math.BigDecimal.class, id).toPlainString());
         assertEquals("VEHICLE", db.queryForObject("SELECT deposit_type FROM payment_entry WHERE order_id=? AND kind='DEDUCT'", String.class, id));
@@ -287,6 +291,9 @@ class D3D4D5IntegrationTest {
         long legacy = Long.parseLong(orders.book(driver, UUID.randomUUID(),
                 new OrderData.Booking(carId, today, today.plusDays(1), dq.quoteFingerprint())).id());
         orders.decide(legacy, admin, UUID.randomUUID(), new OrderData.Review(OrderData.Decision.APPROVE, null));
+        assertEquals("PAYMENT_REQUIRED", assertThrows(ResponseStatusException.class, () ->
+                self.selfCheckout(driver, legacy, UUID.randomUUID(), selfInput())).getReason());
+        db.update("UPDATE rental_order SET legacy_cashier=TRUE WHERE id=?", legacy);
         self.selfCheckout(driver, legacy, UUID.randomUUID(), new SelfHandoverService.Input(120, "70%", "正常", "A2", List.of(String.valueOf(fileId))));
         assertEquals(RENTING, orders.detail(legacy, driver, false).status());
         var lsub = self.selfReturn(driver, legacy, UUID.randomUUID(), new SelfHandoverService.Input(200, "60%", "正常", "A2", List.of(String.valueOf(fileId))));
@@ -322,11 +329,16 @@ class D3D4D5IntegrationTest {
         assertEquals(fileId, opened.data().evidenceFileId());
         assertEquals(inHandover, opened.data().handoverId());
         assertEquals(1, documents.afterRentals(driver, id).data().size());
+        documents.respond(driver, id, opened.data().id(), new OrderDocuments.Decision("DISPUTE", "申请总部核实"));
         var deducted = documents.decideCase(admin, id, opened.data().id(),
                 new OrderDocuments.Decision("DEDUCT", "按模拟定损扣款 200 元"));
-        assertEquals("DEDUCTED", deducted.data().status());
+        assertEquals("DUE", deducted.data().status());
+        assertEquals("200.00", deducted.data().outstanding());
+        for (int i=0; i<2; i++)
+            documents.respond(driver, id, opened.data().id(), new OrderDocuments.Decision("PAY", null));
+        assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM payment_entry WHERE order_id=? AND kind='CASE_PAY'", Integer.class, id));
         assertNotNull(deducted.data().reviewerId());
-        assertEquals(1, documents.adminCases(admin, "DEDUCTED").data().size());
+        assertEquals(1, documents.adminCases(admin, "PAID").data().size());
 
         // 无异常违章可豁免，保留记录与经办人。
         var violation = documents.openCase(admin, id, new OrderDocuments.AfterRentalInput("VIOLATION",
@@ -334,5 +346,63 @@ class D3D4D5IntegrationTest {
         var waived = documents.decideCase(admin, id, violation.data().id(),
                 new OrderDocuments.Decision("WAIVE", "无违章，押金按约解冻"));
         assertEquals("WAIVED", waived.data().status());
+    }
+
+    @Test
+    void damageCannotExceedRemainingDeposit() {
+        long id = approvedPaidOrder();
+        self.selfCheckout(driver, id, UUID.randomUUID(), selfInput());
+        var sub = self.selfReturn(driver, id, UUID.randomUUID(), selfInput());
+        self.decide(admin, id, sub.id(), UUID.randomUUID(), new SelfHandoverService.Review("APPROVE", null, false));
+        for (int i=0; i<2; i++) {
+            var item = documents.openCase(admin, id, new OrderDocuments.AfterRentalInput("DAMAGE",
+                    new java.math.BigDecimal("1500.00"), "车损" + i, fileId, null, null)).data();
+            documents.respond(driver, id, item.id(), new OrderDocuments.Decision("CONFIRM", null));
+            var result = documents.decideCase(admin, id, item.id(), new OrderDocuments.Decision("DEDUCT", null)).data();
+            assertEquals(i == 0 ? "0.00" : "1000.00", result.outstanding());
+            if (i == 1) {
+                assertThrows(ResponseStatusException.class, () -> settlements.settle(admin, id, UUID.randomUUID()));
+                documents.respond(driver, id, item.id(), new OrderDocuments.Decision("PAY", null));
+            }
+        }
+        assertEquals("DEDUCTED", payments.ledger(driver, id).deposits().get(0).status());
+        assertEquals("500.00", payments.ledger(driver, id).depositAmount());
+        assertEquals(SETTLED, settlements.settle(admin, id, UUID.randomUUID()).status());
+    }
+
+    @Test
+    void manualReviewUsesSubmissionTimeAndUnresolvedAccidentBlocksSettlement() {
+        long id = approvedPaidOrder();
+        self.selfCheckout(driver, id, UUID.randomUUID(), selfInput());
+        db.update("INSERT INTO service_request(order_id,store_id,requester_id,type,location_note,description,status) VALUES (?,1,?,'ACCIDENT','现场','待定责','ACCEPTED')", id, driver.id());
+        self.selfReturn(driver, id, UUID.randomUUID(), selfInput());
+        assertTrue(orders.detail(id, driver, false).selfReturnPending());
+        assertEquals("SELF_RETURN_PENDING", assertThrows(ResponseStatusException.class,
+                () -> changes.swapCandidates(admin, id)).getReason());
+        db.update("UPDATE self_handover SET submitted_at=NOW(3)-INTERVAL 3 HOUR WHERE order_id=? AND kind='RETURN'", id);
+        db.update("UPDATE rental_order SET start_at=NOW(3)-INTERVAL 6 HOUR,end_at=NOW(3)-INTERVAL 2 HOUR WHERE id=?", id);
+        var returned = handovers.returnCar(admin, id, UUID.randomUUID(), new HandoverInput(300, "人工核验", List.of()));
+        assertEquals("0.00", returned.overdueAmount());
+        assertEquals("INCIDENT_PENDING", assertThrows(ResponseStatusException.class,
+                () -> settlements.settle(admin, id, UUID.randomUUID())).getReason());
+        db.update("UPDATE service_request SET status='CLOSED' WHERE order_id=?", id);
+        assertEquals(SETTLED, settlements.settle(admin, id, UUID.randomUUID()).status());
+    }
+
+    @Test
+    void repairNotifiesNextDriverAndStopsFurtherPayment() {
+        long id = approvedPaidOrder();
+        var from = startAt.plusDays(5);
+        var to = endAt.plusDays(5);
+        var quote = orders.quote(new OrderData.Dates(carId, from, to));
+        long next = Long.parseLong(orders.book(driver, UUID.randomUUID(),
+                new OrderData.Booking(carId, from, to, quote.quoteFingerprint(), 1L, 1L, null)).id());
+        orders.decide(next, admin, UUID.randomUUID(), new OrderData.Review(OrderData.Decision.APPROVE, null));
+        self.selfCheckout(driver, id, UUID.randomUUID(), selfInput());
+        handovers.returnCar(admin, id, UUID.randomUUID(), new HandoverInput(300, "送修", List.of(), true));
+        assertTrue(orders.detail(next, driver, false).vehicleInRepair());
+        assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM notification n JOIN order_event e ON e.id=n.event_id WHERE e.order_id=? AND e.action='VEHICLE_REPAIR' AND n.recipient_id=?", Integer.class, next, driver.id()));
+        assertEquals("VEHICLE_UNAVAILABLE", assertThrows(ResponseStatusException.class,
+                () -> payments.pay(driver, next, new Pay("INITIAL", false))).getReason());
     }
 }

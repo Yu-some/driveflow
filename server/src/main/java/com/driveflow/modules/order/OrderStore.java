@@ -104,7 +104,8 @@ public class OrderStore {
     Appointment appointment(long id) {
         return db.sql("""
                 SELECT id,store_id,appointment_date,start_hour,abnormal,note,fee,status,reason
-                FROM return_appointment WHERE order_id=? ORDER BY id DESC LIMIT 1
+                FROM return_appointment WHERE order_id=?
+                ORDER BY (status IN ('PENDING','APPROVED')) DESC,id DESC LIMIT 1
                 """).param(id).query(Appointment.class).optional().orElse(null);
     }
 
@@ -144,7 +145,13 @@ public class OrderStore {
                     paid == null ? null : paid.paidAmount(), paid, receipts, reason, row.pickupStoreId(),
                     row.returnStoreId(), row.relocationFee().toPlainString(),
                     detail ? (latestAppointment == null ? appointment(row.id()) : latestAppointment) : null,
-                    row.couponCode());
+                    row.couponCode(),
+                    detail && row.status() == OrderStatus.RENTING && db.sql("""
+                            SELECT id FROM self_handover WHERE order_id=? AND kind='RETURN' AND status='PENDING_REVIEW' LIMIT 1
+                            """).param(row.id()).query(Long.class).optional().isPresent(),
+                    detail && (row.status() == OrderStatus.PENDING || row.status() == OrderStatus.APPROVED)
+                            && db.sql("SELECT id FROM vehicle WHERE id=? AND status='MAINTENANCE'")
+                            .param(row.vehicleId()).query(Long.class).optional().isPresent());
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("订单快照无效", e);
         }

@@ -48,6 +48,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(properties = {"DB_NAME=driveflow_test", "driveflow.demo-enabled=false"})
 @AutoConfigureMockMvc
 class OrderTimeSlotIntegrationTest {
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
+    com.driveflow.modules.user.license.DriverLicenseService licenses;
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
 
     @Autowired JdbcTemplate db;
@@ -76,6 +78,9 @@ class OrderTimeSlotIntegrationTest {
 
     @BeforeEach
     void setup() {
+        org.mockito.Mockito.doReturn(new com.driveflow.modules.user.license.DriverLicenseData.Eligibility(
+                "ELIGIBLE", true, false, "C1", LocalDate.now().plusYears(1)))
+                .when(licenses).eligibility(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString());
         assertEquals("driveflow_test", db.queryForObject("SELECT DATABASE()", String.class));
         admin = account("ADMIN", "admin");
         driver = account("USER", "driver");

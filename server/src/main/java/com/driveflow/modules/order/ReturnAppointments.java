@@ -51,7 +51,9 @@ public class ReturnAppointments {
                           boolean abnormal, @Size(max=300) String note,
                           @NotNull @DecimalMin("0") @Digits(integer=8, fraction=2) BigDecimal fee,
                           @Positive Long previousId) {}
-    public record Slot(int hour, int remaining) {}
+    public record Slot(int hour, int remaining, String estimatedOverdue) {}
+    private record Capacity(int hour, int remaining) {}
+    private record Rates(BigDecimal daily, BigDecimal hourly, int grace) {}
     public record Options(String fee, List<Slot> slots) {}
 
     private boolean ended(Appointment item, LocalDateTime time) {
@@ -73,15 +75,29 @@ public class ReturnAppointments {
         Row row = orders.requireVisible(id, actor, false);
         requireRenting(row);
         var time = availability.localTime();
+        Rates rates = db.sql("""
+                SELECT CAST(o.quote_snapshot->>'$.dailyPrice' AS DECIMAL(12,2)) AS daily,
+                       p.overdue_hour_rate AS hourly, p.grace_minutes AS grace
+                FROM rental_order o JOIN pricing_version p ON p.id=o.pricing_id WHERE o.id=?
+                """).param(id).query(Rates.class).single();
         var slots = db.sql("""
-                SELECT t.start_hour AS hour,t.capacity-COUNT(a.id) AS remaining
+                SELECT t.start_hour AS hour,t.capacity-COUNT(DISTINCT a.order_id) AS remaining
                 FROM store_time_slot t JOIN store s ON s.id=t.store_id
                 LEFT JOIN return_appointment a ON a.store_id=t.store_id AND a.start_hour=t.start_hour
                   AND a.appointment_date=? AND a.active_order IS NOT NULL AND a.order_id<>?
                 WHERE t.store_id=? AND t.start_hour>=s.open_hour AND t.start_hour<s.close_hour
                 GROUP BY t.start_hour,t.capacity ORDER BY t.start_hour
-                """).params(date, id, storeId).query(Slot.class).list().stream()
-                .filter(slot -> date.atTime(slot.hour(), 0).isAfter(time)).toList();
+                """).params(date, id, storeId).query(Capacity.class).list().stream()
+                .filter(slot -> allowed(row, date, slot.hour()))
+                .filter(slot -> date.atTime(slot.hour(), 0).isAfter(time))
+                .map(slot -> {
+                    Instant at = date.atTime(slot.hour(), 0).atZone(Availability.ZONE).toInstant();
+                    BigDecimal estimate = row.endAt() == null
+                            ? rates.daily().multiply(BigDecimal.valueOf(Math.max(0, date.toEpochDay() - row.endDate().toEpochDay())))
+                            : com.driveflow.modules.handover.HandoverService.timedOverdueFee(
+                                    row.endAt(), at, rates.daily(), rates.hourly(), rates.grace());
+                    return new Slot(slot.hour(), slot.remaining(), estimate.toPlainString());
+                }).toList();
         return ApiResponse.ok(new Options(charge(row, storeId).toPlainString(), slots));
     }
 
@@ -104,7 +120,7 @@ public class ReturnAppointments {
         if (!input.date().atTime(input.hour(), 0).isAfter(availability.localTime()))
             throw new ResponseStatusException(CONFLICT, "SLOT_FULL");
         int occupied = db.sql("""
-                SELECT COUNT(*) FROM return_appointment WHERE store_id=? AND appointment_date=? AND start_hour=?
+                SELECT COUNT(DISTINCT order_id) FROM return_appointment WHERE store_id=? AND appointment_date=? AND start_hour=?
                 AND status IN ('PENDING','APPROVED') AND order_id<>?
                 """).params(input.storeId(), input.date(), input.hour(), orderId).query(Integer.class).single();
         if (occupied >= capacity) throw new ResponseStatusException(CONFLICT, "SLOT_FULL");
@@ -121,13 +137,26 @@ public class ReturnAppointments {
     }
 
     private Appointment expire(Row row) {
-        var item = store.appointment(row.id());
-        if (row.status() != OrderStatus.RENTING || !active(item) || !ended(item, availability.localTime())) return item;
-        String reason = "预约时段已结束";
-        db.sql("UPDATE return_appointment SET status='EXPIRED',reason=? WHERE id=?").params(reason, item.id()).update();
-        var expired = store.appointment(row.id());
-        log(row, null, "RETURN_EXPIRE", reason, "还车预约已过期，仍可在约定门店现场还车或重新预约", expired);
-        return expired;
+        if (row.status() == OrderStatus.RENTING) {
+            var now = availability.localTime();
+            var endedItems = db.sql("""
+                    SELECT id,store_id,appointment_date,start_hour,abnormal,note,fee,status,reason
+                    FROM return_appointment WHERE active_order=? AND
+                    (appointment_date<? OR (appointment_date=? AND start_hour<?))
+                    """).params(row.id(), now.toLocalDate(), now.toLocalDate(), now.getHour()).query(Appointment.class).list();
+            for (var item : endedItems) {
+                db.sql("UPDATE return_appointment SET status='EXPIRED',reason='预约时段已结束' WHERE id=?").param(item.id()).update();
+                log(row, null, "RETURN_EXPIRE", "预约时段已结束", "还车预约已过期，请核对当前有效时段", item);
+            }
+        }
+        return store.appointment(row.id());
+    }
+
+    private boolean allowed(Row row, LocalDate date, int hour) {
+        var now = availability.localTime();
+        var deadline = row.endAt() == null ? row.endDate().plusDays(1).atStartOfDay().minusNanos(1)
+                : LocalDateTime.ofInstant(row.endAt(), Availability.ZONE);
+        return now.isAfter(deadline) || !date.atTime(hour, 0).isAfter(deadline);
     }
 
     private static boolean active(Appointment item) {
@@ -142,6 +171,8 @@ public class ReturnAppointments {
                 key, input, Order.class, () -> {
             var row = orders.lock(id);
             requireRenting(row);
+            orders.requireNoPendingReturn(id);
+            if (!allowed(row, input.date(), input.hour())) throw new ResponseStatusException(CONFLICT, "EXTEND_FIRST");
             var old = expire(row);
             if (!Objects.equals(input.previousId(), old == null ? null : old.id()))
                 throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
@@ -150,7 +181,7 @@ public class ReturnAppointments {
             if (input.fee().compareTo(fee) != 0) throw new ResponseStatusException(CONFLICT, "FEE_CHANGED");
             reserveSlot(id, input);
             // The locked order protects its appointment. Avoid searching a missing unique active key before inserting.
-            if (active(old)) db.sql("UPDATE return_appointment SET status='CANCELLED' WHERE id=?").param(old.id()).update();
+            if (active(old) && "PENDING".equals(old.status())) db.sql("UPDATE return_appointment SET status='CANCELLED' WHERE id=?").param(old.id()).update();
             db.sql("""
                     INSERT INTO return_appointment(order_id,store_id,appointment_date,start_hour,abnormal,note,fee,status)
                     VALUES(?,?,?,?,?,?,?,'PENDING')
@@ -170,13 +201,13 @@ public class ReturnAppointments {
                 key, Map.of("order", id), Order.class, () -> {
             var row = orders.lock(id);
             requireRenting(row);
-            var item = store.appointment(id);
+            var item = expire(row);
             if (item != null && item.id() == appointmentId && ended(item, availability.localTime()))
                 throw new ResponseStatusException(CONFLICT, "SLOT_EXPIRED");
             if (!active(item) || item.id() != appointmentId) throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
             db.sql("UPDATE return_appointment SET status='CANCELLED' WHERE id=?").param(appointmentId).update();
             var latest = store.appointment(id);
-            log(row, actor, "RETURN_CANCEL", null, "还车时段已撤销，约定还车门店不变", latest);
+            log(row, actor, "RETURN_CANCEL", null, "还车时段已撤销，约定还车门店不变", item);
             return store.view(row, true, latest);
         }));
     }
@@ -202,7 +233,7 @@ public class ReturnAppointments {
                 key, input, () -> {
             var row = orders.lock(id);
             requireRenting(row);
-            var item = store.appointment(id);
+            var item = expire(row);
             if (item == null || item.id() != appointmentId || !"PENDING".equals(item.status()))
                 throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
             actor.requireStore(item.storeId());
@@ -213,6 +244,11 @@ public class ReturnAppointments {
             if (!approve && (reason.isBlank() || reason.length() > 300))
                 throw new ResponseStatusException(BAD_REQUEST, "INVALID_REASON");
             if (approve) {
+                orders.requireNoPendingReturn(id);
+                if (!allowed(row, item.appointmentDate(), item.startHour()))
+                    throw new ResponseStatusException(CONFLICT, "EXTEND_FIRST");
+                db.sql("UPDATE return_appointment SET status='CANCELLED',reason='改约已通过' WHERE active_order=? AND status='APPROVED'")
+                        .param(id).update();
                 checkRoute(row, item.storeId());
                 db.sql("UPDATE rental_order SET return_store_id=?,relocation_fee=? WHERE id=?")
                         .params(item.storeId(), item.fee(), id).update();
@@ -221,7 +257,9 @@ public class ReturnAppointments {
             db.sql("UPDATE return_appointment SET status=?,reason=?,reviewer_id=? WHERE id=?")
                     .params(result, reason, Long.parseLong(actor.id()), item.id()).update();
             log(row, actor, approve ? "RETURN_APPROVE" : "RETURN_REJECT", reason,
-                    approve ? "还车预约已通过" : "还车预约被拒绝，" + reason, store.appointment(id));
+                    approve ? "还车预约已通过" : "还车预约被拒绝，" + reason,
+                    new Appointment(item.id(), item.storeId(), item.appointmentDate(), item.startHour(),
+                            item.abnormal(), item.note(), item.fee(), result, reason));
             return new IdempotencyService.Result(String.valueOf(appointmentId), result);
         }));
     }
