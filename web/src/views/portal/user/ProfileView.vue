@@ -1,13 +1,18 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, reactive, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useSession } from '../../../stores/session'
 import { updateProfile, userError } from '../../../api/user'
 import DriveIcon from '../../../components/DriveIcon.vue'
 import DriverLicensePanel from '../../../components/DriverLicensePanel.vue'
 
 const router = useRouter()
+const route = useRoute()
 const session = useSession()
+const bookingReturn = computed(() => {
+  const value = route.query.return
+  return typeof value === 'string' && value.startsWith('/portal/book') ? value : ''
+})
 const form = reactive({
   nickname: session.user?.nickname ?? '',
   phone: session.user?.phone ?? '',
@@ -42,6 +47,9 @@ async function save() {
     busy.value = false
   }
 }
+function backToBooking() {
+  if (bookingReturn.value) router.push(bookingReturn.value)
+}
 </script>
 
 <template>
@@ -50,6 +58,15 @@ async function save() {
       <h2>个人资料</h2>
       <button class="soft" @click="router.push('/portal/orders')">查看我的订单</button>
     </div>
+    <section v-if="bookingReturn" class="box booking-return" role="status">
+      <div class="split">
+        <div>
+          <strong>正在办理驾驶资格认证</strong>
+          <p class="sub">提交或更新资料后，可直接返回预约；车型、门店和取还时间会保留，并重新检查库存与报价。</p>
+        </div>
+        <button class="go" type="button" @click="backToBooking">返回预约并刷新</button>
+      </div>
+    </section>
     <div class="profile-grid">
       <section class="box identity">
         <div class="avatar-large"><DriveIcon name="person" /></div>
@@ -112,5 +129,6 @@ async function save() {
 .pill { border-radius:20px; padding:4px 11px; font-size:13px; font-weight:700; }
 .pill.active { color:#0b7949; background:#e5f8ef; }
 .member-entry { grid-column:1/-1; }
+.booking-return { margin-bottom:18px; }
 @media(max-width:800px) { .profile-grid { grid-template-columns:1fr; } }
 </style>
