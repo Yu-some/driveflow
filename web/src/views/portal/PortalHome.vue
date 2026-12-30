@@ -1,11 +1,10 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useSession } from '../../stores/session'
 import { fleet, today, plus, categories, energies, gearboxes, energyLabel, gearboxLabel, type Vehicle } from '../../api/vehicle'
 import { orderError } from '../../api/order'
 import { promotions, type PromotionCatalog } from '../../api/pricing'
-import { categoryLabels, formatDateTime, publicNews, type News } from '../../api/news'
 import { addFavorite, listFavorites, memberError, removeFavorite } from '../../api/member'
 import DriveIcon from '../../components/DriveIcon.vue'
 import CarPhoto from '../../components/CarPhoto.vue'
@@ -87,7 +86,6 @@ const pageSize = 12
 let fleetRevision = 0
 const loading = ref(false)
 const error = ref('')
-const latestNews = ref<News[]>([])
 const promoCatalog = ref<PromotionCatalog>({ packages: [], coupons: [] })
 const compared = ref<Vehicle[]>([])
 const compareNotice = ref('')
@@ -142,7 +140,8 @@ watch(() => route.fullPath, () => {
 async function loadFleet() {
   const revision = ++fleetRevision
   error.value = ''
-  loading.value = true
+  loading.value = !home.value
+  if (home.value) return
   try {
     const base = {
       pickupStoreId: pickup.value, returnStoreId: destination.value || pickup.value,
@@ -150,8 +149,8 @@ async function loadFleet() {
       minSeats: minSeats.value || undefined, minLuggage: minLuggage.value || undefined,
       brand: brand.value || undefined, model: model.value || undefined, category: category.value || undefined,
       minPrice: minimum.value || undefined, maxPrice: limit.value || undefined,
-      favoritesOnly: saved.value || undefined, sort: sorting[sort.value], page: home.value ? 1 : page.value,
-      size: home.value ? 4 : pageSize,
+      favoritesOnly: saved.value || undefined, sort: sorting[sort.value], page: page.value,
+      size: pageSize,
     }
     const data = mode.value === 'TIME'
       ? await fleet({ ...base, startAt: startAt.value, endAt: endAt.value })
@@ -169,8 +168,9 @@ async function loadFleet() {
 }
 watch([...filters, page, home], loadFleet, { immediate: true })
 function open(id?: string) {
-  if (!start.value || !end.value || error.value || loading.value) return
+  if (!start.value || !end.value || loading.value) return
   if (mode.value === 'TIME' && endAt.value <= startAt.value) { error.value = '还车时刻必须晚于取车时刻。'; return }
+  if (mode.value === 'DAY' && end.value <= start.value) { error.value = '还车日期必须晚于取车日期。'; return }
   const query = mode.value === 'TIME'
     ? { vehicleId:id, pickupStoreId:pickup.value, returnStoreId:destination.value || undefined, startAt:startAt.value, endAt:endAt.value, category:category.value || undefined }
     : { vehicleId:id, pickupStoreId:pickup.value, returnStoreId:destination.value || undefined, startDate:start.value, endDate:end.value, category:category.value || undefined }
@@ -181,14 +181,11 @@ function open(id?: string) {
     saved: saved.value ? '1' : undefined, page: page.value > 1 ? page.value : undefined,
   } })
 }
-async function loadNews() {
-  try { latestNews.value = (await publicNews(1, 3)).items }
-  catch { latestNews.value = [] }
-}
-onMounted(() => {
-  void loadNews(); void loadFavorites()
+watch(home, isHome => {
+  if (isHome) return
+  void loadFavorites()
   promotions().then(data => { promoCatalog.value = data }).catch(() => { promoCatalog.value = { packages: [], coupons: [] } })
-})
+}, { immediate: true })
 </script>
 <template>
   <section v-if="home" class="hero">
@@ -201,7 +198,7 @@ onMounted(() => {
   </section>
   <div class="wrap">
     <div v-if="!home" class="title split"><h2>车辆租赁</h2><button class="soft" @click="router.push('/portal')">返回首页</button></div>
-    <form class="searchbar" @submit.prevent="open()">
+    <form class="searchbar" :class="{ timed: mode === 'TIME' }" @submit.prevent="open()">
       <div class="mode-tabs" role="tablist" aria-label="租期方式">
         <button type="button" role="tab" :aria-selected="mode === 'DAY'" :class="{ on: mode === 'DAY' }" @click="mode = 'DAY'">自然日租</button>
         <button type="button" role="tab" :aria-selected="mode === 'TIME'" :class="{ on: mode === 'TIME' }" @click="mode = 'TIME'">分时预约</button>
@@ -232,6 +229,7 @@ onMounted(() => {
       <label>车型<select v-model="category"><option v-for="(c,i) in categories" :key="c" :value="i ? c : ''">{{ c }}</option></select></label>
       <button class="go searchbtn" :disabled="loading"><DriveIcon name="search" />查询车辆</button>
     </form>
+    <p v-if="home && error" class="note warning" role="alert">{{ error }}</p>
     <p v-if="storeError" role="alert">{{ storeError }}</p>
     <StoreMap v-if="!home" :stores="stores" :pickup="pickup" :destination="destination"
       :start-date="start" :end-date="end" :start-at="mode === 'TIME' ? startAt : undefined" :end-at="mode === 'TIME' ? endAt : undefined"
@@ -257,14 +255,14 @@ onMounted(() => {
       <label>基础日租下限<input v-model.lazy.number="minimum" type="number" min="0" step="1"></label>
       <button v-if="canFavorite" :class="saved ? 'on' : 'line'" @click="saved = !saved">仅看收藏</button><button class="soft" @click="clear">清除筛选</button>
     </div>
-    <div class="layout">
+    <div v-if="!home" class="layout">
       <aside class="side">
         <button v-for="(c,i) in categories" :key="c" class="category" :class="{on: category === (i ? c : '')}" @click="category = i ? c : ''">
           <DriveIcon :name="['grid','car','car','car','van','bolt'][i]" />{{ c }}
         </button>
       </aside>
       <section>
-        <div class="fleet-head"><h2>{{ home ? '热门车型' : '可租车辆 · ' + total }}</h2>
+        <div class="fleet-head"><h2>可租车辆 · {{ total }}</h2>
           <div class="sort"><button v-for="(s,i) in ['综合排序','日租从低到高','日租从高到低','预计总价从低到高','预计总价从高到低']" :key="s" :class="{active:sort === i}" @click="sort = i">{{ s }}</button></div>
         </div>
         <p v-if="error" role="alert" class="note warning">{{ error }}</p>
@@ -283,7 +281,7 @@ onMounted(() => {
             <p v-if="car.totalPrice" class="sub">该行程预计总价 ¥{{ car.totalPrice }}（含基础保障）</p>
             <p v-if="car.sameModelCount" class="sub">同车型可租 {{ car.sameModelCount }} 辆</p>
             <div class="row">
-              <button class="go" @click="open(car.id)">立即租车</button>
+              <button class="go" @click="open(car.id)">查看详情</button>
               <button :class="isCompared(car.id) ? 'on' : 'line'" @click="toggleCompare(car)">{{ isCompared(car.id) ? '已加入对比' : '加入对比' }}</button>
             </div>
           </article>
@@ -295,7 +293,7 @@ onMounted(() => {
         </div>
       </section>
     </div>
-    <section v-if="compared.length" class="box compare">
+    <section v-if="!home && compared.length" class="box compare">
       <div class="split"><h3>车辆对比（{{ compared.length }}/3）</h3><button class="soft" @click="compared = []; compareNotice = ''">清空对比</button></div>
       <p v-if="compareNotice" class="note warning" role="status">{{ compareNotice }}</p>
       <table>
@@ -312,35 +310,29 @@ onMounted(() => {
       </table>
       <p class="note">预计总价按当前筛选的取还时间、取还门店与基础保障计算；最终以确认页所选保障方案为准。</p>
     </section>
-    <section v-if="home && latestNews.length" class="home-news">
-      <div class="split"><div><h2>最新资讯</h2><p class="sub">新闻与活动仅作展示，不自动改变车辆报价。</p></div>
-        <button class="soft" @click="router.push('/portal/news')">查看全部资讯</button></div>
-      <div class="grid">
-        <article v-for="story in latestNews" :key="story.id" class="box home-news-card">
-          <div class="row"><span class="tag">{{ categoryLabels[story.category] }}</span>
-            <time class="sub" :datetime="story.publishAt">{{ formatDateTime(story.publishAt) }}</time></div>
-          <h3>{{ story.title }}</h3>
-          <p class="preview">{{ story.body }}</p>
-          <button class="soft" @click="router.push('/portal/news/' + story.id)">阅读全文</button>
-        </article>
-      </div>
-    </section>
   </div>
 </template>
 <style scoped>
-.home-news { margin-top:26px; }
-.home-news > .split { margin-bottom:12px; align-items:flex-end; }
-.home-news-card { display:flex; flex-direction:column; align-items:flex-start; }
-.home-news-card h3 { font-size:19px; overflow-wrap:anywhere; }
-.home-news-card .row { margin-bottom:4px; }
-.home-news-card .preview { white-space:pre-wrap; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:3;
-  -webkit-box-orient:vertical; overflow:hidden; }
-.home-news-card .soft { margin-top:auto; }
+.searchbar > *, .date-time input { min-width:0 }
+.mode-tabs button { flex:1; padding-inline:5px; white-space:nowrap }
+@media(min-width:1160px) {
+  .searchbar { grid-template-columns: 174px repeat(4,minmax(0,1fr)) minmax(95px,.75fr) 124px; gap:14px; padding-block:22px }
+  .searchbar.timed { grid-template-columns:164px repeat(2,minmax(0,1fr)) repeat(2,minmax(222px,1.5fr)) 100px 120px; gap:8px }
+  .timed label { font-size:12px }
+}
+@media(min-width:761px) and (max-width:1159px) {
+  .searchbar { grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px }
+  .mode-tabs { grid-column:1/-1; justify-self:start; width:190px }
+}
+@media(max-width:760px) {
+  .searchbar { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
+  .mode-tabs, .timed label:has(.date-time) { grid-column:1/-1 }
+}
 .promo-line .tag { margin: 0 6px 4px 0; }
 .compare table { width: 100%; border-collapse: collapse; margin-top: 8px; }
 .compare th, .compare td { padding: 6px 8px; text-align: left; border-bottom: 1px solid #eef2f7; }
 .mode-tabs { display: inline-flex; border: 1px solid #dbe3ef; border-radius: 8px; overflow: hidden; align-self: flex-end; }
-.mode-tabs button { border: 0; border-radius: 0; background: #fff; padding: 8px 12px; cursor: pointer; }
+.mode-tabs button { border: 0; border-radius: 0; background: #fff; padding: 8px 5px; cursor: pointer; }
 .mode-tabs button.on { background: #1f6feb; color: #fff; }
 .date-time { display: flex; gap: 4px; align-items: center; }
 .date-time select { min-width: 76px; }

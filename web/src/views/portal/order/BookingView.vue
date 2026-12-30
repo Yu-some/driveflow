@@ -109,15 +109,21 @@ function payload() {
     ? { ...selection, startAt:startAt.value, endAt:endAt.value }
     : { ...selection, startDate:start.value, endDate:end.value }
 }
+const confirming = computed(() => route.query.step === 'confirm')
+function changeStep(confirm: boolean) {
+  router.push({ path:route.path, query:{ ...router.resolve(currentBookingPath()).query, step: confirm ? 'confirm' : undefined } })
+}
 function back() {
+  if (confirming.value) return changeStep(false)
   const dates = mode.value === 'TIME' ? { startAt: startAt.value, endAt: endAt.value }
     : { startDate: start.value, endDate: end.value }
   const filters = { ...route.query }
-  for (const key of ['vehicleId', 'startAt', 'endAt', 'startDate', 'endDate']) delete filters[key]
+  for (const key of ['vehicleId', 'step', 'startAt', 'endAt', 'startDate', 'endDate']) delete filters[key]
   router.push({ path:'/portal/vehicles', query:{...filters,...trip,...dates} })
 }
 function currentBookingPath() {
-  const query: Record<string, string> = { vehicleId: id }
+  const query: import('vue-router').LocationQueryRaw = { ...route.query, vehicleId: id }
+  for (const key of ['startAt','endAt','startDate','endDate']) delete query[key]
   if (trip.pickupStoreId !== undefined) query.pickupStoreId = String(trip.pickupStoreId)
   if (trip.returnStoreId !== undefined) query.returnStoreId = String(trip.returnStoreId)
   if (mode.value === 'TIME') {
@@ -127,7 +133,7 @@ function currentBookingPath() {
     query.startDate = start.value
     query.endDate = end.value
   }
-  return router.resolve({ path: route.path, query }).fullPath
+  return router.resolve({ path: route.path, query: {...query, step: confirming.value ? 'confirm' : undefined} }).fullPath
 }
 function openLicense() {
   router.push({ path: '/portal/profile', query: { return: currentBookingPath() } })
@@ -221,7 +227,7 @@ async function submit() {
   error.value = ''
   try {
     const result = await write('/orders', { ...payload(), quoteFingerprint:price.value.quoteFingerprint })
-    await router.push({ path:'/portal/orders', query:{id:result.id} })
+    await router.replace({ path:'/portal/orders', query:{id:result.id, view:'submitted'} })
   } catch (e) {
     if (e instanceof ApiError && e.code === 'PRICE_CHANGED') price.value = e.data as Quote
     error.value = orderError(e)
@@ -240,15 +246,17 @@ async function submit() {
 
 <template>
   <div class="wrap">
-    <div class="split title"><h2>{{ car?.model || '车辆详情' }}</h2><button class="soft" @click="back">← 返回选车</button></div>
-    <div class="two">
+    <div class="split title"><h2>{{ confirming ? '确认订单' : car?.model || '车辆详情' }}</h2><button class="soft" @click="back">← {{ confirming ? '返回车辆详情' : '返回选车' }}</button></div>
+    <div class="two" :class="{ checkout: confirming }">
       <section v-if="car" class="box">
+        <h3 v-if="confirming">{{ car.model }}</h3>
         <CarPhoto :model="car.model" :image-id="car.imageIds[selectedPhoto]" />
-        <div v-if="car.imageIds.length > 1" class="row pad" aria-label="车辆照片">
+        <div v-if="!confirming && car.imageIds.length > 1" class="row pad" aria-label="车辆照片">
           <button v-for="(photo, index) in car.imageIds" :key="photo" type="button" class="soft"
             :aria-pressed="selectedPhoto === index" @click="selectedPhoto = index">照片 {{ index + 1 }}</button>
         </div>
         <div class="split">{{ car.brand }}　{{ car.category }}　{{ car.seats }} 座<strong>基础日租 ¥{{ Number(car.dailyPrice) }}</strong></div>
+        <template v-if="!confirming">
         <h3>可用日历</h3>
         <div v-if="mode === 'TIME'" class="cal" aria-live="polite">
           <p v-if="timeAvailable === undefined" class="sub">更新行程可查询所选时段的库存。</p>
@@ -261,6 +269,8 @@ async function submit() {
             {{ day.date.slice(5) }}
           </span>
         </div>
+        </template>
+        <p v-else class="note">{{ name(trip.pickupStoreId || 1) }} 取车 → {{ name(trip.returnStoreId || trip.pickupStoreId || 1) }} 还车</p>
       </section>
       <form class="box" @submit.prevent="refresh">
         <h3>确认行程</h3>
@@ -268,7 +278,7 @@ async function submit() {
           <button type="button" :class="{on: mode === 'DAY'}" :disabled="busy" @click="mode = 'DAY'">自然日租</button>
           <button type="button" :class="{on: mode === 'TIME'}" :disabled="busy" @click="mode = 'TIME'">分时预约</button>
         </div>
-        <div v-if="session.user?.role === 'USER' && licenseNotice" class="license-gate" :class="licenseNotice.tone" role="status" aria-live="polite">
+        <div v-if="confirming && session.user?.role === 'USER' && licenseNotice" class="license-gate" :class="licenseNotice.tone" role="status" aria-live="polite">
           <div class="split">
             <strong>{{ licenseNotice.title }}</strong>
             <span class="pill">{{ licenseNotice.status }}</span>
@@ -297,6 +307,8 @@ async function submit() {
           <label>取车日期<input v-model="start" type="date" :min="today()" :disabled="busy" required></label>
           <label>还车日期<input v-model="end" type="date" :min="start" :disabled="busy" required></label>
         </div>
+        <button v-if="!confirming && !price && car && !busy" type="button" class="soft full" @click="changeStep(true)">调整保障、套餐与优惠</button>
+        <template v-if="confirming">
         <div v-if="plans.length || packages.length" class="cols">
           <label v-if="plans.length">保障方案
             <select v-model="protectionPlanId" :disabled="busy">
@@ -327,19 +339,22 @@ async function submit() {
           </select>
         </label>
         <p v-if="couponError" class="sub" role="status">暂时无法加载券包，仍可继续预订。</p>
+        </template>
         <button class="soft full" :disabled="busy || optionsLoading || packageIneligible">更新{{ mode === 'TIME' ? '时刻' : '日期' }}与报价</button>
         <p v-if="error" role="alert" class="note warning">{{ error }}</p>
         <template v-if="price">
-          <QuoteDetails :quote="price" :start="start" />
+          <p v-if="!confirming" class="split">预估总价<strong>¥{{ price.total }}</strong></p>
+          <QuoteDetails v-else :quote="price" :start="start" />
           <p class="note">{{ name(price.pickupStoreId) }} 取车 → {{ name(price.returnStoreId) }} 还车。{{ mode === 'TIME'
             ? '分时订单按北京时间半小时一档，须在门店营业时间内。整备间隔按计价规则判断，未取车保留至约定取车后 2 小时或约定归还时刻（取较早者）。提前还车可在订单详情申请退款，按实际租期重算差额。'
             : '提前还车可在订单详情申请按实际租期重算退款；超期按原基础日租补收。' }}</p>
           <p v-if="session.user?.role === 'ADMIN'">管理员可试算费用，预约由租车用户本人提交。</p>
-          <button v-else type="button" class="go full" :disabled="busy" @click="submit">预约这辆车</button>
+          <button v-else-if="!confirming" type="button" class="go full" :disabled="busy" @click="changeStep(true)">立即预订</button>
+          <button v-else type="button" class="go full" :disabled="busy" @click="submit">提交预约</button>
         </template>
       </form>
     </div>
-    <section class="box vehicle-reviews">
+    <section v-if="!confirming" class="box vehicle-reviews">
       <div class="split">
         <h3><DriveIcon name="tag" />用户评价</h3>
         <span class="sub">共 {{ reviewData?.total ?? 0 }} 条</span>
@@ -369,6 +384,11 @@ async function submit() {
 </template>
 
 <style scoped>
+@media(min-width:961px) {
+  .two.checkout { grid-template-columns:minmax(300px, .8fr) minmax(0,1.2fr) }
+}
+.checkout .photo { max-width:320px; margin:auto }
+
 .vehicle-reviews { margin-top:24px; }
 .vehicle-reviews h3 { display:flex; align-items:center; gap:8px; }
 .review-list { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 24px; margin-top:8px; }

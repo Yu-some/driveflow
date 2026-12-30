@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { request } from '../api/client'
 import { labels, orderError, orderWriter, type Order, type State } from '../api/order'
 import { processFor, type Process } from '../api/workflow'
@@ -50,6 +50,35 @@ const car = ref<Vehicle>()
 const refreshKey = ref(0)
 const isTimed = computed(() => !!(order.value?.startAt && order.value?.endAt))
 const route = useRoute()
+const router = useRouter()
+const desk = ref<InstanceType<typeof PaymentDesk>>()
+const service = ref<InstanceType<typeof OrderAfterSalesPanel>>()
+const changes = ref<InstanceType<typeof OrderChangePanel>>()
+const titles = {
+  submitted:'预约已提交', payment:'支付与结算', costs:'费用明细', documents:'合同与凭证',
+  records:'订单记录', change:'行程变更', returns:'预约还车', service:'取还车与售后服务', review:'订单评价',
+}
+type View = keyof typeof titles
+const view = computed<View | undefined>(() => {
+  const key = route.query.view
+  const o = order.value
+  if (props.admin || !o || typeof key !== 'string' || !Object.hasOwn(titles,key)) return
+  if (key === 'submitted' && o.status !== 'PENDING') return
+  if (key === 'returns' && (o.status !== 'RENTING' || o.selfReturnPending)) return
+  if (key === 'change' && (!isTimed.value || o.selfReturnPending)) return
+  if (key === 'review' && (o.status !== 'SETTLED' || session.user?.role !== 'USER')) return
+  return key as View
+})
+function visit(target?: View) {
+  const location = { path:route.path, query:{...route.query, view:target} }
+  if (target) router.push(location)
+  else router.replace(location)
+}
+function updated() {
+  if (props.admin) return emit('updated')
+  visit()
+  refreshKey.value++
+}
 const fromTasks = computed(() => route.path === '/admin/tasks')
 const flowDialog = ref<HTMLDialogElement>()
 const process = ref<Process>()
@@ -136,16 +165,20 @@ const dayRates = computed(() => {
   return Array.from(counts, ([rate,count]) => money(rate) + ' × ' + count + ' 天').join(' + ')
 })
 function path() { return (props.admin ? '/admin' : '') + '/orders/' + props.id }
-watch(() => order.value?.receipts, async (receipts) => {
+watch(() => props.admin || view.value === 'documents' ? order.value?.receipts : undefined, async (receipts, _, invalidate) => {
+  let current = true
+  invalidate(() => { current = false })
+  photoUrls.value = {}
   const map: Record<string,string> = {}
   for (const receipt of receipts ?? []) {
     for (const id of receipt.photoIds ?? []) {
+      if (!current) return
       if (!map[id]) {
         try { map[id] = await loadAuthorizedPreview(id) } catch { /* 无权限或凭证已失效时不展示 */ }
       }
     }
   }
-  photoUrls.value = map
+  if (current) photoUrls.value = map
 }, { immediate: true })
 watch(() => [props.id,props.admin,refreshKey.value], async (_,__,invalidate) => {
   let current = true
@@ -240,15 +273,24 @@ async function submit() {
       <div class="crumb"><DriveIcon name="home" />{{ admin ? '业务工作台' : '个人中心' }}
         <span>›</span>{{ fromTasks ? '审批任务' : admin ? '订单管理' : '我的订单' }}<span>›</span><b>订单详情</b>
       </div>
-      <h2>订单详情</h2>
+      <h2>{{ view ? titles[view] : '订单详情' }}</h2>
     </div>
-    <button class="back" @click="emit('close')"><DriveIcon name="arrow" />返回{{ fromTasks ? '审批任务' : '订单列表' }}</button>
+    <button v-if="view" class="back" @click="visit()">返回订单详情</button>
+    <button v-else class="back" @click="emit('close')"><DriveIcon name="arrow" />返回{{ fromTasks ? '审批任务' : '订单列表' }}</button>
   </div>
   <p v-if="error && !order" class="error" role="alert">{{ error }}</p>
   <p v-else-if="!order">正在加载…</p>
-  <div v-else class="order-grid">
+  <section v-else-if="view === 'submitted'" class="box submitted">
+    <DriveIcon name="tick" />
+    <h3>预约提交成功，等待门店审核</h3>
+    <p>{{ order.model }} · {{ order.orderNo }}</p>
+    <p class="sub">审核结果可在我的订单中查看。</p>
+    <button class="go" @click="visit()">查看订单</button>
+    <button class="soft" @click="emit('close')">我的订单</button>
+  </section>
+  <div v-else class="order-grid" :class="{ customer: !admin, secondary: view }">
     <div class="order-column">
-      <section class="overview">
+      <section v-if="!view" class="overview">
         <DriveIcon name="clipboard" />
         <div>
           <h3>订单号 <span>{{ order.orderNo }}</span></h3>
@@ -262,7 +304,20 @@ async function submit() {
         </strong>
       </section>
 
-      <section class="panel">
+      <section v-if="!view" class="panel progress-card">
+        <div v-if="!admin" class="action-line">
+          <span v-if="desk?.canInitial">请先完成支付及押金确认，再到店取车。</span>
+          <span v-else-if="desk?.canBalance">还有待补款项，请核对账单。</span>
+          <span v-else-if="!order.selfReturnPending && nextAction">{{ nextAction }}</span>
+          <button v-if="desk?.canInitial || desk?.canBalance" class="go" @click="visit('payment')">
+            {{ desk.canInitial ? '去支付' : '去补款' }}
+          </button>
+          <button v-else-if="order.status === 'RENTING' && !order.selfReturnPending" class="go" @click="visit('returns')">预约还车</button>
+          <button v-else-if="order.status === 'SETTLED' && session.user?.role === 'USER'" class="go" @click="visit('review')">订单评价</button>
+          <button v-if="['CANCELLED','REJECTED','EXPIRED'].includes(order.status)" class="go" @click="router.push('/portal/vehicles')">重新选车</button>
+          <button v-if="changes?.canConfirm" class="soft" @click="visit('change')">换车方案待确认 ›</button>
+          <button v-if="service?.pendingCases" class="soft" @click="visit('service')">租后事项待处理（{{ service.pendingCases }}）›</button>
+        </div>
         <div class="split">
           <h3><DriveIcon name="layers" />租赁流程</h3>
           <button v-if="process" class="trace" @click="flowDialog?.showModal()">审批轨迹 <span aria-hidden="true">›</span></button>
@@ -277,10 +332,10 @@ async function submit() {
         </ol>
       </section>
 
-      <section class="panel basics">
+      <section v-if="!view" class="panel basics">
         <h3><DriveIcon name="info" />订单基本信息</h3>
         <dl>
-          <div><dt>租赁车辆</dt><dd>{{ order.model }}</dd></div>
+          <div v-if="admin"><dt>租赁车辆</dt><dd>{{ order.model }}</dd></div>
           <div><dt>车辆编号</dt><dd>{{ order.vehicleId }}</dd></div>
           <div><dt>{{ isTimed ? '约定取车' : '取车日期' }}</dt><dd>{{ isTimed ? dateTime(order.startAt!) : order.startDate }}</dd></div>
           <div><dt>{{ isTimed ? '约定归还' : '还车日期' }}</dt><dd>{{ isTimed ? dateTime(order.endAt!) : order.endDate }}</dd></div>
@@ -290,13 +345,17 @@ async function submit() {
             <dt>{{ label }}</dt><dd>{{ name(i ? order.returnStoreId : order.pickupStoreId) }} <DriveIcon name="pin" /></dd>
           </div>
         </dl>
-        <ReturnBooking v-if="order.status === 'RENTING' && !order.selfReturnPending" :key="order.id" :order="order" :admin="admin" @updated="emit('updated')" />
+      </section>
+      <section v-if="(admin || view === 'returns') && order.status === 'RENTING' && !order.selfReturnPending" class="panel">
+        <ReturnBooking :key="order.id" :order="order" :admin="admin" @updated="updated" />
+      </section>
+      <section v-if="isTimed && !order.selfReturnPending" v-show="admin || view === 'change'" class="panel">
         <div ref="changeSection" tabindex="-1">
-          <OrderChangePanel v-if="!order.selfReturnPending" :order="order" :admin="admin" :branch="branch" @changed="refreshKey++" />
+          <OrderChangePanel ref="changes" :order="order" :admin="admin" :branch="branch" @changed="refreshKey++" />
         </div>
       </section>
 
-      <section ref="records" tabindex="-1" class="panel records">
+      <section v-if="admin || view === 'records'" ref="records" tabindex="-1" class="panel records">
         <h3><DriveIcon name="clock" />订单操作记录</h3>
         <ol class="timeline">
           <li v-for="e in events" :key="e.seq" :class="{ ended:['EXPIRE','CANCEL','REJECT'].includes(e.action) }">
@@ -320,18 +379,29 @@ async function submit() {
     </div>
 
     <div class="order-column">
-      <section class="panel vehicle-info">
+      <section v-if="!view" class="panel vehicle-info">
         <h3><DriveIcon name="car" />车辆信息</h3>
         <CarPhoto :model="order.model" :image-id="car?.imageIds[0]" />
         <div class="model">{{ order.model }} <span v-if="car">{{ car.category }}</span></div>
         <div class="specs">
           <span v-if="car"><DriveIcon name="person" />{{ car.seats }} 座</span>
           <span v-if="car"><DriveIcon name="car" />品牌 {{ car.brand }}</span>
-          <span><DriveIcon name="pin" />{{ name(order.pickupStoreId) }} → {{ name(order.returnStoreId) }}</span>
+          <span v-if="admin"><DriveIcon name="pin" />{{ name(order.pickupStoreId) }} → {{ name(order.returnStoreId) }}</span>
         </div>
       </section>
 
-      <section class="panel costs">
+      <section v-if="!admin && !view" class="panel shortcuts">
+        <div class="split"><b>订单金额</b><strong>{{ money(order.total) }}</strong></div>
+        <p v-if="order.overdueAmount" class="sub">另有逾期补收 {{ money(order.overdueAmount) }}</p>
+        <button @click="visit('costs')">费用明细</button>
+        <button @click="visit('payment')">支付、押金与结算{{ ['RENTING','RETURNED'].includes(order.status) ? ' / 提前还车退款' : '' }}</button>
+        <button @click="visit('documents')">合同、账单与交接凭证</button>
+        <button v-if="isTimed && !order.selfReturnPending" @click="visit('change')">行程变更</button>
+        <button v-if="order.status === 'RENTING' && !order.selfReturnPending && desk?.canBalance" @click="visit('returns')">预约还车</button>
+        <button @click="visit('service')">取还车指引、自助服务与售后</button>
+        <button @click="visit('records')">订单记录</button>
+      </section>
+      <section v-if="admin || view === 'costs'" class="panel costs">
         <h3><DriveIcon name="coins" />价格明细</h3>
         <template v-if="order.quote.items?.length">
           <div v-for="(item,i) in order.quote.items" :key="i" class="charge">
@@ -372,13 +442,16 @@ async function submit() {
         </div>
       </section>
 
-      <OrderBillPanel :order="order" />
-      <PaymentDesk :key="refreshKey" :id="props.id" :admin="admin" :status="order.status" :order-version="order.orderVersion" @updated="emit('updated')" />
-      <EarlyReturnRefundPanel v-if="!admin && ['RENTING', 'RETURNED'].includes(order.status)" :order="order" @updated="emit('updated')" />
-      <OrderReviewPanel v-if="!admin && order.status === 'SETTLED' && session.user?.role === 'USER'" :order-id="order.id" />
-      <OrderAfterSalesPanel :order="order" :admin="admin" :branch="branch" @changed="refreshKey++" />
+      <OrderBillPanel v-if="admin || view === 'documents'" :order="order" />
+      <div v-show="admin || view === 'payment'">
+        <PaymentDesk ref="desk" :key="refreshKey" :id="props.id" :admin="admin" :status="order.status" :order-version="order.orderVersion" @updated="updated" />
+        <p v-if="!admin && !desk?.data" class="note">暂未获取到收银信息，请稍后再试。<button class="soft" @click="refreshKey++">重新加载</button></p>
+      </div>
+      <EarlyReturnRefundPanel v-if="view === 'payment' && ['RENTING', 'RETURNED'].includes(order.status)" :order="order" @updated="updated" />
+      <OrderReviewPanel v-if="view === 'review' && order.status === 'SETTLED' && session.user?.role === 'USER'" :order-id="order.id" />
+      <OrderAfterSalesPanel v-show="admin || view === 'service'" ref="service" :order="order" :admin="admin" :branch="branch" @changed="refreshKey++" />
 
-      <section v-if="order.receipts?.length" class="panel receipts">
+      <section v-if="(admin || view === 'documents') && order.receipts?.length" class="panel receipts">
         <h3><DriveIcon name="order" />交接凭证</h3>
         <article v-for="(r, index) in order.receipts" :key="index" class="receipt">
           <div class="split">
@@ -394,7 +467,7 @@ async function submit() {
         </article>
       </section>
 
-      <section class="panel operations">
+      <section v-if="admin || (!view && ['PENDING','APPROVED'].includes(order.status))" class="panel operations">
         <button v-if="(!branch || branch === order.pickupStoreId) && ['PENDING','APPROVED'].includes(order.status)" class="outline" @click="choose('CANCEL')"><DriveIcon name="close" />取消预约</button>
         <template v-if="admin && (!branch || branch === order.pickupStoreId) && order.status === 'PENDING'">
           <button class="danger" @click="choose('REJECT')">拒绝</button>
@@ -403,7 +476,7 @@ async function submit() {
         <button v-if="admin && (!branch || branch === order.pickupStoreId) && order.status === 'APPROVED'" class="go" @click="choose('CHECKOUT')">办理出车</button>
         <button v-if="admin && (!branch || branch === order.returnStoreId) && order.status === 'RENTING'" class="go" @click="choose('RETURN')">办理还车</button>
         <button v-if="admin && (!branch || branch === order.returnStoreId) && order.status === 'RETURNED'" class="go" @click="choose('SETTLE')">确认收款</button>
-        <button class="soft" @click="showRecord"><DriveIcon name="order" />查看操作记录</button>
+        <button v-if="admin" class="soft" @click="showRecord"><DriveIcon name="order" />查看操作记录</button>
       </section>
     </div>
     <dialog v-if="process" ref="flowDialog" class="flow-modal" aria-label="审批轨迹">
@@ -437,6 +510,43 @@ async function submit() {
 
 <style scoped src="../styles/order-detail.css"></style>
 <style scoped>
+.submitted { max-width:620px; text-align:center; margin:36px auto; padding:46px 18px }
+.submitted .icon { color:#149b64; font-size:42px }
+.submitted p,.submitted button { margin:12px 6px }
+@media(min-width:921px) {
+  .customer .steps b { font-size:14px }
+  .customer .steps time { font-size:12px }
+  .customer .vehicle-info { display:grid; grid-template-columns:38% 1fr; gap:4px 15px; align-items:center }
+  .customer .vehicle-info .photo { grid-row:span 2; width:100% }
+  .customer .specs { margin:0; font-size:13px }
+}
+.customer .model { flex-wrap:wrap; gap:6px }
+.customer { gap:16px; max-width:1130px; margin:auto }
+.customer .panel,.customer .overview { padding:16px 20px; border-radius:12px }
+.customer .overview { min-height:0; background:#e8f2ff }
+.customer h3 { font-size:16px }
+.customer .steps { --size:31px; margin-top:12px }
+.customer .node { font-size:14px }
+.customer .vehicle-info .photo { max-width:186px; margin:auto }
+.customer .vehicle-info h3 { display:none }
+.customer .model { font-size:17px; margin-top:6px }
+.action-line { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-bottom:12px; color:#345373 }
+.action-line:empty { display:none }
+.action-line span { flex:1; min-width:160px }
+.shortcuts strong { font-size:21px; color:#075dcc }
+.shortcuts button { display:flex; width:100%; align-items:center; justify-content:space-between; padding:10px 0;
+  border-top:1px solid var(--line); border-radius:0; font-size:14px }
+.shortcuts .split { margin-bottom:10px }
+.shortcuts button:after { content:'›'; color:#57708f; font-size:18px }
+.shortcuts button:hover { color:var(--blue) }
+.secondary { display:block; max-width:820px }
+.secondary .order-column:empty { display:none }
+.secondary .panel { margin-bottom:14px }
+@media(max-width:920px) {
+  .customer .vehicle-info { display:grid; grid-template-columns:34% 1fr; column-gap:14px }
+  .customer .vehicle-info .photo { grid-row:span 2; width:100% }
+  .customer .overview p { grid-area:auto; grid-column:1/-1 }
+}
 .receipt + .receipt { margin-top: 14px; }
 .receipt p { margin-top: 4px; font-size: 14px; color: var(--muted); }
 .thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
