@@ -19,6 +19,8 @@ import org.springframework.web.server.ResponseStatusException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 
@@ -31,10 +33,12 @@ import static org.springframework.http.HttpStatus.NOT_FOUND;
 public class MemberService {
     private final JdbcClient db;
     private final OrderService orders;
+    private final PointWalletService wallet;
 
-    public MemberService(JdbcClient db, OrderService orders) {
+    public MemberService(JdbcClient db, OrderService orders, PointWalletService wallet) {
         this.db = db;
         this.orders = orders;
+        this.wallet = wallet;
     }
 
     public record ReviewInput(@NotNull @Min(1) @Max(5) Integer rating,
@@ -140,12 +144,20 @@ public class MemberService {
 
     public Points points(UserView actor) {
         userOnly(actor);
-        List<PointView> entries = db.sql("""
-                SELECT id,order_id,points,reason,created_at FROM loyalty_point_entry
-                 WHERE user_id=? ORDER BY id DESC
-                """).param(Long.parseLong(actor.id())).query((rs, n) -> new PointView(rs.getLong("id"),
-                rs.getLong("order_id"), rs.getInt("points"), rs.getString("reason"),
-                rs.getTimestamp("created_at").toInstant())).list();
-        return new Points(entries.stream().mapToInt(PointView::points).sum(), entries);
+        long userId = Long.parseLong(actor.id());
+        List<PointView> entries = new ArrayList<>(db.sql("""
+                SELECT id,order_id,points,reason,created_at FROM loyalty_point_entry WHERE user_id=?
+                """).param(userId).query((rs, n) -> new PointView(rs.getLong("id"), rs.getLong("order_id"),
+                rs.getInt("points"), rs.getString("reason"), rs.getTimestamp("created_at").toInstant())).list());
+        for (var redemption : wallet.redemptions(userId)) {
+            entries.add(new PointView(-2 * redemption.id(), redemption.orderId(), -redemption.points(),
+                    "积分抵扣订单", redemption.createdAt()));
+            if ("RELEASED".equals(redemption.status()) && redemption.releasedAt() != null) {
+                entries.add(new PointView(-2 * redemption.id() - 1, redemption.orderId(), redemption.points(),
+                        "订单关闭，积分退回", redemption.releasedAt()));
+            }
+        }
+        entries.sort(Comparator.comparing(PointView::createdAt).reversed().thenComparing(PointView::id));
+        return new Points(wallet.available(userId), entries);
     }
 }

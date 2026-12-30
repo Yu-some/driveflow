@@ -25,7 +25,12 @@ public final class OrderData {
                         LocalDate startDate, LocalDate endDate,
                         OffsetDateTime startAt, OffsetDateTime endAt,
                         Long pickupStoreId, Long returnStoreId, Long protectionPlanId,
-                        @Size(max = 32) String couponCode, @Size(max = 24) String packageCode) {
+                        @Size(max = 32) String couponCode, @Size(max = 24) String packageCode,
+                        boolean usePoints) {
+        public Dates(String id, LocalDate start, LocalDate end, OffsetDateTime startAt, OffsetDateTime endAt,
+                     Long pickup, Long ret, Long plan, String couponCode, String packageCode) {
+            this(id, start, end, startAt, endAt, pickup, ret, plan, couponCode, packageCode, false);
+        }
         public Dates(String id, LocalDate start, LocalDate end, OffsetDateTime startAt, OffsetDateTime endAt,
                      Long pickup, Long ret, Long plan, String couponCode) {
             this(id, start, end, startAt, endAt, pickup, ret, plan, couponCode, null);
@@ -54,7 +59,12 @@ public final class OrderData {
                           OffsetDateTime startAt, OffsetDateTime endAt,
                           @NotBlank String quoteFingerprint, Long pickupStoreId, Long returnStoreId,
                           Long protectionPlanId, @JsonInclude(JsonInclude.Include.NON_NULL) @Size(max = 32) String couponCode,
-                          @JsonInclude(JsonInclude.Include.NON_NULL) @Size(max = 24) String packageCode) {
+                          @JsonInclude(JsonInclude.Include.NON_NULL) @Size(max = 24) String packageCode,
+                          boolean usePoints) {
+        public Booking(String id, LocalDate start, LocalDate end, OffsetDateTime startAt, OffsetDateTime endAt,
+                       String fingerprint, Long pickup, Long ret, Long plan, String couponCode, String packageCode) {
+            this(id, start, end, startAt, endAt, fingerprint, pickup, ret, plan, couponCode, packageCode, false);
+        }
         public Booking(String id, LocalDate start, LocalDate end, OffsetDateTime startAt, OffsetDateTime endAt,
                        String fingerprint, Long pickup, Long ret, Long plan, String couponCode) {
             this(id, start, end, startAt, endAt, fingerprint, pickup, ret, plan, couponCode, null);

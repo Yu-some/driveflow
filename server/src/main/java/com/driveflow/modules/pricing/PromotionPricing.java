@@ -27,6 +27,9 @@ import static org.springframework.http.HttpStatus.CONFLICT;
  */
 @Service
 public class PromotionPricing {
+    private static final int POINTS_PER_BLOCK = 10_000;
+    private static final BigDecimal DISCOUNT_PER_BLOCK = new BigDecimal("10.00");
+
     public record RentalPackage(long id, String code, String name, int minDays, BigDecimal discountRate,
                                 int stackOrder, boolean active) {}
     public record CouponRule(long id, String code, String name, String kind, BigDecimal value, BigDecimal minSpend,
@@ -85,6 +88,69 @@ public class PromotionPricing {
             throw new ResponseStatusException(CONFLICT, "COUPON_THRESHOLD");
         }
         return quote;
+    }
+
+    /**
+     * 积分抵扣：每满 10,000 积分抵 10 元，只在租金（扣除长租/套餐/券后，含尾段）范围内使用。
+     * 本方法只计算报价，不占用积分；占用与退回由订单事务通过 PointWalletService 完成。
+     */
+    public static Quote applyPoints(Quote base, int availablePoints) {
+        if (base == null) throw new ResponseStatusException(BAD_REQUEST, "INVALID_QUOTE");
+        if (availablePoints < POINTS_PER_BLOCK) throw new ResponseStatusException(CONFLICT, "POINTS_NOT_ENOUGH");
+        BigDecimal rent = new BigDecimal(base.subtotal()).subtract(new BigDecimal(base.discount()))
+                .add(sumItems(base.items(), "TAIL_HOURS")).max(BigDecimal.ZERO);
+        int blocks = Math.min(availablePoints / POINTS_PER_BLOCK,
+                rent.divide(BigDecimal.TEN, 0, RoundingMode.FLOOR).intValue());
+        if (blocks <= 0) return base;
+        int used = blocks * POINTS_PER_BLOCK;
+        BigDecimal discount = DISCOUNT_PER_BLOCK.multiply(BigDecimal.valueOf(blocks)).setScale(2, RoundingMode.HALF_UP);
+        List<Item> items = new ArrayList<>(base.items() == null ? List.of() : base.items());
+        items.add(new Item("POINTS_DISCOUNT",
+                "积分抵扣（" + String.format(Locale.ROOT, "%,d", used) + " 积分）", "1",
+                "-" + discount.toPlainString(), "-" + discount.toPlainString()));
+        BigDecimal payable = new BigDecimal(base.payable()).subtract(discount).max(BigDecimal.ZERO)
+                .setScale(2, RoundingMode.HALF_UP);
+        BigDecimal totalDiscount = new BigDecimal(base.discount()).add(discount).setScale(2, RoundingMode.HALF_UP);
+        String fingerprint = digest(base.quoteFingerprint() + "|PTS:" + used + ":" + discount.toPlainString());
+        return new Quote(base.ruleVersion(), fingerprint, base.dailyAmounts(), base.subtotal(),
+                totalDiscount.toPlainString(), payable.toPlainString(), base.dailyPrice(), base.minDays(), base.rate(),
+                base.pickupStoreId(), base.returnStoreId(), base.relocationFee(), items, payable.toPlainString(),
+                base.deposit(), base.protectionPlanId(), base.protectionPlan(), base.protectionTerms(),
+                base.packageTerms(), used, discount.toPlainString());
+    }
+
+    /** 改单/换车沿用已消耗的积分抵扣；抵扣额以新租金为上限，不因改单退回或追加占用积分。 */
+    public static Quote retainPoints(Quote original, Quote next) {
+        Integer used = original.usedPoints();
+        if (used == null || used <= 0) return next;
+        BigDecimal saved = original.items() == null ? BigDecimal.ZERO : original.items().stream()
+                .filter(item -> "POINTS_DISCOUNT".equals(item.code()))
+                .map(item -> new BigDecimal(item.amount()).abs())
+                .reduce(BigDecimal.ZERO, BigDecimal::add).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal rent = new BigDecimal(next.subtotal()).subtract(new BigDecimal(next.discount()))
+                .add(sumItems(next.items(), "TAIL_HOURS")).max(BigDecimal.ZERO);
+        BigDecimal applied = saved.min(rent).setScale(2, RoundingMode.HALF_UP);
+        if (applied.signum() <= 0) {
+            return new Quote(next.ruleVersion(), digest(next.quoteFingerprint() + "|PTSKEEP:" + used + ":0.00"),
+                    next.dailyAmounts(), next.subtotal(), next.discount(), next.total(), next.dailyPrice(),
+                    next.minDays(), next.rate(), next.pickupStoreId(), next.returnStoreId(), next.relocationFee(),
+                    next.items(), next.payable(), next.deposit(), next.protectionPlanId(), next.protectionPlan(),
+                    next.protectionTerms(), next.packageTerms(), used, "0.00");
+        }
+        List<Item> items = new ArrayList<>(next.items() == null ? List.of() : next.items());
+        Item savedItem = original.items() == null ? null : original.items().stream()
+                .filter(item -> "POINTS_DISCOUNT".equals(item.code())).findFirst().orElse(null);
+        items.add(new Item("POINTS_DISCOUNT", savedItem == null ? "积分抵扣" : savedItem.label(), "1",
+                "-" + applied.toPlainString(), "-" + applied.toPlainString()));
+        BigDecimal total = new BigDecimal(next.payable()).subtract(applied).max(BigDecimal.ZERO)
+                .setScale(2, RoundingMode.HALF_UP);
+        BigDecimal discount = new BigDecimal(next.discount()).add(applied).setScale(2, RoundingMode.HALF_UP);
+        String fingerprint = digest(next.quoteFingerprint() + "|PTSKEEP:" + used + ":" + applied.toPlainString());
+        return new Quote(next.ruleVersion(), fingerprint, next.dailyAmounts(), next.subtotal(),
+                discount.toPlainString(), total.toPlainString(), next.dailyPrice(), next.minDays(), next.rate(),
+                next.pickupStoreId(), next.returnStoreId(), next.relocationFee(), items, total.toPlainString(),
+                next.deposit(), next.protectionPlanId(), next.protectionPlan(), next.protectionTerms(),
+                next.packageTerms(), used, applied.toPlainString());
     }
 
     /** 改单与换车沿用成交套餐条件与券抵扣。续租只为新增时段计费。 */

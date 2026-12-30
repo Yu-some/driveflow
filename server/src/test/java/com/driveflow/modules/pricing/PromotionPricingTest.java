@@ -89,4 +89,34 @@ class PromotionPricingTest {
                 null, List.of("OLD"), "OLD", LocalDateTime.of(2026, 6, 1, 9, 0)));
         assertEquals("COUPON_EXPIRED", error.getReason());
     }
+
+    @Test
+    void pointsDiscountUsesWholeTenThousandBlocks() {
+        Quote base = base();
+        Quote discounted = PromotionPricing.applyPoints(base, 25_999);
+        assertEquals(20_000, discounted.usedPoints());
+        assertEquals("20.00", discounted.pointsDiscount());
+        assertEquals("-20.00", item(discounted, "POINTS_DISCOUNT"));
+        assertEquals("1998.00", discounted.payable());
+        assertEquals(discounted.payable(), discounted.items().stream().map(i -> new BigDecimal(i.amount()))
+                .reduce(BigDecimal.ZERO, BigDecimal::add).toPlainString());
+        assertNotEquals(base.quoteFingerprint(), discounted.quoteFingerprint());
+        var insufficient = assertThrows(ResponseStatusException.class,
+                () -> PromotionPricing.applyPoints(base, 9_999));
+        assertEquals("POINTS_NOT_ENOUGH", insufficient.getReason());
+    }
+
+    @Test
+    void retainedPointsDiscountDoesNotStackTwiceOnChange() {
+        Quote original = PromotionPricing.applyPoints(base(), 10_000);
+        Quote changed = ENGINE.apply(base(), PACKAGES, COUPONS, "WEEK", List.of(), null,
+                LocalDateTime.of(2026, 6, 1, 9, 0));
+        Quote retained = PromotionPricing.retainPoints(original, changed);
+        assertEquals(10_000, retained.usedPoints());
+        assertEquals("10.00", retained.pointsDiscount());
+        assertEquals(new BigDecimal(changed.payable()).subtract(new BigDecimal("10.00")), new BigDecimal(retained.payable()));
+        assertEquals(changed.items().size() + 1, retained.items().size());
+        assertEquals("2008.00", original.payable(), "原积分报价不被修改");
+        assertEquals("1978.04", changed.payable(), "改单基础报价不被修改");
+    }
 }

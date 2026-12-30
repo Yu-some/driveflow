@@ -10,6 +10,7 @@ import com.driveflow.modules.trace.OrderEvents;
 import com.driveflow.modules.user.entity.Account.UserView;
 import com.driveflow.modules.user.license.DriverLicenseService;
 import com.driveflow.modules.user.service.CouponWalletService;
+import com.driveflow.modules.user.service.PointWalletService;
 import com.driveflow.modules.workflow.ReservationWorkflow;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -49,13 +50,15 @@ public class OrderService {
     private final OrderPaymentPort payments;
     private final PromotionPricing promotions;
     private final CouponWalletService coupons;
+    private final PointWalletService points;
     private final JdbcClient db;
     private final ObjectMapper json;
 
     public OrderService(OrderStore store, Availability availability, BookingPricing pricing,
                         ReservationWorkflow workflow, OrderEvents events, OrderNotifications messages,
                         IdempotencyService retries, DriverLicenseService licenses, OrderPaymentPort payments,
-                        PromotionPricing promotions, CouponWalletService coupons, JdbcClient db, ObjectMapper json) {
+                        PromotionPricing promotions, CouponWalletService coupons, PointWalletService points,
+                        JdbcClient db, ObjectMapper json) {
         this.store = store;
         this.availability = availability;
         this.pricing = pricing;
@@ -67,6 +70,7 @@ public class OrderService {
         this.payments = payments;
         this.promotions = promotions;
         this.coupons = coupons;
+        this.points = points;
         this.db = db;
         this.json = json;
     }
@@ -118,14 +122,17 @@ public class OrderService {
         var vehicle = pricing.lockVehicle(Long.parseLong(input.vehicleId()));
         Quote base = price(vehicle, input.startDate(), input.endDate(), input.startAt(), input.endAt(),
                 input.pickupStoreId(), input.returnStoreId(), input.protectionPlanId(), userId).quote();
-        return withPromotions(base, input.packageCode(), input.couponCode(), userId);
+        return withPromotions(base, input.packageCode(), input.couponCode(), userId, input.usePoints());
     }
 
-    private Quote withPromotions(Quote base, String packageCode, String couponCode, Long userId) {
+    private Quote withPromotions(Quote base, String packageCode, String couponCode, Long userId, boolean usePoints) {
         String code = couponCode == null || couponCode.isBlank() ? null : couponCode.strip();
         if (code != null && userId == null) throw new ResponseStatusException(FORBIDDEN, "COUPON_NOT_ELIGIBLE");
-        return promotions.applyForOrder(base, packageCode,
+        Quote quote = promotions.applyForOrder(base, packageCode,
                 code == null ? List.of() : coupons.eligibleCouponCodes(userId), code);
+        if (!usePoints) return quote;
+        if (userId == null) throw new ResponseStatusException(FORBIDDEN, "POINTS_NOT_ELIGIBLE");
+        return PromotionPricing.applyPoints(quote, points.available(userId));
     }
 
     public Order book(UserView actor, UUID key, Booking input) {
@@ -133,6 +140,7 @@ public class OrderService {
         long userId = Long.parseLong(actor.id());
         return retries.execute(userId, "POST /orders", key, input, Order.class, () -> {
             var vehicle = pricing.lockVehicle(Long.parseLong(input.vehicleId()));
+            if (input.usePoints()) points.lock(userId);
             requireOneForm(input.startDate(), input.endDate(), input.startAt(), input.endAt());
             boolean timed = input.startAt() != null;
             // UC02：提交预约前即校验本人驾驶资格，有效期覆盖新单全租期，准驾车型按车辆挡位判定。
@@ -160,7 +168,7 @@ public class OrderService {
             String couponCode = input.couponCode() == null || input.couponCode().isBlank()
                     ? null : input.couponCode().strip();
             promotions.lockPackage(input.packageCode());
-            Quote quote = withPromotions(priced.quote(), input.packageCode(), couponCode, userId);
+            Quote quote = withPromotions(priced.quote(), input.packageCode(), couponCode, userId, input.usePoints());
             if (!quote.quoteFingerprint().equals(input.quoteFingerprint())) {
                 throw new PriceChanged(quote);
             }
@@ -180,8 +188,13 @@ public class OrderService {
             if (couponCode != null) {
                 coupons.hold(userId, row.id(), couponCode);
                 // hold 锁住券及规则，按锁定后的规则再校验成交指纹。
-                Quote held = promotions.applyForOrder(priced.quote(), input.packageCode(), List.of(couponCode), couponCode);
+                Quote held = promotions.applyForOrder(priced.quote(), input.packageCode(),
+                        List.of(couponCode), couponCode);
+                if (input.usePoints()) held = PromotionPricing.applyPoints(held, points.available(userId));
                 if (!held.quoteFingerprint().equals(quote.quoteFingerprint())) throw new PriceChanged(held);
+            }
+            if (quote.usedPoints() != null && quote.usedPoints() > 0) {
+                points.hold(userId, row.id(), quote.usedPoints(), quote.pointsDiscount());
             }
             events.append(row.id(), "SUBMIT", null, PENDING.name(), userId, actor.role(), null,
                     store.encode(Map.of("orderNo", number, "quote", quote, "model", vehicle.model())));
@@ -388,6 +401,7 @@ public class OrderService {
         if (row.couponCode() != null && (next == CANCELLED || next == EXPIRED || next == REJECTED)) {
             coupons.release(row.id());
         }
+        if (next == CANCELLED || next == EXPIRED || next == REJECTED) points.release(row.id());
         if (next == CANCELLED || next == EXPIRED) {
             // 交车前取消或过期：调用收银台按净已付退款并解冻押金；待处理的改单/续租申请一并失效。
             payments.refundOnClosed(row.id(), actor == null ? row.userId() : Long.parseLong(actor.id()), simulateRefundFailure);
@@ -541,6 +555,7 @@ public class OrderService {
                     + earlyReturnRefund.toPlainString() + " 已计入待退差额，结算时原路退回。");
         }
         if (next == SETTLED) {
+            points.redeem(id);
             if (row.couponCode() != null) coupons.redeem(row.id());
             messages.write(row.userId(), event, "订单 " + row.orderNo() + " 已结算");
         }

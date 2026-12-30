@@ -37,6 +37,8 @@ export interface Quote {
   protectionPlanId?: number | null
   protectionPlan?: string | null
   protectionTerms?: string | null
+  usedPoints?: number
+  pointsDiscount?: string
 }
 export interface PreviewQuery {
   vehicleId: string
@@ -48,6 +50,8 @@ export interface PreviewQuery {
   returnStoreId?: number
   protectionPlanId?: number | null
   packageCode?: string
+  couponCode?: string
+  usePoints?: boolean
 }
 
 /** B 的试算入口：传日期按自然日，或传带偏移的半小时时刻按 T16/T19 分段计费。 */

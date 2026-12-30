@@ -58,7 +58,20 @@ public class BookingPricing {
                         Long pickupStoreId, Long returnStoreId, String relocationFee,
                         List<Item> items, String payable, String deposit,
                         Long protectionPlanId, String protectionPlan, String protectionTerms,
-                        @JsonInclude(JsonInclude.Include.NON_NULL) PackageTerms packageTerms) {
+                        @JsonInclude(JsonInclude.Include.NON_NULL) PackageTerms packageTerms,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) Integer usedPoints,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) String pointsDiscount) {
+        public Quote(String ruleVersion, String quoteFingerprint, List<String> dailyAmounts,
+                     String subtotal, String discount, String total, String dailyPrice, int minDays, String rate,
+                     Long pickupStoreId, Long returnStoreId, String relocationFee,
+                     List<Item> items, String payable, String deposit,
+                     Long protectionPlanId, String protectionPlan, String protectionTerms,
+                     PackageTerms packageTerms) {
+            this(ruleVersion, quoteFingerprint, dailyAmounts, subtotal, discount, total, dailyPrice, minDays, rate,
+                    pickupStoreId, returnStoreId, relocationFee, items, payable, deposit,
+                    protectionPlanId, protectionPlan, protectionTerms, packageTerms, null, null);
+        }
+
         public Quote(String ruleVersion, String quoteFingerprint, List<String> dailyAmounts,
                      String subtotal, String discount, String total, String dailyPrice, int minDays, String rate,
                      Long pickupStoreId, Long returnStoreId, String relocationFee,
@@ -72,7 +85,7 @@ public class BookingPricing {
         public Quote withFingerprint(String fingerprint) {
             return new Quote(ruleVersion, fingerprint, dailyAmounts, subtotal, discount, total, dailyPrice,
                     minDays, rate, pickupStoreId, returnStoreId, relocationFee, items, payable, deposit,
-                    protectionPlanId, protectionPlan, protectionTerms, packageTerms);
+                    protectionPlanId, protectionPlan, protectionTerms, packageTerms, usedPoints, pointsDiscount);
         }
     }
     /** 改单或续租试算的对比明细。delta 为正表示补款，为负表示退款；续租时 next 是新增部分的增量报价。 */
@@ -712,12 +725,15 @@ public class BookingPricing {
             if (fullDays < original.packageTerms().minDays()) packageSaving = BigDecimal.ZERO;
         }
         BigDecimal couponSaving = itemSaving(original, "COUPON_DISCOUNT");
+        BigDecimal pointsSaving = itemSaving(original, "POINTS_DISCOUNT");
         BigDecimal rent = new BigDecimal(base.subtotal()).subtract(new BigDecimal(base.discount()))
                 .add(itemAmount(base, "TAIL_HOURS"));
         BigDecimal appliedPackage = packageSaving.min(rent.max(BigDecimal.ZERO)).setScale(2, RoundingMode.HALF_UP);
         BigDecimal availableForCoupon = rent.subtract(appliedPackage).max(BigDecimal.ZERO);
         BigDecimal appliedCoupon = couponSaving.min(availableForCoupon).setScale(2, RoundingMode.HALF_UP);
-        if (appliedPackage.signum() == 0 && appliedCoupon.signum() == 0) return base;
+        BigDecimal availableForPoints = availableForCoupon.subtract(appliedCoupon).max(BigDecimal.ZERO);
+        BigDecimal appliedPoints = pointsSaving.min(availableForPoints).setScale(2, RoundingMode.HALF_UP);
+        if (appliedPackage.signum() == 0 && appliedCoupon.signum() == 0 && appliedPoints.signum() == 0) return base;
         List<Item> items = new ArrayList<>(base.items() == null ? List.of() : base.items());
         if (appliedPackage.signum() > 0) {
             Item saved = itemOf(original, "PACKAGE_DISCOUNT");
@@ -731,16 +747,24 @@ public class BookingPricing {
             items.add(new Item("COUPON_DISCOUNT", label, "1", "-" + appliedCoupon.toPlainString(),
                     "-" + appliedCoupon.toPlainString()));
         }
-        BigDecimal discount = new BigDecimal(base.discount()).add(appliedPackage).add(appliedCoupon)
+        if (appliedPoints.signum() > 0) {
+            Item saved = itemOf(original, "POINTS_DISCOUNT");
+            String label = saved == null ? "积分抵扣" : saved.label();
+            items.add(new Item("POINTS_DISCOUNT", label, "1", "-" + appliedPoints.toPlainString(),
+                    "-" + appliedPoints.toPlainString()));
+        }
+        BigDecimal discount = new BigDecimal(base.discount()).add(appliedPackage).add(appliedCoupon).add(appliedPoints)
                 .setScale(2, RoundingMode.HALF_UP);
         BigDecimal total = new BigDecimal(base.payable()).subtract(appliedPackage).subtract(appliedCoupon)
+                .subtract(appliedPoints)
                 .max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
         String fingerprint = fingerprint(base.quoteFingerprint() + "|EARLY:" + appliedPackage.toPlainString()
-                + ":" + appliedCoupon.toPlainString());
+                + ":" + appliedCoupon.toPlainString() + ":" + appliedPoints.toPlainString());
         return new Quote(base.ruleVersion(), fingerprint, base.dailyAmounts(), base.subtotal(), discount.toPlainString(),
                 total.toPlainString(), base.dailyPrice(), base.minDays(), base.rate(), base.pickupStoreId(),
                 base.returnStoreId(), base.relocationFee(), items, total.toPlainString(), base.deposit(),
-                base.protectionPlanId(), base.protectionPlan(), base.protectionTerms(), base.packageTerms());
+                base.protectionPlanId(), base.protectionPlan(), base.protectionTerms(), base.packageTerms(),
+                original.usedPoints(), original.usedPoints() == null ? null : appliedPoints.toPlainString());
     }
 
     private static BigDecimal itemSaving(Quote quote, String code) {
@@ -793,7 +817,8 @@ public class BookingPricing {
         return new Quote(base.ruleVersion(), fingerprint(material), base.dailyAmounts(), base.subtotal(),
                 base.discount(), base.total(), base.dailyPrice(), base.minDays(), base.rate(),
                 base.pickupStoreId(), base.returnStoreId(), base.relocationFee(), base.items(), base.payable(),
-                total.toPlainString(), base.protectionPlanId(), base.protectionPlan(), base.protectionTerms(), base.packageTerms());
+                total.toPlainString(), base.protectionPlanId(), base.protectionPlan(), base.protectionTerms(),
+                base.packageTerms(), base.usedPoints(), base.pointsDiscount());
     }
 
     private ChangeQuote result(String kind, String ruleVersion, Quote original, Quote next, BigDecimal newTotal,
