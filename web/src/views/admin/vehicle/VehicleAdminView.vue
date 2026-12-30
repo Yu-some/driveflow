@@ -43,11 +43,18 @@ async function load(index = page.value) {
 }
 onMounted(() => load(1))
 
+const statusLabels: Record<string, string> = {
+  DRAFT: '草稿', LISTED: '已上架', MAINTENANCE: '维保中', OFFLINE: '已下架', TRANSFER: '调拨中',
+}
 function statusLabel(status: string) {
-  return statuses.find(([value]) => value === status)?.[1] || status
+  return statusLabels[status] || status
 }
 
 function open(car?: AdminVehicle) {
+  if (car?.status === 'TRANSFER') {
+    error.value = '调拨中的车辆暂不能编辑，请先完成调拨。'
+    return
+  }
   editing.value = car
   notice.value = ''
   form.value = car

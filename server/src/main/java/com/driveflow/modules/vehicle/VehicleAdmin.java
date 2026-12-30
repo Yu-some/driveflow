@@ -64,6 +64,8 @@ public class VehicleAdmin {
     @ResponseStatus(CREATED)
     @Transactional
     public ApiResponse<AdminVehicle> create(@AuthenticationPrincipal UserView actor, @Valid @RequestBody Input input) {
+        if (input.status() == Status.TRANSFER)
+            throw new ResponseStatusException(BAD_REQUEST, "INVALID_STATUS");
         long location = input.storeId() != null ? input.storeId() : actor.storeId() == null ? 1L : actor.storeId();
         actor.requireStore(location);
         if (db.sql("SELECT id FROM store WHERE id=?").param(location).query(Long.class).optional().isEmpty())
@@ -97,6 +99,10 @@ public class VehicleAdmin {
                 .param(id).query(String.class).optional()
                 .map(Status::valueOf)
                 .orElseThrow(() -> new ResponseStatusException(NOT_FOUND, "VEHICLE_NOT_FOUND"));
+        if (input.status() == Status.TRANSFER)
+            throw new ResponseStatusException(BAD_REQUEST, "INVALID_STATUS");
+        if (current == Status.TRANSFER && input.status() != null)
+            throw new ResponseStatusException(CONFLICT, "VEHICLE_IN_TRANSFER");
         actor.requireStore(require(id).currentStoreId());
         var sets = new ArrayList<String>();
         var args = new ArrayList<Object>();

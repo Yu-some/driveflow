@@ -118,6 +118,8 @@ export function vehicleError(error: unknown) {
     VEHICLE_BUSY: '该车仍有待取车或在租订单，请先处理订单再下架或转维保。',
     INVALID_IMAGE: '车图编号不可用，请重新关联。',
     VEHICLE_NOT_FOUND: '车辆不存在，请刷新列表。',
+    INVALID_STATUS: '不能手工设置“调拨中”状态。',
+    VEHICLE_IN_TRANSFER: '车辆正在调拨中，暂不能修改运营状态。',
     EMPTY_PATCH: '请至少修改一项内容。',
     INVALID_RULE: '计价规则不合法，请检查周末系数、折扣档位与时分参数。',
     PRICING_UNAVAILABLE: '尚未发布计价规则。',

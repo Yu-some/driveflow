@@ -5644,6 +5644,385 @@
           }
         }
       }
+    },
+    "/admin/transfer-requests": {
+      "get": {
+        "summary": "查询调入申请",
+        "description": "访问范围为涉及门店或总部",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TransferRequestBoard"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "requestId",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 请求、401 未登录、403 权限、404 资源、409 冲突、500 失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "发起调入申请",
+        "description": "缺车门店管理员发起",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TransferRequest"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "requestId",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 请求、401 未登录、403 权限、404 资源、409 冲突、500 失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferRequestInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/transfer-requests/{id}/candidates": {
+      "get": {
+        "summary": "查询可匹配车辆",
+        "description": "仅总部；候选车辆须同车型、在售、当前不在申请门店且无有效订单和进行中调拨",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/TransferCandidate"
+                      }
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "requestId",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 请求、401 未登录、403 权限、404 资源、409 冲突、500 失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/transfer-requests/{id}/decision": {
+      "post": {
+        "summary": "批准或驳回调入申请",
+        "description": "仅总部；批准时 vehicleIds 数量必须等于申请数量",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TransferRequest"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "requestId",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 请求、401 未登录、403 权限、404 资源、409 冲突、500 失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferRequestDecision"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/transfer-requests/{requestId}/items/{itemId}/dispatch": {
+      "post": {
+        "summary": "确认发车",
+        "description": "仅调出店管理员；车辆保持调拨中，等待调入店确认到店",
+        "parameters": [
+          {
+            "name": "requestId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "itemId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TransferRequest"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "requestId",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 请求、401 未登录、403 权限、404 资源、409 冲突、500 失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/transfer-requests/{requestId}/items/{itemId}/receive": {
+      "post": {
+        "summary": "确认到店",
+        "description": "仅调入店管理员；车辆迁入申请门店并恢复在售",
+        "parameters": [
+          {
+            "name": "requestId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "itemId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TransferRequest"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "requestId",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 请求、401 未登录、403 权限、404 资源、409 冲突、500 失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -5765,7 +6144,8 @@
               "DRAFT",
               "LISTED",
               "MAINTENANCE",
-              "OFFLINE"
+              "OFFLINE",
+              "TRANSFER"
             ]
           },
           "plateNo": {
@@ -7368,7 +7748,294 @@
           "slots",
           "flows"
         ]
-      }
+      },
+    "TransferRequestInput": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "quantity": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "expectedArrivalAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 300
+        }
+      },
+      "required": [
+        "model",
+        "quantity",
+        "expectedArrivalAt",
+        "reason"
+      ]
+    },
+    "TransferRequestDecision": {
+      "type": "object",
+      "properties": {
+        "approve": {
+          "type": "boolean"
+        },
+        "vehicleIds": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          }
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 300
+        }
+      },
+      "required": [
+        "approve"
+      ]
+    },
+    "TransferCandidate": {
+      "type": "object",
+      "properties": {
+        "vehicleId": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 1
+        },
+        "plateNo": {
+          "type": "string"
+        },
+        "brand": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "category": {
+          "type": "string"
+        },
+        "homeStoreId": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 1
+        },
+        "currentStoreId": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "vehicleId",
+        "plateNo",
+        "brand",
+        "model",
+        "category",
+        "homeStoreId",
+        "currentStoreId"
+      ]
+    },
+    "TransferItem": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 1
+        },
+        "vehicleId": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 1
+        },
+        "plateNo": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "category": {
+          "type": "string"
+        },
+        "fromStoreId": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 1
+        },
+        "toStoreId": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 1
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "PENDING",
+            "MATCHED",
+            "DISPATCHED",
+            "COMPLETED",
+            "REJECTED"
+          ]
+        },
+        "dispatchedBy": {
+          "type": "integer",
+          "format": "int64",
+          "nullable": true
+        },
+        "dispatchedByName": {
+          "type": "string",
+          "nullable": true
+        },
+        "dispatchedAt": {
+          "type": "string",
+          "format": "date-time",
+          "nullable": true
+        },
+        "receivedBy": {
+          "type": "integer",
+          "format": "int64",
+          "nullable": true
+        },
+        "receivedByName": {
+          "type": "string",
+          "nullable": true
+        },
+        "receivedAt": {
+          "type": "string",
+          "format": "date-time",
+          "nullable": true
+        },
+        "movedAt": {
+          "type": "string",
+          "format": "date-time",
+          "nullable": true
+        }
+      },
+      "required": [
+        "id",
+        "vehicleId",
+        "plateNo",
+        "model",
+        "category",
+        "fromStoreId",
+        "toStoreId",
+        "status"
+      ]
+    },
+    "TransferRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 1
+        },
+        "requestingStoreId": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 1
+        },
+        "model": {
+          "type": "string"
+        },
+        "quantity": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "expectedArrivalAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "PENDING",
+            "APPROVED",
+            "COMPLETED",
+            "REJECTED"
+          ]
+        },
+        "createdBy": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "createdByName": {
+          "type": "string",
+          "nullable": true
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "reviewedBy": {
+          "type": "integer",
+          "format": "int64",
+          "nullable": true
+        },
+        "reviewedByName": {
+          "type": "string",
+          "nullable": true
+        },
+        "reviewedAt": {
+          "type": "string",
+          "format": "date-time",
+          "nullable": true
+        },
+        "reviewNote": {
+          "type": "string",
+          "nullable": true
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/TransferItem"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "requestingStoreId",
+        "model",
+        "quantity",
+        "expectedArrivalAt",
+        "reason",
+        "status",
+        "createdBy",
+        "createdAt",
+        "items"
+      ]
+    },
+    "TransferRequestBoard": {
+      "type": "object",
+      "properties": {
+        "requests": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/TransferRequest"
+          }
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "requests",
+        "models"
+      ]
+    }
     }
   },
   "security": [

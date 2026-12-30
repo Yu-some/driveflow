@@ -284,7 +284,8 @@ public class StoreController {
                 SELECT t.id,t.from_store_id AS fromId,t.to_store_id AS toId,t.order_id AS orderId,
                     t.status,v.plate_no AS plateNo,t.created_at AS createdAt
                 FROM vehicle_transfer t JOIN vehicle v ON v.id=t.vehicle_id
-                WHERE :branch IS NULL OR :branch IN (from_store_id,to_store_id)
+                WHERE t.request_id IS NULL
+                  AND (:branch IS NULL OR :branch IN (t.from_store_id,t.to_store_id))
                 ORDER BY t.status='PENDING' DESC,t.id DESC
                 """).param("branch", actor.storeId()).query().listOfRows());
     }
@@ -295,8 +296,8 @@ public class StoreController {
         var vehicle = pricing.lockVehicle(input.vehicleId());
         long from = pricing.location(vehicle.id());
         actor.requireStore(from);
-        if (from == input.toStoreId() || availability.hasActiveOrders(vehicle.id())
-                || db.sql("SELECT COUNT(*) FROM vehicle_transfer WHERE vehicle_id=? AND status='PENDING'")
+        if (from == input.toStoreId() || !"LISTED".equals(vehicle.status()) || availability.hasActiveOrders(vehicle.id())
+                || db.sql("SELECT COUNT(*) FROM vehicle_transfer WHERE vehicle_id=? AND status IN ('PENDING','MATCHED','DISPATCHED')")
                 .param(vehicle.id()).query(Integer.class).single() > 0)
             throw new ResponseStatusException(CONFLICT, "TRANSFER_CONFLICT");
         db.sql("""

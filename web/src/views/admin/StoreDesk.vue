@@ -3,7 +3,6 @@ import { computed, onMounted, ref } from 'vue'
 import { request } from '../../api/client'
 import { orderError } from '../../api/order'
 import { useStores, hourText, type Store } from '../../api/stores'
-import { adminFleet, type AdminVehicle } from '../../api/vehicle'
 import { useSession } from '../../stores/session'
 import NetworkPanel from '../../components/NetworkPanel.vue'
 import SelfReviewPanel from '../../components/SelfReviewPanel.vue'
@@ -12,16 +11,11 @@ interface Visit {
   id: number, orderId: number, orderNo: string, storeId: number, day: string, hour: number,
   abnormal: boolean, note: string, fee: number, status: string
 }
-interface Move { id: number, fromId: number, toId: number, orderId?: number, plateNo: string, status: string }
 const { stores, name, storeError, reload } = useStores()
 const branch = useSession().user?.storeId
-const tabs = ['还车预约', '车辆调度', '自助复核', '门店经营', ...branch ? [] : ['门店与容量', '异地收费']]
+const tabs = ['还车预约', '自助复核', '门店经营', ...branch ? [] : ['门店与容量', '异地收费']]
 const tab = ref(tabs[0])
 const visits = ref<Visit[]>([])
-const moves = ref<Move[]>([])
-const cars = ref<AdminVehicle[]>([])
-const vehicleId = ref('')
-const toStoreId = ref<number>()
 const error = ref('')
 const notice = ref('')
 const busy = ref(false)
@@ -38,17 +32,7 @@ async function load() {
   error.value = ''
   try {
     visits.value = await request<Visit[]>('/admin/returns')
-    moves.value = await request<Move[]>('/admin/transfers')
     if (!branch) fees.value = await request('/admin/store-fees')
-    if (tab.value === '车辆调度') {
-      const data: AdminVehicle[] = []
-      for (let page = 1; ; page++) {
-        const batch = await adminFleet('', page)
-        data.push(...batch.items)
-        if (data.length >= batch.total || !batch.items.length) break
-      }
-      cars.value = data
-    }
   } catch (e) { error.value = orderError(e) }
 }
 onMounted(load)
@@ -92,24 +76,6 @@ function decide(v: Visit, approve: boolean) {
           <button class="go" :disabled="busy" @click="decide(v,true)">通过预约</button>
         </div>
         <RouterLink v-else :to="'/admin/orders?id='+v.orderId">已通过 · 前往验车 →</RouterLink>
-      </article>
-    </section>
-    <section v-if="tab === '车辆调度'" class="box">
-      <form class="row" @submit.prevent="save('transfers',{vehicleId,toStoreId})">
-        <label>调出车辆<select v-model="vehicleId" required><option value="">选择车辆</option>
-          <option v-for="c in cars" :key="c.id" :value="c.id">{{ c.plateNo }} · {{ name(c.currentStoreId) }}</option>
-        </select></label>
-        <label>调入门店<select v-model="toStoreId" required>
-          <option v-for="s in stores" :key="s.id" :value="s.id">{{ s.name }}</option></select></label>
-        <button class="go" :disabled="busy">申请调度</button>
-      </form>
-      <article v-for="move in moves" :key="move.id" class="split">
-        <span>{{ move.plateNo }}　{{ name(move.fromId) }} → {{ name(move.toId) }}　{{ move.orderId ? '异地还车' : '人工调度' }}</span>
-        <div v-if="!branch && move.status === 'PENDING'" class="row">
-          <button class="soft" :disabled="busy" @click="save('transfers/'+move.id+'/decision',{approve:false})">拒绝</button>
-          <button class="go" :disabled="busy" @click="save('transfers/'+move.id+'/decision',{approve:true})">批准并确认到店</button>
-        </div>
-        <b v-else>{{ move.status === 'COMPLETED' ? '已入库' : move.status === 'REJECTED' ? '已拒绝' : '待总部确认' }}</b>
       </article>
     </section>
     <SelfReviewPanel v-if="tab === '自助复核'" />
