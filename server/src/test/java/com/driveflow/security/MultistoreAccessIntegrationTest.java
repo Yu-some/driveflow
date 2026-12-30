@@ -8,6 +8,8 @@ import com.driveflow.modules.order.OrderService;
 import com.driveflow.modules.settlement.SettlementService;
 import com.driveflow.modules.store.StoreController;
 import com.driveflow.modules.user.entity.Account.UserView;
+import com.driveflow.modules.user.license.DriverLicenseData.Eligibility;
+import com.driveflow.modules.user.license.DriverLicenseService;
 import com.driveflow.modules.user.service.CouponWalletService;
 import com.driveflow.modules.user.service.MemberService;
 import com.driveflow.modules.user.service.SessionService;
@@ -28,6 +30,7 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.nio.file.Files;
@@ -69,6 +72,7 @@ class MultistoreAccessIntegrationTest {
     @Autowired Availability availability;
     @Autowired RuntimeService runtime;
     @Autowired HistoryService history;
+    @MockitoSpyBean DriverLicenseService licenses;
 
     final String tag = "ms-" + UUID.randomUUID().toString().substring(0, 8);
     final String password = "only-a-multistore-fixture";
@@ -137,6 +141,10 @@ class MultistoreAccessIntegrationTest {
         pricingId = db.queryForObject(
                 "SELECT id FROM pricing_version WHERE publisher_id=? ORDER BY id DESC LIMIT 1",
                 Long.class, Long.parseLong(headquarters.id()));
+        org.mockito.Mockito.doReturn(new Eligibility("ELIGIBLE", true, false, "C1",
+                availability.today().plusYears(1))).when(licenses).eligibility(
+                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.anyString());
     }
 
     @AfterEach
