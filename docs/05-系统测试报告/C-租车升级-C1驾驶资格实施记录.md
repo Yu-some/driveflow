@@ -75,3 +75,10 @@ B 的 PR #50 已合入 V12 优惠规则、`GET /promotions` 与 `PromotionPricin
 - 现象：认证页可以选择 C2，但 C2 审核通过后仍可能被判定无资格。排查发现 `OrderService` 取车、`OrderChanges` 续租、`BookingPricing.applyDeposit` 模拟免押和 `PaymentService.freezeDeposit` 押金冻结全部把要求的准驾车型硬编码为 `"C1"`，与 `DriverLicenseService` 已支持 C2 的规则不一致。
 - 修复：`DriverLicenseService.requiredClass(gearbox)` 统一映射——手动挡 `MANUAL` 要求 C1，自动挡 `AUTO`（及未知挡位默认值）要求 C2（C1/C2 均可）；上述资格检查读取车辆当前 `gearbox`，免押报价与押金冻结同样按挡位判断。保留原三参数 `applyDeposit` 的 C1 兼容语义，新增带 gearbox 的重载供实际报价路径使用。前端 `LICENSE_REQUIRED` / `RENEWAL_LICENSE_REQUIRED` / `LICENSE_CLASS_MISMATCH` 文案补充准驾车型说明，认证面板提示 C2 可租自动挡、手动挡需 C1。
 - 验证：`DriverLicenseIntegrationTest` 补 C2 对自动挡合格/对手动挡不合格断言；`TimedSettlementIntegrationTest.licenseRequirementFollowsVehicleGearboxForQuotePaymentAndCheckout` 验证报价、首付押金冻结与交车按挡位传 C2/C1；`OrderChangeIntegrationTest` 续租桩改为按当前车辆挡位取所需车型。定向三类 **21 项通过**（12 + 7 + 2）；空 `driveflow_test` 库 Flyway 21 个迁移到 v29，全量 **161 项通过，0 失败 0 错误 0 跳过**；前端 `vue-tsc --noEmit`、`eslint src --max-warnings 0`、Vite production build 通过。未做浏览器人工验收。
+
+## 新自然日订单统一执行驾驶资格校验（2026-12-30）
+
+- 问题：`OrderService.fulfill` 原以 `startAt != null` 决定是否校验驾驶证；自然日新单仍由前端 `PortalHome`/`BookingView` 的「自然日租」支持，因此不能简单删除自然日下单。未认证用户可能新建自然日订单并在交车时绕过资格。
+- 修复：V27 `V27__legacy_license_exemption.sql` 给 `rental_order` 增加 `license_check_exempt BOOLEAN NOT NULL DEFAULT FALSE`，只把迁移执行前已存在且 `start_at IS NULL` 的自然日订单回填 `TRUE`。`OrderService.fulfill` 现在只在 `startAt == null && license_check_exempt == true` 时豁免历史旧单；其他新单（包括新自然日单）一律按 `endAt` 的北京日期（无时刻则 `endDate`）与车辆挡位调用 `DriverLicenseService.eligibility`，不合格返回 `LICENSE_REQUIRED`。时分单原来的 `paidAndDeposited` 前置条件保持不变；自然日新单只新增资格校验。
+- 测试：`TimedSettlementIntegrationTest` 新增 `newNaturalDayAndTimedOrdersBothEnforceLicenseAtCheckout`（同一未认证用户提交的自然日单和时分单都被 409 `LICENSE_REQUIRED` 拦下，自然日单新单标记为 FALSE，恢复资格后自然日单可交车）与 `migratedNaturalDayOrderRemainsQueryableAndCheckoutAllowedWithoutLicense`（模拟 V27 历史标记后可查询、列表可见、交车及还车继续可用）。受影响测试类补驾驶资格桩，未降低原有业务断言。
+- 验证：空 `driveflow_test` 库 Flyway 22 个迁移到 v29，全量 **163 项通过，0 失败 0 错误 0 跳过**；定向 `TimedSettlementIntegrationTest`、`DModuleIntegrationTest`、`OrderIntegrationTest`、`MultistoreAccessIntegrationTest` 共 **73 项通过**。未做浏览器人工验收。
