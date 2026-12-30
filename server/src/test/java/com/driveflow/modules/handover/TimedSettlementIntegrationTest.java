@@ -52,7 +52,11 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.verify;
 
 /** D1+D2 真实收银台表联调：时分单首付/押金、交车条件、超时补收、补款与结算解押、取消退款。 */
 @EnabledIfEnvironmentVariable(named = "RUN_MYSQL_TESTS", matches = "true")
@@ -165,6 +169,32 @@ class TimedSettlementIntegrationTest {
         db.update("UPDATE rental_order SET start_at=?,end_at=?,start_date=?,end_date=? WHERE id=?",
                 Timestamp.from(now.minusSeconds(1800)), Timestamp.from(now.plusSeconds(9000)),
                 LocalDate.now(ZONE), LocalDate.now(ZONE), id);
+    }
+
+    @Test
+    void licenseRequirementFollowsVehicleGearboxForQuotePaymentAndCheckout() {
+        long driverId = Long.parseLong(driver.id());
+        clearInvocations(licenses);
+        var autoQuote = orders.quote(new Dates(carId, startAt, endAt), driverId);
+        verify(licenses, atLeastOnce()).eligibility(anyLong(), any(), eq("C2"));
+
+        db.update("UPDATE vehicle SET gearbox='MANUAL' WHERE id=?", car);
+        clearInvocations(licenses);
+        orders.quote(new Dates(carId, startAt, endAt), driverId);
+        verify(licenses, atLeastOnce()).eligibility(anyLong(), any(), eq("C1"));
+        db.update("UPDATE vehicle SET gearbox='AUTO' WHERE id=?", car);
+
+        long id = Long.parseLong(orders.book(driver, UUID.randomUUID(),
+                new Booking(carId, startAt, endAt, autoQuote.quoteFingerprint(), 1L, 1L, null)).id());
+        orders.decide(id, admin, UUID.randomUUID(),
+                new com.driveflow.modules.order.OrderData.Review(Decision.APPROVE, null));
+        makePickupWindowNow(id);
+        clearInvocations(licenses);
+        payments.pay(driver, id, new Pay("INITIAL", false));
+        verify(licenses, atLeastOnce()).eligibility(anyLong(), any(), eq("C2"));
+        clearInvocations(licenses);
+        handovers.checkout(admin, id, UUID.randomUUID(), new HandoverInput(100, "正常", List.of()));
+        verify(licenses, atLeastOnce()).eligibility(anyLong(), any(), eq("C2"));
     }
 
     @Test

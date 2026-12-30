@@ -462,7 +462,9 @@ public class OrderChanges {
         availability.validateSpan(origStart, t.endAt());
         availability.validateBusinessHours(row.returnStoreId(), t.endAt());
         LocalDate through = t.endAt().atZoneSameInstant(ZONE).toLocalDate();
-        if (!licenses.eligibility(row.userId(), through, "C1").eligible()) {
+        String gearbox = db.sql("SELECT gearbox FROM vehicle WHERE id=?")
+                .param(row.vehicleId()).query(String.class).single();
+        if (!licenses.eligibility(row.userId(), through, DriverLicenseService.requiredClass(gearbox)).eligible()) {
             throw new ResponseStatusException(CONFLICT, "RENEWAL_LICENSE_REQUIRED");
         }
         Quote old = withCurrentReturn(row, readQuote(row));

@@ -75,7 +75,8 @@ onMounted(load)
         <label>证件姓名<input v-model="form.verifiedName" maxlength="40" required placeholder="示例：测试驾驶员甲"></label>
         <label>虚构证件号<input v-model="form.idNumber" maxlength="32" required placeholder="TEST-ID-000001"></label>
         <label>虚构驾驶证号<input v-model="form.licenseNo" maxlength="32" required placeholder="TEST-DL-000001"></label>
-        <label>准驾车型<select v-model="form.licenseClass"><option>C1</option><option>C2</option></select></label>
+        <label>准驾车型<select v-model="form.licenseClass"><option>C1</option><option>C2</option></select>
+          <span class="sub">C2 可租自动挡；手动挡需 C1。</span></label>
         <label>有效期起<input v-model="form.validFrom" type="date" required></label>
         <label>有效期至<input v-model="form.validUntil" type="date" :min="form.validFrom" required></label>
       </div>
