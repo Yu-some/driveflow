@@ -60,6 +60,8 @@ class MessagePushIntegrationTest {
     @LocalServerPort int port;
     @Autowired JdbcTemplate db;
     @Autowired OrderService orders;
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
+    com.driveflow.modules.user.license.DriverLicenseService licenses;
     @Autowired Availability availability;
     @Autowired OrderNotifications notifications;
     @Autowired SessionService sessions;
@@ -93,6 +95,10 @@ class MessagePushIntegrationTest {
         driver = account("driver", "USER");
         adminId = Long.parseLong(admin.id());
         driverId = Long.parseLong(driver.id());
+        org.mockito.Mockito.doReturn(new com.driveflow.modules.user.license.DriverLicenseData.Eligibility(
+                "ELIGIBLE", true, false, "C1", LocalDate.now().plusYears(1)))
+                .when(licenses).eligibility(org.mockito.ArgumentMatchers.anyLong(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString());
         db.update("""
                 INSERT INTO vehicle(plate_no,brand,model,category,seats,daily_price,status)
                 VALUES (?, '测试品牌', '测试车型', 'SUV', 5, 300, 'LISTED')

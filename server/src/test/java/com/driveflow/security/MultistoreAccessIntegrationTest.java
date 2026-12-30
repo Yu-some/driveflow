@@ -61,6 +61,8 @@ class MultistoreAccessIntegrationTest {
     @Autowired PasswordEncoder passwords;
     @Autowired SessionService sessions;
     @Autowired OrderService orders;
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
+    com.driveflow.modules.user.license.DriverLicenseService licenses;
     @Autowired HandoverService handovers;
     @Autowired SettlementService settlements;
     @Autowired StoreController stores;
@@ -137,6 +139,10 @@ class MultistoreAccessIntegrationTest {
         pricingId = db.queryForObject(
                 "SELECT id FROM pricing_version WHERE publisher_id=? ORDER BY id DESC LIMIT 1",
                 Long.class, Long.parseLong(headquarters.id()));
+        org.mockito.Mockito.doReturn(new com.driveflow.modules.user.license.DriverLicenseData.Eligibility(
+                "ELIGIBLE", true, false, "C1", availability.today().plusYears(1)))
+                .when(licenses).eligibility(org.mockito.ArgumentMatchers.anyLong(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString());
     }
 
     @AfterEach
@@ -205,6 +211,32 @@ class MultistoreAccessIntegrationTest {
         return Long.parseLong(orders.book(driver, UUID.randomUUID(),
                 new Booking(dates.vehicleId(), start, dates.endDate(), quote.quoteFingerprint(),
                         pickupStore, returnStore)).id());
+    }
+
+    @Test
+    void bookingRequiresDriverLicenseBeforeOrderIsCreated() {
+        var start = availability.today();
+        Dates dates = new Dates(String.valueOf(car), start, start.plusDays(7), PICKUP_STORE, RETURN_STORE);
+        var quote = orders.quote(dates, Long.valueOf(driver.id()));
+        Booking booking = new Booking(dates.vehicleId(), start, dates.endDate(), quote.quoteFingerprint(),
+                PICKUP_STORE, RETURN_STORE);
+        int before = db.queryForObject("SELECT COUNT(*) FROM rental_order WHERE vehicle_id=?", Integer.class, car);
+        org.mockito.Mockito.doReturn(new com.driveflow.modules.user.license.DriverLicenseData.Eligibility(
+                "LICENSE_REQUIRED", false, false, null, null))
+                .when(licenses).eligibility(org.mockito.ArgumentMatchers.anyLong(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString());
+        var denied = assertThrows(ResponseStatusException.class,
+                () -> orders.book(driver, UUID.randomUUID(), booking));
+        assertEquals(409, denied.getStatusCode().value());
+        assertEquals("LICENSE_REQUIRED", denied.getReason());
+        assertEquals(before, db.queryForObject("SELECT COUNT(*) FROM rental_order WHERE vehicle_id=?", Integer.class, car));
+        org.mockito.Mockito.doReturn(new com.driveflow.modules.user.license.DriverLicenseData.Eligibility(
+                "ELIGIBLE", true, false, "C1", dates.endDate()))
+                .when(licenses).eligibility(org.mockito.ArgumentMatchers.anyLong(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString());
+        var created = orders.book(driver, UUID.randomUUID(), booking);
+        assertEquals(com.driveflow.modules.order.OrderStatus.PENDING, created.status());
+        assertEquals(before + 1, db.queryForObject("SELECT COUNT(*) FROM rental_order WHERE vehicle_id=?", Integer.class, car));
     }
 
     private MvcResult getWith(String path, String token) throws Exception {

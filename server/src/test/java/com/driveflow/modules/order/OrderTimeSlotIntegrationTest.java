@@ -52,6 +52,8 @@ class OrderTimeSlotIntegrationTest {
 
     @Autowired JdbcTemplate db;
     @Autowired OrderService orders;
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
+    com.driveflow.modules.user.license.DriverLicenseService licenses;
     @Autowired OrderExpiry expiry;
     @Autowired TaskService tasks;
     @Autowired RuntimeService runtime;
@@ -96,6 +98,10 @@ class OrderTimeSlotIntegrationTest {
         day = ZonedDateTime.now(ZONE).toLocalDate().plusDays(2);
         startAt = day.atTime(10, 0).atZone(ZONE).toOffsetDateTime();
         endAt = day.atTime(15, 0).atZone(ZONE).toOffsetDateTime();
+        org.mockito.Mockito.doReturn(new com.driveflow.modules.user.license.DriverLicenseData.Eligibility(
+                "ELIGIBLE", true, false, "C1", day.plusYears(1)))
+                .when(licenses).eligibility(org.mockito.ArgumentMatchers.anyLong(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString());
     }
 
     @AfterEach

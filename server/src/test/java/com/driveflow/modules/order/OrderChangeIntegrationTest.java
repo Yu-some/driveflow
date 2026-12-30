@@ -100,6 +100,9 @@ class OrderChangeIntegrationTest {
         day = ZonedDateTime.now(ZONE).toLocalDate().plusDays(2);
         startAt = at(day, 10, 0);
         endAt = at(day, 15, 0);
+        org.mockito.Mockito.doReturn(new Eligibility("ELIGIBLE", true, false, "C1", day.plusYears(1)))
+                .when(licenses).eligibility(org.mockito.ArgumentMatchers.anyLong(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString());
     }
 
     private OffsetDateTime at(LocalDate date, int hour, int minute) {
@@ -282,6 +285,8 @@ class OrderChangeIntegrationTest {
                 """, id, day);
         var newEnd = at(day, 17, 30);
         var target = new Target(null, newEnd, null, null, null);
+        doReturn(new Eligibility("LICENSE_REQUIRED", false, false, null, null))
+                .when(licenses).eligibility(Long.parseLong(driver.id()), day, requiredClassForCar());
         assertEquals("RENEWAL_LICENSE_REQUIRED", assertThrows(ResponseStatusException.class,
                 () -> changes.quote(driver, id, new QuoteInput(Kind.EXTEND, target))).getReason());
         allowRenewal(day);
@@ -436,6 +441,9 @@ class OrderChangeIntegrationTest {
         db.update("UPDATE rental_order SET start_at=?,end_at=?,start_date=?,end_date=? WHERE id=?",
                 java.sql.Timestamp.from(now.minusSeconds(1800)), java.sql.Timestamp.from(now.plusSeconds(7200)),
                 java.time.LocalDate.now(ZONE), java.time.LocalDate.now(ZONE), id);
+        doReturn(new Eligibility("LICENSE_REQUIRED", false, false, null, null))
+                .when(licenses).eligibility(org.mockito.ArgumentMatchers.anyLong(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString());
         var blocked = assertThrows(ResponseStatusException.class, () -> tx.executeWithoutResult(s -> orders.fulfill(id, admin, RENTING, null, Map.of())));
         assertEquals(409, blocked.getStatusCode().value());
         assertEquals("LICENSE_REQUIRED", reasonOf(blocked));

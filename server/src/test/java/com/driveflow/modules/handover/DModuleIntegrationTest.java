@@ -138,6 +138,10 @@ class DModuleIntegrationTest {
         var start = calendar.today();
         var dates = new com.driveflow.modules.order.OrderData.Dates(String.valueOf(car), start, start.plusDays(7));
         var quote = orders.quote(dates);
+        doReturn(new com.driveflow.modules.user.license.DriverLicenseData.Eligibility(
+                "ELIGIBLE", true, false, "C1", LocalDate.now().plusYears(1)))
+                .when(licenses).eligibility(org.mockito.ArgumentMatchers.anyLong(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString());
         booking = new Booking(dates.vehicleId(), start, dates.endDate(), quote.quoteFingerprint());
     }
 

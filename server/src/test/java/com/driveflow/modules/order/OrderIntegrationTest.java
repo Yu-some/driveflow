@@ -46,6 +46,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class OrderIntegrationTest {
     @Autowired JdbcTemplate db;
     @Autowired OrderService orders;
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
+    com.driveflow.modules.user.license.DriverLicenseService licenses;
     @MockitoSpyBean Availability calendar;
     @Autowired OrderExpiry expiry;
     @Autowired TaskService tasks;
@@ -88,6 +90,10 @@ class OrderIntegrationTest {
         var dates = new Dates(String.valueOf(car), start, start.plusDays(7));
         var quote = orders.quote(dates);
         assertEquals("1998.00", quote.total());
+        doReturn(new com.driveflow.modules.user.license.DriverLicenseData.Eligibility(
+                "ELIGIBLE", true, false, "C1", LocalDate.now().plusYears(1)))
+                .when(licenses).eligibility(org.mockito.ArgumentMatchers.anyLong(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString());
         booking = new Booking(dates.vehicleId(), start, dates.endDate(), quote.quoteFingerprint());
     }
 

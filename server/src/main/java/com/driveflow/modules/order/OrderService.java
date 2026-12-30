@@ -126,6 +126,13 @@ public class OrderService {
             var vehicle = pricing.lockVehicle(Long.parseLong(input.vehicleId()));
             requireOneForm(input.startDate(), input.endDate(), input.startAt(), input.endAt());
             boolean timed = input.startAt() != null;
+            // UC02：提交预约前即校验本人驾驶资格，有效期覆盖新单全租期，准驾车型按车辆挡位判定。
+            LocalDate licenseThrough = timed
+                    ? input.endAt().atZoneSameInstant(Availability.ZONE).toLocalDate()
+                    : input.endDate();
+            String gearbox = db.sql("SELECT gearbox FROM vehicle WHERE id=?")
+                    .param(vehicle.id()).query(String.class).single();
+            licenses.requireEligible(userId, licenseThrough, DriverLicenseService.requiredClass(gearbox));
             long current = pricing.location(vehicle.id());
             Long destination = input.returnStoreId() == null ? (timed ? current : null) : input.returnStoreId();
             if (timed) {
