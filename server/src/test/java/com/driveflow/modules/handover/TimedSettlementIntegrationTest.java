@@ -200,8 +200,8 @@ class TimedSettlementIntegrationTest {
     @Test
     void newNaturalDayAndTimedOrdersBothEnforceLicenseAtCheckout() {
         long driverId = Long.parseLong(driver.id());
-        doReturn(new DriverLicenseData.Eligibility("LICENSE_REQUIRED", false, false, null, null))
-                .when(licenses).eligibility(anyLong(), any(), anyString());
+        // 走真实 DriverLicenseService：该测试账号没有审核通过的驾驶证。
+        org.mockito.Mockito.doCallRealMethod().when(licenses).eligibility(anyLong(), any(), anyString());
 
         LocalDate today = ZonedDateTime.now(ZONE).toLocalDate();
         var naturalQuote = orders.quote(new Dates(carId, today, today.plusDays(1)), driverId);
@@ -238,8 +238,7 @@ class TimedSettlementIntegrationTest {
 
     @Test
     void migratedNaturalDayOrderRemainsQueryableAndCheckoutAllowedWithoutLicense() {
-        doReturn(new DriverLicenseData.Eligibility("LICENSE_REQUIRED", false, false, null, null))
-                .when(licenses).eligibility(anyLong(), any(), anyString());
+        org.mockito.Mockito.doCallRealMethod().when(licenses).eligibility(anyLong(), any(), anyString());
         LocalDate today = ZonedDateTime.now(ZONE).toLocalDate();
         var quote = orders.quote(new Dates(carId, today, today.plusDays(1)), Long.valueOf(driver.id()));
         long id = Long.parseLong(orders.book(driver, UUID.randomUUID(),
