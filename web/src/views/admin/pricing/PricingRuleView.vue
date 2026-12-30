@@ -7,6 +7,8 @@ import {
 import { vehicleError } from '../../../api/vehicle'
 import PromotionAdmin from '../../../components/PromotionAdmin.vue'
 
+const sections = ['租金规则', '版本对比', '保障方案', '优惠活动']
+const section = ref(0)
 const current = ref<Rule>()
 const weekendRate = ref(1.2)
 const tiers = ref<Tier[]>([])
@@ -130,14 +132,20 @@ async function retire(id: string) {
 </script>
 
 <template>
-  <section class="wrap">
+  <section class="wrap pricing">
     <div class="split title">
       <h2>计价规则</h2>
       <button class="soft" :disabled="busy" @click="load">重新读取</button>
     </div>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <p v-if="notice" class="note">{{ notice }}</p>
-    <section v-if="rates.length" class="box">
+    <nav aria-label="计价规则分类">
+      <button v-for="(name,i) in sections" :key="name" type="button" :aria-pressed="section === i"
+        @click="section = i">{{ name }}</button>
+    </nav>
+    <section v-show="section === 1" class="box">
+      <p v-if="!rates.length" class="note">暂无可对比的计价版本。</p>
+      <template v-else>
       <h3>历史计价规则对比</h3>
       <div class="two">
         <label>对比版本<select v-model="beforeVersion"><option v-for="rate in rates" :key="rate.versionNo" :value="rate.versionNo">V{{ rate.versionNo }}</option></select></label>
@@ -155,19 +163,20 @@ async function retire(id: string) {
           </td></tr>
         </tbody>
       </table>
+      </template>
     </section>
-    <div class="two">
+    <div v-show="section === 0" class="two editor">
       <form class="box" @submit.prevent="save">
         <h3>发布新版本</h3>
         <div class="cols">
           <label>周末系数（周六、日）
             <input v-model.number="weekendRate" type="number" step="0.01" min="0.01" max="9.9999" required>
-            <small class="sub">1.20 表示周末按基础日租的 {{ percent }}% 计费</small>
+            <small class="sub">周末按基础日租的 {{ percent }}% 计费</small>
           </label>
         </div>
         <div>
           <label>阶梯折扣（整段租期只取满足条件的最高天数一档，不叠加）</label>
-          <div v-for="(tier, index) in tiers" :key="index" class="row">
+          <div v-for="(tier, index) in tiers" :key="index" class="row tier">
             <label>满 <input v-model.number="tier.minDays" type="number" min="1" step="1" required class="short"> 天</label>
             <label>系数 <input v-model.number="tier.rate" type="number" min="0.01" max="1" step="0.01" required class="short"></label>
             <span class="sub">{{ folds(tier.rate) }} 折</span>
@@ -197,7 +206,7 @@ async function retire(id: string) {
         <p class="note">门槛为互不相同的正整数，系数取值在 0 与 1 之间。发布只追加版本，历史版本与订单快照不被覆盖。时分参数随本版本生效。</p>
         <button class="go full" :disabled="busy">{{ busy ? '提交中…' : '发布新版本' }}</button>
       </form>
-      <section class="box">
+      <section class="box current">
         <h3>现行规则</h3>
         <template v-if="current">
           <p>版本号　<strong>{{ current.versionNo }}</strong></p>
@@ -218,7 +227,7 @@ async function retire(id: string) {
       </section>
     </div>
 
-    <section class="box">
+    <section v-show="section === 2" class="box plans">
       <h3>保障方案</h3>
       <p class="sub">同一编码同时只有一个生效版本。发布新版本会自动停用旧版本；已成交订单仍按原方案与单价读取。</p>
       <table>
@@ -246,10 +255,27 @@ async function retire(id: string) {
         <button class="go" :disabled="busy">发布方案版本</button>
       </form>
     </section>
-    <PromotionAdmin />
+    <div v-show="section === 3"><PromotionAdmin /></div>
   </section>
 </template>
 
 <style scoped>
-.short { width: 96px; }
+nav { display:flex; gap:6px; flex-wrap:wrap; margin:14px 0; padding:5px; background:#e7eef9; border-radius:12px; width:fit-content }
+nav button { padding:9px 16px; color:#465b78; background:transparent; border-radius:9px }
+nav button[aria-pressed=true] { color:#0960ce; background:white; box-shadow:0 2px 6px #153e7514 }
+.pricing .box { padding:clamp(14px,1.6vw,24px); overflow-x:auto }
+.editor { gap:16px }
+.editor form, .current, .plans { display:grid; gap:16px }
+.current { border-top:3px solid var(--blue); gap:12px }
+.current p { padding-bottom:10px; border-bottom:1px solid var(--line) }
+.current strong,.tier span { color:#095abe; font-variant-numeric:tabular-nums }
+.pricing label { display:grid; gap:6px; align-content:start; min-width:0 }
+.pricing input,.pricing select { min-height:38px; padding:8px 10px }
+.tier { margin:9px 0; padding:10px; background:#f5f8fc; border-radius:10px; flex-wrap:wrap }
+.tier label { display:flex; gap:6px; align-items:center }
+.short { width:82px }
+.tier button { margin-left:auto; padding:6px 10px }
+.plans form { padding-top:16px; border-top:1px solid var(--line); align-items:end }
+@media(max-width:1050px){ .editor { grid-template-columns:1fr } .current { grid-row:1 } }
+@media(max-width:620px){ .pricing .cols { grid-template-columns:1fr } nav button { padding:8px } }
 </style>

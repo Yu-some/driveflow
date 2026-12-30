@@ -40,13 +40,22 @@ public class StatisticsService {
     public record Stats(List<Day> revenueByDay, BigDecimal utilization, List<Rank> popularModels,
                         Instant asOf, int rentingCount) {}
 
+    /** 按下单时间和取车门店归属，状态为查询时的当前状态。 */
+    public record Bookings(int total, int pending, int approved, int rejected, int cancelled) {
+        static final Bookings EMPTY = new Bookings(0, 0, 0, 0, 0);
+        Bookings plus(Bookings other) {
+            return new Bookings(total + other.total, pending + other.pending, approved + other.approved,
+                    rejected + other.rejected, cancelled + other.cancelled);
+        }
+    }
+
     /** 单店台账：收入与结算单按还车店归属，在租单按订单约定还车店归属。 */
     public record StoreStat(long storeId, String storeName, String city, String revenue,
-                            int settledCount, int rentingCount, int relocationCount) {}
+                            int settledCount, int rentingCount, int relocationCount, Bookings bookings) {}
 
     /** 分店台账汇总，合计行由各分店相加得到，故分店与总部可用同一份台账对上。 */
     public record StoreBoard(List<StoreStat> branches, String revenueTotal, int settledTotal,
-                             int rentingTotal, int relocationTotal, Instant asOf) {}
+                             int rentingTotal, int relocationTotal, Bookings bookings, Instant asOf) {}
 
     public Stats stats(LocalDate start, LocalDate end) {
         // 经营看板只统计已经发生的数据，用户选到未来日期时把查询范围裁剪到今天。
@@ -59,11 +68,25 @@ public class StatisticsService {
 
     /**
      * 分店台账。storeId 非空时只返回该门店（门店管理员视角），为空时返回全部门店（总部视角）。
-     * 三个指标都按「门店 × 日期区间」聚合，合计行等于各分店相加，便于用台账人工复核。
+     * 下单和收款按所选区间汇总，在租为当前快照，合计行等于各分店相加，便于用台账人工复核。
      */
     public StoreBoard storeBoard(LocalDate start, LocalDate end, Long storeId) {
         LocalDate endExclusive = end.plusDays(1);
         record Settled(long storeId, BigDecimal total, int count, int relocation){}
+
+        Map<Long, Bookings> orders = new TreeMap<>();
+        db.sql("""
+                SELECT pickup_store_id AS sid, COUNT(*) AS total,
+                       SUM(status = 'PENDING') AS waiting, SUM(status = 'APPROVED') AS approved,
+                       SUM(status = 'REJECTED') AS rejected, SUM(status = 'CANCELLED') AS cancelled
+                  FROM rental_order
+                 WHERE created_at >= :from AND created_at < :to AND (:store IS NULL OR pickup_store_id = :store)
+                 GROUP BY pickup_store_id
+                """).param("from", utcBoundary(start)).param("to", utcBoundary(endExclusive))
+                .param("store", storeId)
+                .query((rs, n) -> Map.entry(rs.getLong("sid"), new Bookings(rs.getInt("total"),
+                        rs.getInt("waiting"), rs.getInt("approved"), rs.getInt("rejected"), rs.getInt("cancelled"))))
+                .list().forEach(entry -> orders.put(entry.getKey(), entry.getValue()));
 
         Map<Long, Settled> settled = new TreeMap<>();
         db.sql("""
@@ -91,25 +114,27 @@ public class StatisticsService {
         List<StoreStat> branches = new ArrayList<>();
         BigDecimal revenueTotal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
         int settledTotal = 0, rentingTotal = 0, relocationTotal = 0;
+        Bookings bookings = Bookings.EMPTY;
         for (StoreStat stat : db.sql("""
                 SELECT id, name, city FROM store WHERE (:store IS NULL OR id = :store) ORDER BY id
                 """).param("store", storeId)
                 .query((rs, n) -> new StoreStat(rs.getLong("id"), rs.getString("name"), rs.getString("city"),
-                        "0.00", 0, 0, 0)).list()) {
+                        "0.00", 0, 0, 0, orders.getOrDefault(rs.getLong("id"), Bookings.EMPTY))).list()) {
             Settled money = settled.get(stat.storeId());
             BigDecimal revenue = money == null ? BigDecimal.ZERO : money.total();
             int settledCount = money == null ? 0 : money.count();
             int relocationCount = money == null ? 0 : money.relocation();
             int rentingCount = renting.getOrDefault(stat.storeId(), 0);
             branches.add(new StoreStat(stat.storeId(), stat.storeName(), stat.city(),
-                    revenue.setScale(2, RoundingMode.HALF_UP).toPlainString(), settledCount, rentingCount, relocationCount));
+                    revenue.setScale(2, RoundingMode.HALF_UP).toPlainString(), settledCount, rentingCount, relocationCount, stat.bookings()));
+            bookings = bookings.plus(stat.bookings());
             revenueTotal = revenueTotal.add(revenue);
             settledTotal += settledCount;
             rentingTotal += rentingCount;
             relocationTotal += relocationCount;
         }
         return new StoreBoard(branches, revenueTotal.setScale(2, RoundingMode.HALF_UP).toPlainString(),
-                settledTotal, rentingTotal, relocationTotal, clock.instant());
+                settledTotal, rentingTotal, relocationTotal, bookings, clock.instant());
     }
 
     private List<Day> revenueByDay(LocalDate start, LocalDate endExclusive) {

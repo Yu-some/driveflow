@@ -235,8 +235,8 @@ async function toggleStatus() {
             </tbody>
           </table>
         </div>
-        <div class="split pager">
-          <span class="sub">共 {{ data.total }} 个账号，当前第 {{ page }} 页</span>
+        <div class="split account-pages">
+          <span class="sub">共 {{ data.total }} 个账号，第 {{ page }} / {{ Math.ceil(data.total / 10) }} 页</span>
           <div class="row">
             <button class="soft" :disabled="loading || page === 1" @click="load(page - 1)">上一页</button>
             <button class="soft" :disabled="loading || page * 10 >= data.total" @click="load(page + 1)">下一页</button>
@@ -303,7 +303,9 @@ async function toggleStatus() {
 .pill.neutral { color:#5b6b82; background:#eef3fa; }
 .actions { white-space:nowrap; }
 .actions button { padding:7px 12px; }
-.pager { margin-top:16px; }
+.account-pages { margin-top:12px; padding-top:12px; border-top:1px solid var(--line); flex-wrap:wrap; gap:10px; }
+.account-pages .row { margin-left:auto; }
+.account-pages button:disabled { opacity:.5; cursor:default; }
 .success-note { background:#e5f8ef; color:#0b6942; margin-bottom:12px; }
 .warning { background:#fff4e5; color:#9a4a0a; margin-bottom:12px; }
 .manage-dialog { width:min(560px,94%); max-height:90dvh; overflow:auto; box-shadow:0 18px 50px #102b4d40; }
