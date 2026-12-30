@@ -94,7 +94,7 @@ public final class OrderData {
                         OrderStatus status, String total, Quote quote, String overdueAmount,
                         String paidAmount, Settlement settlement, List<Receipt> receipts, String reason,
                         long pickupStoreId, long returnStoreId, String relocationFee, Appointment appointment,
-                        String couponCode)
+                        String couponCode, boolean selfReturnPending, boolean vehicleInRepair)
             implements IdempotencyService.Resource {
         public String resourceId() { return id; }
     }

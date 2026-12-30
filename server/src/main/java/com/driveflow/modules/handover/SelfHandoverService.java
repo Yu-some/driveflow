@@ -42,7 +42,11 @@ import static org.springframework.http.HttpStatus.*;
 public class SelfHandoverService {
     private static final ZoneId ZONE = Availability.ZONE;
 
-    public record Input(Integer mileageKm, String energyLevel, String condition, String parkingSpot, List<String> photoIds, Boolean simulateFailure) {
+    public record Input(Integer mileageKm, String energyLevel, String condition, String parkingSpot, List<String> photoIds, Boolean simulateFailure,
+                        Long vehicleId, Integer orderVersion) {
+        public Input(Integer mileageKm, String energyLevel, String condition, String parkingSpot, List<String> photoIds, Boolean failure) {
+            this(mileageKm, energyLevel, condition, parkingSpot, photoIds, failure, null, null);
+        }
         public Input(Integer mileageKm, String energyLevel, String condition, String parkingSpot, List<String> photoIds) {
             this(mileageKm, energyLevel, condition, parkingSpot, photoIds, null);
         }
@@ -142,6 +146,11 @@ public class SelfHandoverService {
                 throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
             requireFlag(row.returnStoreId(), "self_return", "SELF_RETURN_UNSUPPORTED");
             validate(input);
+            if ((input.vehicleId() != null && input.vehicleId() != row.vehicleId())
+                    || (input.orderVersion() != null && input.orderVersion() != row.orderVersion())
+                    || (input.vehicleId() == null && db.sql("SELECT id FROM handover WHERE order_id=? AND kind='SWAP' LIMIT 1")
+                        .param(orderId).query(Long.class).optional().isPresent()))
+                throw new ResponseStatusException(CONFLICT, "ORDER_VERSION_CHANGED");
             orders.requireReturnMileage(orderId, input.mileageKm());
             if (Boolean.TRUE.equals(input.simulateFailure()))
                 throw new ResponseStatusException(CONFLICT, "LOCK_FAILED");
@@ -184,7 +193,8 @@ public class SelfHandoverService {
                     if (db.sql("SELECT 1 FROM handover WHERE order_id=? AND kind='IN' LIMIT 1").param(orderId)
                             .query(Long.class).optional().isPresent())
                         throw new ResponseStatusException(CONFLICT, "DUPLICATE_HANDOVER");
-                    Instant occurredAt = sub.submittedAt();
+                    orders.validReturnTime(row);
+            Instant occurredAt = sub.submittedAt();
                     long handoverId = insertHandoverFromSub(row, submissionId, Long.parseLong(actor.id()), sub);
                     BigDecimal overdue = overdueFee(row, occurredAt);
                     boolean maintenance = Boolean.TRUE.equals(input.maintenance());
@@ -206,6 +216,7 @@ public class SelfHandoverService {
                     db.sql("UPDATE vehicle SET current_store_id=? WHERE id=?").params(row.returnStoreId(), row.vehicleId()).update();
                     if (maintenance) {
                         db.sql("UPDATE vehicle SET status='MAINTENANCE' WHERE id=?").param(row.vehicleId()).update();
+                        orders.notifyMaintenance(row, actor);
                         db.sql("""
                                 UPDATE vehicle_status_history SET valid_to=GREATEST(NOW(3),valid_from + INTERVAL 1000 MICROSECOND)
                                 WHERE vehicle_id=? AND valid_to IS NULL
@@ -317,11 +328,11 @@ public class SelfHandoverService {
                                   List<Long> photos, Long handoverId, Long reviewerId) {
         db.sql("""
                 INSERT INTO self_handover(order_id,user_id,store_id,kind,status,submitted_at,mileage_km,energy_level,
-                  condition_note,parking_spot,photo_ids,reviewer_id,reviewed_at,handover_id)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                  condition_note,parking_spot,photo_ids,reviewer_id,reviewed_at,handover_id,submitted_vehicle,submitted_version)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """).params(row.id(), userId, storeId, kind, status, Timestamp.from(at), input.mileageKm(),
                 energy(input.energyLevel()), input.condition().strip(), input.parkingSpot() == null ? null : input.parkingSpot().strip(),
-                encode(photos), reviewerId, reviewerId == null ? null : Timestamp.from(at), handoverId).update();
+                encode(photos), reviewerId, reviewerId == null ? null : Timestamp.from(at), handoverId, row.vehicleId(), row.orderVersion()).update();
         return db.sql("SELECT LAST_INSERT_ID()").query(Long.class).single();
     }
 

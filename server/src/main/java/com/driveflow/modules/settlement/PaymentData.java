@@ -13,7 +13,7 @@ public final class PaymentData {
                         Long sourceEntryId, String billNo, String failureReason,
                         String createdAt, String succeededAt) {}
 
-    /** 押金明细：VEHICLE 车辆押金、TRAFFIC 违章押金；状态 FROZEN/WAIVED/RELEASED。 */
+    /** 押金明细：VEHICLE 车辆押金、TRAFFIC 违章押金；状态 FROZEN/WAIVED/RELEASED/PARTIALLY_DEDUCTED/DEDUCTED/RELEASE_FAILED。 */
     public record Deposit(String type, String amount, String status) {}
 
     /** 收银台视图：最终应付、净已付、待补或待退、押金状态与金额、押金明细与全部流水。 */

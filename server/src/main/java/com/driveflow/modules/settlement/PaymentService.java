@@ -81,14 +81,15 @@ public class PaymentService {
                 if (row.status() != OrderStatus.APPROVED)
                     throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
                 // 同一动作重放直接回原有账目；已用其他途径付过款才判为重复付款。
-                if (succeeded(key(id, "INITIAL"))) return aggregate(row);
+                if (db.sql("SELECT id FROM payment_entry WHERE order_id=? AND kind='PAY' AND status='SUCCESS' LIMIT 1")
+                        .param(id).query(Long.class).optional().isPresent()) return aggregate(row);
                 if (input.orderVersion() != null && input.orderVersion() != row.orderVersion()) {
                     throw new ResponseStatusException(CONFLICT, "ORDER_VERSION_CHANGED");
                 }
                 if (netPaid(id).compareTo(BigDecimal.ZERO) > 0)
                     throw new ResponseStatusException(CONFLICT, "ALREADY_PAID");
                 BigDecimal amount = initialAmount(row);
-                record(id, key(id, "INITIAL"), "PAY", amount, fail, null, null, null,
+                record(id, key(id, "INITIAL:" + row.orderVersion() + ":" + amount), "PAY", amount, fail, null, null, null,
                         fail ? "模拟支付失败" : null, operator);
                 if (!fail) {
                     freezeDeposit(row, operator);
@@ -128,7 +129,8 @@ public class PaymentService {
     /** 只重试已有的退款或解冻流水，成功后不新增记录。 */
     @Transactional
     public Ledger retry(UserView actor, long id, long entryId) {
-        Row row = orders.requireVisible(id, actor, true);
+        orders.requireVisible(id, actor, true);
+        Row row = orders.lockForPayment(id, actor);
         var entry = db.sql("SELECT kind,amount FROM payment_entry WHERE id=? AND order_id=?")
                 .params(entryId, id).query((rs, n) -> new Object[]{rs.getString("kind"), rs.getBigDecimal("amount")})
                 .optional()
@@ -353,7 +355,15 @@ public class PaymentService {
                     SELECT 1 FROM payment_entry WHERE order_id=? AND deposit_type=? AND kind='RELEASE' AND status='SUCCESS' LIMIT 1
                     """).params(orderId, type).query(Long.class).optional().isPresent()
                     ? "RELEASED" : "WAIVE".equals(line.get()[0]) ? "WAIVED" : "FROZEN";
-            result.add(new Deposit(type, money((BigDecimal) line.get()[1]), status));
+            BigDecimal remaining = (BigDecimal) line.get()[1];
+            if ("FROZEN".equals(status)) {
+                if (remaining.signum() == 0) status = "DEDUCTED";
+                else if (db.sql("SELECT id FROM payment_entry WHERE order_id=? AND deposit_type=? AND kind='RELEASE' AND status='FAILED' LIMIT 1")
+                        .params(orderId, type).query(Long.class).optional().isPresent()) status = "RELEASE_FAILED";
+                else if (db.sql("SELECT id FROM payment_entry WHERE order_id=? AND deposit_type=? AND kind='DEDUCT' AND status='SUCCESS' LIMIT 1")
+                        .params(orderId, type).query(Long.class).optional().isPresent()) status = "PARTIALLY_DEDUCTED";
+            }
+            result.add(new Deposit(type, money(remaining), status));
         }
         return result;
     }
@@ -361,14 +371,17 @@ public class PaymentService {
     private String depositStatus(long orderId) {
         var list = deposits(orderId);
         if (list.isEmpty()) return "NONE";
+        if (list.stream().anyMatch(d -> "RELEASE_FAILED".equals(d.status()))) return "RELEASE_FAILED";
+        if (list.stream().anyMatch(d -> "PARTIALLY_DEDUCTED".equals(d.status()))) return "PARTIALLY_DEDUCTED";
         if (list.stream().anyMatch(d -> "FROZEN".equals(d.status()))) return "FROZEN";
         if (list.stream().anyMatch(d -> "RELEASED".equals(d.status()))) return "RELEASED";
+        if (list.stream().anyMatch(d -> "DEDUCTED".equals(d.status()))) return "DEDUCTED";
         return "WAIVED";
     }
 
     /** 仍处于冻结状态的押金合计；免押与已解冻不计。 */
     private BigDecimal frozenDeposit(long orderId) {
-        return deposits(orderId).stream().filter(d -> "FROZEN".equals(d.status()))
+        return deposits(orderId).stream().filter(d -> List.of("FROZEN", "PARTIALLY_DEDUCTED", "RELEASE_FAILED").contains(d.status()))
                 .map(d -> new BigDecimal(d.amount())).reduce(BigDecimal.ZERO, BigDecimal::add)
                 .setScale(2, RoundingMode.HALF_UP);
     }

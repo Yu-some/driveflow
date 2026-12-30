@@ -34,6 +34,9 @@ const actions: Record<string,string> = { RETURN_APPLY:'提交还车预约', RETU
   CHANGE_SUBMIT:'提交改单申请', CHANGE:'改单生效', CHANGE_REJECT:'改单被拒绝',
   EXTEND_SUBMIT:'提交续租申请', EXTEND:'续租生效', EXTEND_REJECT:'续租被拒绝',
   SWAP_PROPOSE:'门店提出换车', SWAP:'换车确认生效', SWAP_REJECT:'用户拒绝换车', SWAP_WITHDRAW:'门店撤回换车',
+  VEHICLE_REPAIR:'车辆送修，等待门店处理', FUNDS_PENDING:'退款或解押待重试',
+  CASE_OPEN:'登记租后事项', CASE_CONFIRM:'用户确认赔偿', CASE_DISPUTE:'用户提出申诉',
+  CASE_WAIVED:'豁免赔偿', CASE_DEDUCTED:'已从押金抵扣', CASE_DUE:'赔偿待补款', CASE_PAY:'赔偿补款完成',
   SELF_CHECKOUT:'自助取车', SELF_RETURN_SUBMIT:'提交自助还车',
   SELF_RETURN_APPROVE:'自助还车复核通过', SELF_RETURN_REJECT:'自助还车退回补件',
   PAYMENT_SUCCESS:'付款成功', REFUND_SUCCESS:'退款 / 押金处理', DEPOSIT_RELEASED:'押金解冻',
@@ -247,6 +250,8 @@ async function submit() {
         <DriveIcon name="clipboard" />
         <div>
           <h3>订单号 <span>{{ order.orderNo }}</span></h3>
+          <p v-if="order.vehicleInRepair" role="alert">车辆送修中，请联系门店安排免费换车、改期或取消退款。</p>
+          <p v-if="order.selfReturnPending" role="status">自助还车待复核。确认前暂停续租、改约和换车。</p>
           <p v-if="events[0]">下单时间　{{ dateTime(events[0].createdAt) }}</p>
         </div>
         <strong class="status" :class="order.status">
@@ -283,9 +288,9 @@ async function submit() {
             <dt>{{ label }}</dt><dd>{{ name(i ? order.returnStoreId : order.pickupStoreId) }} <DriveIcon name="pin" /></dd>
           </div>
         </dl>
-        <ReturnBooking v-if="order.status === 'RENTING'" :key="order.id" :order="order" :admin="admin" @updated="emit('updated')" />
+        <ReturnBooking v-if="order.status === 'RENTING' && !order.selfReturnPending" :key="order.id" :order="order" :admin="admin" @updated="emit('updated')" />
         <div ref="changeSection" tabindex="-1">
-          <OrderChangePanel :order="order" :admin="admin" :branch="branch" @changed="refreshKey++" />
+          <OrderChangePanel v-if="!order.selfReturnPending" :order="order" :admin="admin" :branch="branch" @changed="refreshKey++" />
         </div>
       </section>
 
@@ -360,7 +365,7 @@ async function submit() {
       </section>
 
       <OrderBillPanel :order="order" />
-      <PaymentDesk :id="props.id" :admin="admin" :status="order.status" :order-version="order.orderVersion" @updated="emit('updated')" />
+      <PaymentDesk :key="refreshKey" :id="props.id" :admin="admin" :status="order.status" :order-version="order.orderVersion" @updated="emit('updated')" />
       <OrderReviewPanel v-if="!admin && order.status === 'SETTLED' && session.user?.role === 'USER'" :order-id="order.id" />
       <OrderAfterSalesPanel :order="order" :admin="admin" :branch="branch" @changed="refreshKey++" />
 

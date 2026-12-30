@@ -66,7 +66,7 @@ public class HandoverService {
         return retries.execute(actorId, route, key, input, Order.class, () -> {
             Row row = orders.lockForHandover(id, actor);
             row.status().requireNext(OrderStatus.RENTING);
-            long handoverId = insert(row, "OUT", actor, input);
+            long handoverId = insert(row, "OUT", actor, input, clock.instant());
             orders.fulfill(id, actor, OrderStatus.RENTING, null, evidence(row, handoverId, input.mileageKm()));
             return orders.detail(id, actor, true);
         });
@@ -80,20 +80,22 @@ public class HandoverService {
             Row row = orders.lockForHandover(id, actor);
             row.status().requireNext(OrderStatus.RETURNED);
             orders.requireReturnMileage(id, input.mileageKm());
+            var submission = orders.validReturnTime(row);
+            Instant cutoff = submission.orElseGet(clock::instant);
             BigDecimal overdueFee;
             if (row.startAt() != null) {
                 // T16 时分订单：按服务端收到的有效归还时刻计算，先扣一次宽限，再按每开始一小时补收，
                 // 每开始 24 小时最多收一份成交基础日租。整备与门店复核等待不计入租时。
                 OverdueRule rule = db.sql("SELECT overdue_hour_rate, grace_minutes FROM pricing_version WHERE id=?")
                         .param(row.pricingId()).query(OverdueRule.class).single();
-                overdueFee = timedOverdueFee(row.endAt(), clock.instant(), dailyPrice(row.quoteSnapshot()),
+                overdueFee = timedOverdueFee(row.endAt(), cutoff, dailyPrice(row.quoteSnapshot()),
                         rule.overdueHourRate(), rule.graceMinutes());
             } else {
-                LocalDate today = availability.today();
+                LocalDate today = submission.map(at -> at.atZone(Availability.ZONE).toLocalDate()).orElseGet(availability::today);
                 long overdueDays = overdueDays(row.endDate(), today);
                 overdueFee = overdueFee(dailyPrice(row.quoteSnapshot()), overdueDays);
             }
-            long handoverId = insert(row, "IN", actor, input);
+            long handoverId = insert(row, "IN", actor, input, cutoff);
             returns.expire(id);
             orders.fulfill(id, actor, OrderStatus.RETURNED, overdueFee, evidence(row, handoverId, input.mileageKm()));
             db.sql("""
@@ -114,6 +116,7 @@ public class HandoverService {
             db.sql("UPDATE vehicle SET current_store_id=? WHERE id=?").params(row.returnStoreId(), row.vehicleId()).update();
             if (input.maintenance()) {
                 db.sql("UPDATE vehicle SET status='MAINTENANCE' WHERE id=?").param(row.vehicleId()).update();
+                orders.notifyMaintenance(row, actor);
                 db.sql("""
                         UPDATE vehicle_status_history SET valid_to=GREATEST(NOW(3),valid_from + INTERVAL 1000 MICROSECOND)
                         WHERE vehicle_id=? AND valid_to IS NULL
@@ -141,7 +144,7 @@ public class HandoverService {
      * T16 超时补收：宽限内为 0；超过宽限后按每开始一小时收超时费率，
      * 并从约定归还时刻起每开始 24 小时以一份成交基础日租封顶。
      */
-    static BigDecimal timedOverdueFee(Instant agreedEnd, Instant actualReturn, BigDecimal dailyPrice,
+    public static BigDecimal timedOverdueFee(Instant agreedEnd, Instant actualReturn, BigDecimal dailyPrice,
                                       BigDecimal overdueHourRate, int graceMinutes) {
         long lateSeconds = Duration.between(agreedEnd, actualReturn).getSeconds();
         if (lateSeconds <= 0) return BigDecimal.ZERO.setScale(2);
@@ -154,11 +157,11 @@ public class HandoverService {
         return fee.compareTo(cap) > 0 ? cap : fee;
     }
 
-    private long insert(Row row, String kind, UserView actor, HandoverInput input) {
+    private long insert(Row row, String kind, UserView actor, HandoverInput input, Instant occurred) {
         db.sql("""
                 INSERT INTO handover(order_id,kind,operator_id,occurred_at,mileage_km,condition_note,model_snapshot,store_id,energy_level,accepted_at)
                 VALUES (?,?,?,?,?,?,?,?,?,?)
-                """).params(row.id(), kind, Long.parseLong(actor.id()), Timestamp.from(clock.instant()),
+                """).params(row.id(), kind, Long.parseLong(actor.id()), Timestamp.from(occurred),
                 input.mileageKm(), input.condition().strip(), row.model(),
                 "OUT".equals(kind) ? row.pickupStoreId() : row.returnStoreId(),
                 energy(input.energyLevel()), Timestamp.from(clock.instant())).update();

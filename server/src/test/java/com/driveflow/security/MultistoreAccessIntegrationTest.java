@@ -54,6 +54,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 })
 @AutoConfigureMockMvc
 class MultistoreAccessIntegrationTest {
+    @org.springframework.beans.factory.annotation.Autowired com.driveflow.modules.settlement.PaymentService cashier;
     static final byte[] TINY_PNG = Base64.getDecoder().decode(
             "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAANUlEQVR4nGPkyP7FgAoed7IyMDAwYRVFl4CLokggiyIk0EShEpiiDAwMjK+//McUxeIqOAAA6EsNAFH60G4AAAAASUVORK5CYII=");
     static final long PICKUP_STORE = 1L, RETURN_STORE = 2L, UNRELATED_STORE = 3L;
@@ -381,6 +382,7 @@ class MultistoreAccessIntegrationTest {
         assertEquals(404, getWith("/api/v1/files/" + photoId, unrelatedToken).getResponse().getStatus());
         String checkoutBody = "{\"mileageKm\":12000,\"condition\":\"取车车况良好\",\"photoIds\":[\""
                 + photoId + "\"]}";
+        cashier.pay(driver, id, new com.driveflow.modules.settlement.PaymentData.Pay("INITIAL", false));
         assertEquals(403, postJson(order + "/checkout", receiverToken, checkoutBody, true).getResponse().getStatus());
         assertEquals(403, postJson(order + "/checkout", unrelatedToken, checkoutBody, true).getResponse().getStatus());
         MvcResult checkedOut = postJson(order + "/checkout", pickupToken, checkoutBody, true);
@@ -452,6 +454,7 @@ class MultistoreAccessIntegrationTest {
 
         String checkout = "{\"mileageKm\":12000,\"condition\":\"总部代录\",\"photoIds\":[\""
                 + wrongStoreUpload + "\"]}";
+        cashier.pay(driver, id, new com.driveflow.modules.settlement.PaymentData.Pay("INITIAL", false));
         MvcResult result = postJson("/api/v1/admin/orders/" + id + "/checkout", hqToken, checkout, true);
         assertEquals(200, result.getResponse().getStatus());
         assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM handover_photo WHERE file_id=?",
@@ -504,6 +507,7 @@ class MultistoreAccessIntegrationTest {
         String unrelatedToken = token(unrelated), driverToken = token(driver), otherToken = token(other);
         assertEquals(200, postJson("/api/v1/admin/orders/" + id + "/decision", pickupToken,
                 "{\"decision\":\"APPROVE\"}", true).getResponse().getStatus());
+        cashier.pay(driver, id, new com.driveflow.modules.settlement.PaymentData.Pay("INITIAL", false));
         assertEquals(200, postJson("/api/v1/admin/orders/" + id + "/checkout", pickupToken,
                 "{\"mileageKm\":12000,\"condition\":\"正常\",\"photoIds\":[]}", true).getResponse().getStatus());
 
@@ -594,6 +598,7 @@ class MultistoreAccessIntegrationTest {
         String driverToken = token(driver), otherToken = token(other);
         assertEquals(200, postJson("/api/v1/admin/orders/" + id + "/decision", pickupToken,
                 "{\"decision\":\"APPROVE\"}", true).getResponse().getStatus());
+        cashier.pay(driver, id, new com.driveflow.modules.settlement.PaymentData.Pay("INITIAL", false));
         assertEquals(200, postJson("/api/v1/admin/orders/" + id + "/checkout", pickupToken,
                 "{\"mileageKm\":12000,\"condition\":\"正常\",\"photoIds\":[]}", true).getResponse().getStatus());
         assertEquals(409, postJson("/api/v1/orders/" + id + "/review", driverToken,
@@ -777,6 +782,7 @@ class MultistoreAccessIntegrationTest {
         String driverToken = token(driver), otherToken = token(other);
         assertEquals(200, postJson("/api/v1/admin/orders/" + id + "/decision", pickupToken,
                 "{\"decision\":\"APPROVE\"}", true).getResponse().getStatus());
+        cashier.pay(driver, id, new com.driveflow.modules.settlement.PaymentData.Pay("INITIAL", false));
         assertEquals(200, postJson("/api/v1/admin/orders/" + id + "/checkout", pickupToken,
                 "{\"mileageKm\":12000,\"condition\":\"正常\",\"photoIds\":[]}", true).getResponse().getStatus());
         long photo = uploadUserServicePhoto(driverToken);
