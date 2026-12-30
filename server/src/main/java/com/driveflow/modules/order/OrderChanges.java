@@ -480,7 +480,7 @@ public class OrderChanges {
         Quote old = withCurrentReturn(row, readQuote(row));
         var vehicle = pricing.lockVehicle(row.vehicleId());
         Priced priced = pricing.routeRenewal(vehicle, row.pricingId(), old.protectionPlanId(),
-                OffsetDateTime.ofInstant(row.endAt(), ZONE), t.endAt());
+                OffsetDateTime.ofInstant(row.endAt(), ZONE), t.endAt(), new BigDecimal(old.dailyPrice()));
         Quote seg = priced.quote();
         Quote merged = merge(old, seg);
         BigDecimal delta = new BigDecimal(seg.total()).setScale(2, RoundingMode.HALF_UP);

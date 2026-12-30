@@ -244,13 +244,17 @@ public class OrderDocuments {
 
     @PostMapping("/orders/{id}/invoices")
     @ResponseStatus(CREATED)
+    @Transactional
     public ApiResponse<InvoiceView> applyInvoice(@AuthenticationPrincipal UserView actor, @PathVariable long id,
                                                  @RequestBody InvoiceInput input) {
         if (!"USER".equals(actor.role())) throw new ResponseStatusException(FORBIDDEN, "FORBIDDEN");
-        Row row = orders.requireVisible(id, actor, false);
+        Row row = orders.lockForSelfService(id, actor);
         if (row.status() != OrderStatus.SETTLED) throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
         if (input == null || input.title() == null || input.title().trim().isEmpty() || input.title().trim().length() > 80)
             throw new ResponseStatusException(BAD_REQUEST, "INVALID_REASON");
+        if (db.sql("SELECT 1 FROM invoice_request WHERE order_id=? AND status IN ('PENDING','ISSUED') LIMIT 1")
+                .param(id).query(Long.class).optional().isPresent())
+            throw new ResponseStatusException(CONFLICT, "INVOICE_ALREADY_REQUESTED");
         BigDecimal amount = db.sql("SELECT paid_amount FROM settlement WHERE order_id=?").param(id)
                 .query(BigDecimal.class).optional().orElseThrow(() -> new ResponseStatusException(CONFLICT, "INVALID_STATE"));
         db.sql("""
@@ -269,10 +273,10 @@ public class OrderDocuments {
     }
 
     @PostMapping("/admin/orders/{id}/invoices/{invoiceId}/decision")
+    @Transactional
     public ApiResponse<InvoiceView> decideInvoice(@AuthenticationPrincipal UserView actor, @PathVariable long id,
                                                   @PathVariable long invoiceId, @RequestBody Decision input) {
-        requireAdmin(actor);
-        Row row = orders.requireVisible(id, actor, true);
+        Row row = orders.lockForHandover(id, actor);
         actor.requireStore(row.returnStoreId());
         String decision = input == null || input.decision() == null ? "" : input.decision().trim().toUpperCase();
         if (!decision.equals("ISSUE") && !decision.equals("REJECT"))

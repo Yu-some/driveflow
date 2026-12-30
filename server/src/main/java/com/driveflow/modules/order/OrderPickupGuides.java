@@ -52,7 +52,9 @@ public class OrderPickupGuides {
 
     /** 本人仅待取车且已满足首付/押金条件时可见；取车后取车资格失效，不再返回具体车位。 */
     private boolean ownerCanView(Row row) {
-        return row.status() == OrderStatus.APPROVED && payments.paidAndDeposited(row.id());
+        return row.status() == OrderStatus.APPROVED
+                && (payments.paidAndDeposited(row.id())
+                || (row.startAt() == null && orders.legacyCashier(row.id())));
     }
 
     @GetMapping("/orders/{id}/pickup-instructions")

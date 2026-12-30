@@ -250,6 +250,15 @@ public class FileStorageService {
                             """).params(id, Long.parseLong(actor.id()), actor.storeId(), actor.storeId())
                             .query(Long.class).single();
                 }
+                if (owned == 0 && "HANDOVER".equals(stored.scope()) && actor.storeId() != null) {
+                    // 自助还车待复核时照片尚未写入 handover_photo，只挂在 self_handover.photo_ids；
+                    // 约定还车店需要据此核对里程、车位和前后车况照片。
+                    owned = db.sql("""
+                            SELECT COUNT(*) FROM self_handover s
+                             WHERE s.store_id=? AND s.kind='RETURN'
+                               AND JSON_CONTAINS(s.photo_ids, CAST(? AS JSON))
+                            """).params(actor.storeId(), String.valueOf(id)).query(Long.class).single();
+                }
                 boolean linkedSwap = false;
                 if (owned == 0 && "HANDOVER".equals(stored.scope())) {
                     var swapOwners = db.sql("""

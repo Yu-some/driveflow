@@ -607,9 +607,11 @@ class TimedSettlementIntegrationTest {
         // 普通用户无权调用结算/重试接口。
         http.perform(post("/api/v1/admin/orders/" + id + "/settle").with(driverAuth)
                         .header("Idempotency-Key", UUID.randomUUID().toString())).andExpect(status().isForbidden());
-        http.perform(post("/api/v1/admin/orders/" + id + "/ledger/" + refundId + "/retry").with(driverAuth))
+        http.perform(post("/api/v1/admin/orders/" + id + "/ledger/" + refundId + "/retry").with(driverAuth)
+                        .header("Idempotency-Key", UUID.randomUUID().toString()))
                 .andExpect(status().isForbidden());
-        http.perform(post("/api/v1/admin/orders/" + id + "/ledger/" + refundId + "/retry").with(adminAuth))
+        http.perform(post("/api/v1/admin/orders/" + id + "/ledger/" + refundId + "/retry").with(adminAuth)
+                        .header("Idempotency-Key", UUID.randomUUID().toString()))
                 .andExpect(status().isOk());
         http.perform(get("/api/v1/orders/" + id + "/ledger").with(driverAuth)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.billNo").value(billNo))

@@ -4,9 +4,12 @@ import { request } from '../api/client'
 import { orderError, type Order } from '../api/order'
 import { loadAuthorizedPreview } from '../api/file'
 import { useStores } from '../api/stores'
+import { useSession } from '../stores/session'
 
 interface SelfSub { id: number, orderId: number, kind: string, status: string, submittedAt: string, mileageKm: number, energyLevel?: string, conditionNote: string, parkingSpot?: string, photoIds: string[], rejectReason?: string, handoverId?: number }
 const { stores, name, reload } = useStores()
+const session = useSession()
+const canConfigure = !!session.user && session.user.role === 'ADMIN' && !session.user.storeId
 const pending = ref<SelfSub[]>([])
 const previews = ref<Record<string, string>>({})
 const reasons = ref<Record<number, string>>({})
@@ -89,18 +92,20 @@ onMounted(load)
       </div>
     </article>
 
-    <h3 style="margin-top:20px">门店自助能力</h3>
-    <table>
-      <thead><tr><th>门店</th><th>自助取车</th><th>自助还车</th></tr></thead>
-      <tbody>
-        <tr v-for="s in stores" :key="s.id">
-          <td>{{ name(s.id) }}</td>
-          <td><input type="checkbox" :checked="s.selfPickup" @change="toggle(s.id, 'selfCheckout', ($event.target as HTMLInputElement).checked)"></td>
-          <td><input type="checkbox" :checked="s.selfReturn" @change="toggle(s.id, 'selfReturn', ($event.target as HTMLInputElement).checked)"></td>
-        </tr>
-      </tbody>
-    </table>
-    <p class="sub">自助能力默认关闭；仅总部可配置，开启后用户的订单详情会出现自助入口。</p>
+    <template v-if="canConfigure">
+      <h3 style="margin-top:20px">门店自助能力</h3>
+      <table>
+        <thead><tr><th>门店</th><th>自助取车</th><th>自助还车</th></tr></thead>
+        <tbody>
+          <tr v-for="s in stores" :key="s.id">
+            <td>{{ name(s.id) }}</td>
+            <td><input type="checkbox" :checked="s.selfPickup" @change="toggle(s.id, 'selfCheckout', ($event.target as HTMLInputElement).checked)"></td>
+            <td><input type="checkbox" :checked="s.selfReturn" @change="toggle(s.id, 'selfReturn', ($event.target as HTMLInputElement).checked)"></td>
+          </tr>
+        </tbody>
+      </table>
+      <p class="sub">自助能力默认关闭；仅总部可配置，开启后用户的订单详情会出现自助入口。</p>
+    </template>
   </section>
 </template>
 

@@ -217,6 +217,13 @@ public class BookingPricing {
     @Transactional(propagation = Propagation.MANDATORY)
     public Priced routeRenewal(Vehicle vehicle, long pricingId, Long planVersionId,
                                OffsetDateTime from, OffsetDateTime to) {
+        return routeRenewal(vehicle, pricingId, planVersionId, from, to, vehicle.dailyPrice());
+    }
+
+    /** 续租新增时段沿用成交报价的日租原价，不随车辆后来调价或故障换车现价变化。 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Priced routeRenewal(Vehicle vehicle, long pricingId, Long planVersionId,
+                               OffsetDateTime from, OffsetDateTime to, BigDecimal contractedDailyPrice) {
         OffsetDateTime start = slot(from);
         OffsetDateTime end = slot(to);
         checkDuration(start, end);
@@ -226,7 +233,9 @@ public class BookingPricing {
                 """).param(pricingId).query(Version.class).optional()
                 .orElseThrow(() -> new ResponseStatusException(CONFLICT, "PRICING_UNAVAILABLE"));
         Plan plan = planVersionId == null ? null : planVersion(planVersionId);
-        Quote increment = calculateSegment(vehicle, start, end, rate(version), plan, 0, 0,
+        Vehicle pricedVehicle = new Vehicle(vehicle.id(), vehicle.plateNo(), vehicle.brand(), vehicle.model(),
+                contractedDailyPrice == null ? vehicle.dailyPrice() : contractedDailyPrice, vehicle.status());
+        Quote increment = calculateSegment(pricedVehicle, start, end, rate(version), plan, 0, 0,
                 BigDecimal.ZERO.setScale(2), false, "EXTEND");
         return new Priced(version.id(), increment);
     }

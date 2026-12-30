@@ -148,6 +148,7 @@ export function orderError(error: unknown) {
     PICKUP_GUIDE_LOCKED: '完成付款后即可查看订单级取车指引。',
     BALANCE_UNPAID: '差额未结清，请先补款后再确认结算。',
     AFTER_RENTAL_PENDING: '租后事项尚未结清，请检查用户确认、申诉、赔偿补款或豁免进度。',
+    INVOICE_ALREADY_REQUESTED: '该结算单已有待处理或已开具的发票申请，不能重复申请。',
     BILL_CHANGED: '账单号已变化，请刷新后重新确认。',
     ORDER_VERSION_REQUIRED: '请刷新账单后确认付款。',
     SWAP_EVIDENCE_REQUIRED: '换车须分别登记两辆车的里程、车况和照片。旧提议可撤回后重新提交。',

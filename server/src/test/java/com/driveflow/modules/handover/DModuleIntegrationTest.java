@@ -276,7 +276,8 @@ class DModuleIntegrationTest {
                 .andExpect(jsonPath("$.data.netPaid").value(payments.ledger(admin, id).netPaid()));
         // 非退款、解冻流水不可重试。
         long payEntry = db.queryForObject("SELECT id FROM payment_entry WHERE order_id=? AND kind='PAY'", Long.class, id);
-        http.perform(post("/api/v1/admin/orders/" + id + "/ledger/" + payEntry + "/retry").with(headquarters))
+        http.perform(post("/api/v1/admin/orders/" + id + "/ledger/" + payEntry + "/retry").with(headquarters)
+                        .header("Idempotency-Key", UUID.randomUUID().toString()))
                 .andExpect(status().isBadRequest());
     }
 
