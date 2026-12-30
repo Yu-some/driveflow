@@ -18,6 +18,7 @@ import ApprovalFlow from './ApprovalFlow.vue'
 import OrderReviewPanel from './OrderReviewPanel.vue'
 import OrderChangePanel from './OrderChangePanel.vue'
 import PaymentDesk from './PaymentDesk.vue'
+import EarlyReturnRefundPanel from './EarlyReturnRefundPanel.vue'
 import OrderAfterSalesPanel from './OrderAfterSalesPanel.vue'
 import HandoverForm from './HandoverForm.vue'
 import OrderBillPanel from './OrderBillPanel.vue'
@@ -40,6 +41,7 @@ const actions: Record<string,string> = { RETURN_APPLY:'提交还车预约', RETU
   SELF_CHECKOUT:'自助取车', SELF_RETURN_SUBMIT:'提交自助还车',
   SELF_RETURN_APPROVE:'自助还车复核通过', SELF_RETURN_REJECT:'自助还车退回补件',
   PAYMENT_SUCCESS:'付款成功', REFUND_SUCCESS:'退款 / 押金处理', DEPOSIT_RELEASED:'押金解冻',
+  EARLY_REFUND_REQUEST:'申请提前还车退款', EARLY_RETURN_REFUND:'提前还车退款',
   REMINDER_DUE_SOON:'到期归还提醒', REMINDER_OVERDUE:'逾期归还提醒' }
 const props = defineProps<{ id: string, admin: boolean, focusChange?: boolean }>()
 const emit = defineEmits<{ updated: [], close: [] }>()
@@ -336,6 +338,9 @@ async function submit() {
             <span>{{ item.label }}<small v-if="Number(item.quantity) > 1"> × {{ item.quantity }}</small></span>
             <b :class="{ saving: item.amount.startsWith('-') }">{{ item.amount.startsWith('-') ? '− ' : '' }}{{ money(item.amount.replace(/^-/, '')) }}</b>
           </div>
+          <div v-if="Number(order.earlyReturnRefund) > 0" class="charge">
+            <span>提前还车退款<small>按实际租期重算</small></span><b class="saving">− {{ money(order.earlyReturnRefund!) }}</b>
+          </div>
           <div class="total split">费用合计<strong>{{ money(order.total) }}</strong></div>
         </template>
         <template v-else>
@@ -355,6 +360,9 @@ async function submit() {
           </details>
           <div class="charge">异地还车费<b>{{ money(order.relocationFee) }}</b></div>
           <div v-if="order.quote.relocationFee && order.quote.relocationFee !== order.relocationFee" class="charge">下单时异地费<b>{{ money(order.quote.relocationFee) }}</b></div>
+          <div v-if="Number(order.earlyReturnRefund) > 0" class="charge">
+            <span>提前还车退款<small>按实际租期重算</small></span><b class="saving">− {{ money(order.earlyReturnRefund!) }}</b>
+          </div>
           <div class="total split">费用合计<strong>{{ money(order.total) }}</strong></div>
         </template>
         <div v-if="order.overdueAmount" class="charge">逾期补收<b>{{ money(order.overdueAmount) }}</b></div>
@@ -366,6 +374,7 @@ async function submit() {
 
       <OrderBillPanel :order="order" />
       <PaymentDesk :key="refreshKey" :id="props.id" :admin="admin" :status="order.status" :order-version="order.orderVersion" @updated="emit('updated')" />
+      <EarlyReturnRefundPanel v-if="!admin && ['RENTING', 'RETURNED'].includes(order.status)" :order="order" @updated="emit('updated')" />
       <OrderReviewPanel v-if="!admin && order.status === 'SETTLED' && session.user?.role === 'USER'" :order-id="order.id" />
       <OrderAfterSalesPanel :order="order" :admin="admin" :branch="branch" @changed="refreshKey++" />
 

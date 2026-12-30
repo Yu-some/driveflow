@@ -97,7 +97,9 @@ public class HandoverService {
             }
             long handoverId = insert(row, "IN", actor, input, cutoff);
             returns.expire(id);
-            orders.fulfill(id, actor, OrderStatus.RETURNED, overdueFee, evidence(row, handoverId, input.mileageKm()));
+            Map<String, Object> returnedEvidence = new java.util.LinkedHashMap<>(evidence(row, handoverId, input.mileageKm()));
+            returnedEvidence.put("billCutoff", cutoff.toString());
+            orders.fulfill(id, actor, OrderStatus.RETURNED, overdueFee, returnedEvidence);
             db.sql("""
                     UPDATE return_appointment SET status=IF(status='APPROVED','COMPLETED','CANCELLED')
                     WHERE active_order=?

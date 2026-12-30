@@ -351,7 +351,7 @@ function help(){
   const faqs=[
     ['可以异地还车吗？','当前只提供天津中心店同店取还。选好租期后，系统会列出可用车辆。'],
     ['如何查看审核进度？','进入个人中心的“我的订单”，打开订单时间轴。通过和拒绝的通知也会出现在右上角的消息中心。'],
-    ['如何计费和取消预约？','含取车日，不含归还日。出车前可在订单中填写原因取消。提前归还按原租金结算，逾期按下单时的基础日租逐日补收。'],
+    ['如何计费和取消预约？','含取车日，不含归还日。出车前可在订单中填写原因取消。提前归还可在订单详情申请提前还车退款，按实际租期重算并退回差额。'],
     ['怎样体验门店审批？','从个人中心切换至管理端，在业务工作台办理订单。演示使用虚构数据，刷新会重置当前场景。']
   ]
   return title('帮助中心',link('我的订单','orders'))+box(faqs.map(([q,a])=>'<details class="faq"><summary>'+q+'</summary><p>'+a+'</p></details>').join(''))
@@ -411,7 +411,7 @@ function catalog(){
 function choose(i){focusId=i;go('detail')}
 function bill(q){return split('日租合计 · '+q.n+' 天',fmt(q.sum))+split('长租优惠 · '+q.pct+'%', '− '+fmt(q.sum-q.total))+'<details><summary>逐日明细 · 计价版本 V'+q.version+'</summary>'+q.days.map(d=>split(d.date+(d.isWeekend?' 周末':''),fmt(d.amount))).join('')+'</details><hr>'+split('租金合计','<span class="price">'+fmt(q.total)+'</span>')}
 function details(){let c=cars[focusId],q=quote(c),busy=taken(c.id);
-return title(c.name,link('← 返回选车','list'))+'<div class="two">'+box(car(c)+split(c.brand+'　'+c.type+'　自动挡　'+c.seats+' 座','基础日租 ¥'+c.price)+'<h3>可用日历</h3><p class="sub">选中区间为蓝色，划线日期已占用。归还日不计费。</p><div class="cal">'+Array.from({length:21},(_,i)=>{let d=datePlus(start,i);return '<span class="'+(taken(c.id,d,datePlus(d,1))?'taken':d<end?'sel':'')+'">'+d.slice(5)+'</span>'}).join('')+'</div>')+box('<h3>确认行程</h3><div class="cols">'+fields()+'</div>'+btn('更新日期与报价','reprice()','soft full')+bill(q)+'<p class="note">取还车地点均为天津中心店。提前归还按原租金结算，超期按原基础日租补收。</p>'+(busy?'<p class="danger">时段已占用，请修改日期。</p>':btn('预约这辆车','reserve()','go full')) )+'</div>'}
+return title(c.name,link('← 返回选车','list'))+'<div class="two">'+box(car(c)+split(c.brand+'　'+c.type+'　自动挡　'+c.seats+' 座','基础日租 ¥'+c.price)+'<h3>可用日历</h3><p class="sub">选中区间为蓝色，划线日期已占用。归还日不计费。</p><div class="cal">'+Array.from({length:21},(_,i)=>{let d=datePlus(start,i);return '<span class="'+(taken(c.id,d,datePlus(d,1))?'taken':d<end?'sel':'')+'">'+d.slice(5)+'</span>'}).join('')+'</div>')+box('<h3>确认行程</h3><div class="cols">'+fields()+'</div>'+btn('更新日期与报价','reprice()','soft full')+bill(q)+'<p class="note">取还车地点均为天津中心店。提前还车可在订单详情申请按实际租期重算退款；超期按原基础日租补收。</p>'+(busy?'<p class="danger">时段已占用，请修改日期。</p>':btn('预约这辆车','reserve()','go full')) )+'</div>'}
 function reprice(){if(!quote(cars[focusId],$('start').value,$('end').value))return toast('租期应为 1 至 90 天且不能早于演示日');start=$('start').value;end=$('end').value;draw()}
 function reserve(){if(!active)return toast('模拟账号已停用');if(start!==$('start').value||end!==$('end').value)return toast('日期已改变，请先更新报价');
 const c=cars[focusId],q=quote(c);popup('确认预约','<h3>'+c.name+'</h3>'+split(start+' 至 '+end,fmt(q.total))+'<p>提交后占用该时段，等待门店审核。</p>','确认提交',()=>{if(taken(c.id)||!c.live||version!==q.version)return toast('报价或库存有变化，请刷新');const o={no:orders.length+1,id:c.id,q,s:start,e:end,events:[]};orders.unshift(o);record(o,'待审核','提交预约 · '+fmt(q.total),'租车用户');view(o.no)})}
