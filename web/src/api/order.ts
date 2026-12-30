@@ -54,9 +54,9 @@ export interface Order {
   vehicleId: string
   startDate: string
   endDate: string
-  /** T16 时分订单的约定取还时刻（带偏移，北京时间）；旧自然日单为空 */
-  startAt?: string | null
-  endAt?: string | null
+  /** 约定取还时刻（带偏移，北京时间）；新单均为分时订单 */
+  startAt: string
+  endAt: string
   orderVersion?: number
   selfReturnPending?: boolean
   vehicleInRepair?: boolean
@@ -71,6 +71,7 @@ export interface Order {
   receipts?: Receipt[]
   originalRentAmount?: string | null
   earlyReturnRefund?: string | null
+  earlyRefundRequested?: boolean
 }
 export interface EarlyReturnRefund {
   orderId: string
@@ -85,7 +86,7 @@ export interface EarlyReturnRefund {
 export interface Page<T> { items: T[], total: number }
 export interface Dates {
   pickupStoreId?: number, returnStoreId?: number, vehicleId: string, protectionPlanId?: number,
-  startDate?: string, endDate?: string, startAt?: string, endAt?: string, couponCode?: string, packageCode?: string,
+  startAt: string, endAt: string, couponCode?: string, packageCode?: string,
 }
 export function quote(input: Dates) {
   return request<Quote>('/quotes', { method: 'POST', body: JSON.stringify(input) })
@@ -109,13 +110,12 @@ export function orderWriter() {
 export function orderError(error: unknown) {
   if (!(error instanceof ApiError)) return '操作失败，请稍后重试'
   const messages: Record<string, string> = {
-    VEHICLE_UNAVAILABLE: '车辆未上架或所选日期不可用，请换车或调整租期。',
+    VEHICLE_UNAVAILABLE: '车辆未上架或所选时段不可用，请换车或调整租期。',
     SLOT_FULL: '时段已满或已过期，请改选。', SLOT_EXPIRED: '时段已结束，请刷新并选择新时段。',
     FEE_CHANGED: '异地还车费有变化，请刷新后重新确认。', NEXT_PICKUP_CONFLICT: '后续订单需要在原门店取车，请保留原门店。',
     ACTIVE_SLOTS: '已有未完成的预约，请保留相应时段和容量。', TRANSFER_CONFLICT: '请核实车辆位置及有效订单、调度申请。',
     INVALID_STATE: '订单状态已改变，请刷新后再试。',
     MILEAGE_BACKWARD: '归还里程不能小于出车里程，请核对后再提交。',
-    INVALID_DATES: '请从今天起选择 1 至 90 天的租期。',
     INVALID_TIME_RANGE: '请按半小时选择起止时刻，租期需在 30 分钟至 90 天之间，且取车时刻须在将来。',
     OUTSIDE_BUSINESS_HOURS: '取车或还车时刻不在门店营业时间内，请调整时刻或门店。',
     LICENSE_REQUIRED: '尚未完成驾驶资格认证或认证未通过，请先完成认证。',

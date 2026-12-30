@@ -140,3 +140,77 @@ time{color:var(--muted);font:14px/1.45 Arial,sans-serif}
   .steps b{font-size:11px}
   .operations button{font-size:12px;padding-inline:2px}
 }
+
+/* 审批任务详情 */
+.approval-head,.approval { max-width:1160px; margin-inline:auto }
+.approval-head { margin-block:14px 12px }
+.approval-head h2 { margin-top:3px; font-size:22px }
+.approval-head .crumb { font-size:13px }
+.approval-head .back { font-size:14px; padding:7px 12px }
+.approval { gap:14px; font-size:14px }
+.approval .order-column { gap:14px }
+.approval .panel,.approval .overview { padding:15px 18px; border-radius:12px }
+.approval h3 { font-size:16px; gap:7px }
+.approval .overview { gap:12px; background:linear-gradient(110deg,#dfedff,#eff6ff) }
+.approval .overview>.icon { width:32px; height:36px }
+.approval .overview h3 span { display:block; margin:3px 0 0; font-size:16px }
+.approval .overview p { font-size:13px; margin-top:3px }
+.approval .status { font-size:14px; padding:6px 12px; gap:6px }
+.approval .steps { --size:32px; margin-top:13px }
+.approval .steps li+li:before { height:3px }
+.approval .node { font-size:14px }
+.approval .steps b { margin-top:6px; font-size:14px }
+.approval .steps time { font-size:12px }
+.approval .basics dl { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px 18px; margin:12px 0 0 }
+.approval .basics dl div { grid-template-columns:4.8em minmax(0,1fr) }
+.approval .basics dt { color:var(--muted) }
+.approval .timeline { margin-top:14px }
+.approval .timeline li { padding-left:24px }
+.approval .timeline li:not(:last-child) { padding-bottom:14px }
+.approval .timeline li div span,.approval .timeline p,.approval .timeline time { font-size:13px }
+.approval .vehicle-info { display:grid; grid-template-columns:minmax(0,35%) minmax(0,1fr); align-items:center; gap:4px 14px }
+.approval .vehicle-info .photo { grid-area:1/1/3/2; margin:0; aspect-ratio:2; border-radius:8px }
+.approval .vehicle-info h3 { grid-area:1/2; font-size:13px; color:var(--muted); font-weight:500 }
+.approval .model { grid-area:2/2; font-size:17px; flex-wrap:wrap; gap:6px }
+.approval .model span { padding:2px 8px; font-size:12px }
+.approval .specs { grid-column:1/-1; margin:5px 0 0; justify-content:flex-start; gap:4px 14px; font-size:13px }
+.approval .specs span { gap:4px; min-width:0 }
+.approval .costs h3 { margin-bottom:5px }
+.approval .charge { padding:8px 0 }
+.approval .charge b { font-size:14px; font-variant-numeric:tabular-nums }
+.approval .charge small { display:inline; margin-left:4px; font-size:13px }
+.approval .costs details { padding:8px 0; font-size:13px }
+.approval .total { padding:9px 12px; margin-top:8px; font-size:15px }
+.approval .total strong { font-size:21px }
+.approval .operations { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px }
+.approval .operations button { padding:8px 4px; font-size:14px }
+.approval .operations button:only-child { grid-column:1/-1 }
+/* 先核对车辆和金额，再办理审批。 */
+.approval .vehicle-info { order:-3 }
+.approval .costs { order:-2 }
+.approval .operations { order:-1 }
+.approval .operations:has(.danger) .soft { grid-area:1/2 }
+@media(min-width:921px) {
+  .approval { grid-template-columns:minmax(0,1.55fr) minmax(350px,1fr) }
+  .approval .overview,.approval .vehicle-info { min-height:136px }
+}
+@media(max-width:920px) {
+  .approval .vehicle-info { grid-template-columns:min(35%,150px) minmax(0,1fr) }
+  .approval .overview { order:-6 }
+  .approval .progress-card { order:-5 }
+  .approval .basics { order:-4 }
+}
+@media(max-width:600px) {
+  .approval-head h2 { font-size:19px }
+  .approval-head .back { padding:6px 9px; font-size:13px }
+  .approval { gap:10px }
+  .approval .overview,.approval .panel { padding:12px }
+  .approval .overview { gap:5px }
+  .approval .overview h3 span { font-size:14px }
+  .approval .overview p { grid-area:auto; grid-column:1/-1 }
+  .approval .status { padding:4px 9px; font-size:13px }
+  .approval .steps { --size:27px }
+  .approval .steps b { font-size:clamp(10px,3vw,12px) }
+  .approval .steps time { font-size:11px }
+  .approval .basics dl { gap:10px }
+}

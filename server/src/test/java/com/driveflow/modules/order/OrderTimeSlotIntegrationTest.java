@@ -12,6 +12,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -311,6 +312,32 @@ class OrderTimeSlotIntegrationTest {
         // 旧自然日仍不允许同日取还。
         assertEquals(400, assertThrows(ResponseStatusException.class,
                 () -> orders.quote(new Dates(carId, day, day))).getStatusCode().value());
+    }
+
+    @Test
+    void naturalDayBookingApisAreRemoved() throws Exception {
+        String dateBody = "{\"vehicleId\":\"" + carId
+                + "\",\"startDate\":\"2027-01-04\",\"endDate\":\"2027-01-11\"}";
+        http.perform(post("/api/v1/quotes").with(as(driver))
+                        .contentType(MediaType.APPLICATION_JSON).content(dateBody))
+                .andExpect(status().isBadRequest());
+        String orderBody = "{\"vehicleId\":\"" + carId
+                + "\",\"startDate\":\"2027-01-04\",\"endDate\":\"2027-01-11\",\"quoteFingerprint\":\"x\"}";
+        http.perform(post("/api/v1/orders").with(as(driver))
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON).content(orderBody))
+                .andExpect(status().isBadRequest());
+        http.perform(post("/api/v1/pricing/quotes").with(as(driver))
+                        .contentType(MediaType.APPLICATION_JSON).content(dateBody))
+                .andExpect(status().isBadRequest());
+        http.perform(get("/api/v1/vehicles?startDate=2027-01-04&endDate=2027-01-11").with(as(driver)))
+                .andExpect(status().isBadRequest());
+        http.perform(get("/api/v1/vehicles/" + carId + "/calendar?startDate=2027-01-04&endDate=2027-01-11")
+                        .with(as(driver)))
+                .andExpect(status().isNotFound());
+        http.perform(get("/api/v1/stores/availability?startDate=2027-01-04&endDate=2027-01-11")
+                        .with(as(driver)))
+                .andExpect(status().isBadRequest());
     }
 
     @Test

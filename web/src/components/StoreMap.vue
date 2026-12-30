@@ -6,7 +6,7 @@ import {
 
 const props = defineProps<{
   stores: Store[]; pickup: string; destination: string
-  startDate?: string; endDate?: string; startAt?: string; endAt?: string
+  startAt: string; endAt: string
 }>()
 const emit = defineEmits<{
   'update:pickup': [value: string]
@@ -24,13 +24,14 @@ const geoNote = ref('')
 const counts = ref<Record<number, number>>({})
 const countNote = ref('')
 let countSeq = 0
-watch(() => [props.startDate, props.endDate, props.startAt, props.endAt, props.destination], async () => {
+watch(() => [props.startAt, props.endAt, props.destination], async () => {
   const seq = ++countSeq
   counts.value = {}
   countNote.value = ''
+  if (!Number.isFinite(Date.parse(props.startAt)) || !Number.isFinite(Date.parse(props.endAt)) || props.endAt <= props.startAt) return
   try {
     const data = await storeAvailability({
-      startDate: props.startDate, endDate: props.endDate, startAt: props.startAt, endAt: props.endAt,
+      startAt: props.startAt, endAt: props.endAt,
       returnStoreId: props.destination || undefined,
     })
     if (seq === countSeq) counts.value = Object.fromEntries(data.map(item => [item.storeId, item.availableCars]))
@@ -101,18 +102,20 @@ const isReturn = (s: Store) => String(s.id) === props.destination
       <button type="button" class="soft" @click="showMap = !showMap">{{ showMap ? '收起地图' : '展开地图' }}</button>
     </div>
     <div class="tools">
-      <div class="seg">
-        <button type="button" :class="{ on: target === 'pickup' }" @click="target = 'pickup'">在地图上选取车店</button>
-        <button type="button" :class="{ on: target === 'return' }" @click="target = 'return'">在地图上选还车店</button>
+      <div class="seg" role="group" aria-label="地图选店">
+        <button type="button" :aria-pressed="target === 'pickup'" @click="target = 'pickup'">选取车门店</button>
+        <button type="button" :aria-pressed="target === 'return'" @click="target = 'return'">选还车门店</button>
       </div>
       <input v-model.trim="keyword" type="search" placeholder="搜索城市、门店名称或地址" aria-label="搜索门店">
       <select v-model="category" aria-label="网点类型">
         <option value="">全部类型</option>
         <option v-for="[code,label] in storeCategories" :key="code" :value="code">{{ label }}</option>
       </select>
-      <label class="inline"><input v-model="onlySelf" type="checkbox"> 仅看支持{{ target === 'pickup' ? '自助取车' : '自助还车' }}的门店</label>
-      <button type="button" class="soft" :disabled="locating" @click="locate">{{ locating ? '定位中…' : '使用我的位置算距离' }}</button>
-      <button v-if="position" type="button" class="soft" @click="clearLocation">清除定位</button>
+      <label class="inline"><input v-model="onlySelf" type="checkbox"> 仅看{{ target === 'pickup' ? '自助取车' : '自助还车' }}门店</label>
+      <div class="location-actions">
+        <button type="button" class="soft" :disabled="locating" @click="locate">{{ locating ? '定位中…' : '定位算距离' }}</button>
+        <button v-if="position" type="button" class="soft" @click="clearLocation">清除定位</button>
+      </div>
     </div>
     <p v-if="geoNote" class="note warning" role="status">{{ geoNote }}</p>
     <p v-if="position" class="note">已按距离从近到远排列（仅本机内存中计算）。</p>
@@ -159,13 +162,30 @@ const isReturn = (s: Store) => String(s.id) === props.destination
 </template>
 
 <style scoped>
-.store-map { margin: 14px 0; }
-.tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0; }
-.tools input[type="search"] { flex: 1 1 220px; }
-.seg { display: inline-flex; border: 1px solid #dbe3ef; border-radius: 8px; overflow: hidden; }
-.seg button { border: 0; border-radius: 0; background: #fff; padding: 6px 10px; }
-.seg button.on { background: #1f6feb; color: #fff; }
-.inline { display: inline-flex; align-items: center; gap: 4px; }
+.store-map { margin:14px 0; container-type:inline-size }
+.tools { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(120px,14%) auto auto;
+  gap:12px; align-items:center; margin:16px 0 10px; font-size:14px }
+.tools input[type="search"],.tools select,.seg,.tools .soft { height:38px; min-height:0; padding-block:0 }
+.tools .soft { padding-inline:12px; white-space:nowrap }
+.seg { display:flex; border:1px solid #dbe3ef; border-radius:8px; overflow:hidden }
+.seg button { flex:1; border-radius:0; padding:0 12px; white-space:nowrap }
+.seg button[aria-pressed="true"] { background:var(--blue); color:white }
+.seg button:focus-visible { outline-offset:-3px }
+.inline,.location-actions { display:flex; align-items:center; gap:8px; white-space:nowrap }
+.inline { font-size:14px; cursor:pointer }
+.inline input { width:16px; height:16px; min-height:0; padding:0; margin:0; accent-color:var(--blue); cursor:pointer }
+@container (max-width:920px) {
+  .tools { grid-template-columns:auto minmax(0,1fr) auto; gap:10px }
+  .tools select { min-width:112px }
+  .location-actions { grid-column:2/-1; justify-content:flex-end }
+}
+@container (max-width:565px) {
+  .tools { grid-template-columns:minmax(0,1fr) auto }
+  .seg,.tools input[type="search"] { grid-column:1/-1 }
+  .location-actions { grid-column:1/-1 }
+  .location-actions button { flex:1 }
+  .inline { font-size:13px; gap:5px }
+}
 .map-area { margin: 10px 0 14px; }
 .map { position: relative; height: 240px; border: 1px solid #dbe3ef; border-radius: 12px;
   background: radial-gradient(circle at 30% 30%, #eaf3ff, #f8fbff 60%, #eef5ff); overflow: hidden; }

@@ -199,6 +199,49 @@ class TimedSettlementIntegrationTest {
     }
 
     @Test
+    void operatorCanPickUpTwoHoursEarlyButNotBeforeTheWindow() {
+        long id = approvedTimedOrder(startAt, endAt);
+        payments.pay(driver, id, new Pay("INITIAL", false));
+        LocalDate today = ZonedDateTime.now(ZONE).toLocalDate();
+        Instant now = Instant.now();
+        Instant tooEarlyStart = now.plusSeconds(7200 + 120);
+        db.update("UPDATE rental_order SET start_at=?,end_at=?,start_date=?,end_date=? WHERE id=?",
+                Timestamp.from(tooEarlyStart), Timestamp.from(tooEarlyStart.plusSeconds(18000)), today, today, id);
+        var denied = assertThrows(ResponseStatusException.class,
+                () -> handovers.checkout(admin, id, UUID.randomUUID(),
+                        new HandoverInput(100, "正常", List.of())));
+        assertEquals("INVALID_STATE", denied.getReason());
+        assertEquals(APPROVED, orders.detail(id, driver, false).status());
+
+        Instant earlyStart = now.plusSeconds(3600);
+        db.update("UPDATE rental_order SET start_at=?,end_at=? WHERE id=?",
+                Timestamp.from(earlyStart), Timestamp.from(earlyStart.plusSeconds(18000)), id);
+        var out = handovers.checkout(admin, id, UUID.randomUUID(),
+                new HandoverInput(100, "正常", List.of()));
+        assertEquals(RENTING, out.status());
+    }
+
+    @Test
+    void earlyPickupCannotTakeVehicleFromEarlierUnfinishedReservation() {
+        OffsetDateTime earlierEnd = startAt.plusHours(2);
+        OffsetDateTime laterStart = earlierEnd.plusMinutes(30);
+        long earlier = approvedTimedOrder(startAt, earlierEnd);
+        long later = approvedTimedOrder(laterStart, laterStart.plusHours(5));
+        payments.pay(driver, later, new Pay("INITIAL", false));
+        Instant now = Instant.now();
+        LocalDate today = ZonedDateTime.now(ZONE).toLocalDate();
+        db.update("UPDATE rental_order SET start_at=?,end_at=? WHERE id=?",
+                Timestamp.from(now.minusSeconds(3600)), Timestamp.from(now.plusSeconds(1800)), earlier);
+        db.update("UPDATE rental_order SET start_at=?,end_at=?,start_date=?,end_date=? WHERE id=?",
+                Timestamp.from(now.plusSeconds(3600)), Timestamp.from(now.plusSeconds(21600)), today, today, later);
+        var denied = assertThrows(ResponseStatusException.class,
+                () -> handovers.checkout(admin, later, UUID.randomUUID(),
+                        new HandoverInput(100, "正常", List.of())));
+        assertEquals("INVALID_STATE", denied.getReason());
+        assertEquals(APPROVED, orders.detail(later, driver, false).status());
+    }
+
+    @Test
     void newNaturalDayAndTimedOrdersBothEnforceLicenseAtCheckout() {
         long driverId = Long.parseLong(driver.id());
         // 提交预约时也校验驾驶资格：预约阶段沿用 setup 的合格桩构造新单，交车前再切回真实服务。
@@ -356,6 +399,32 @@ class TimedSettlementIntegrationTest {
         assertEquals("80.00", again.refundAmount());
         assertEquals("40.00", again.rentAmount());
         assertEquals("40.00", payments.ledger(driver, id).payable());
+    }
+
+    @Test
+    void fullyDiscountedZeroOrderSettlesAndReleasesDeposits() {
+        db.update("INSERT INTO coupon_rule(code,name,kind,value,min_spend) VALUES (?,?,'AMOUNT',9999,0)", tag, tag);
+        coupons.claim(driver, tag);
+        LocalDate today = LocalDate.now(ZONE);
+        var quoted = new Dates(carId, today, today.plusDays(1), null, null, 1L, 1L, null, tag, null);
+        var quote = orders.quote(quoted, Long.valueOf(driver.id()));
+        assertEquals("0.00", quote.total());
+        var order = orders.book(driver, UUID.randomUUID(), new Booking(carId, today, today.plusDays(1),
+                null, null, quote.quoteFingerprint(), 1L, 1L, null, tag, null));
+        long id = Long.parseLong(order.id());
+        orders.decide(id, admin, UUID.randomUUID(), new Review(Decision.APPROVE, null));
+
+        // 零元首付不产生 PAY 流水，但两类押金照常冻结；这仍是新收银台订单，不能落到旧线下收款口径。
+        var paid = payments.pay(driver, id, new Pay("INITIAL", false));
+        assertEquals("0.00", paid.netPaid());
+        assertEquals("2500.00", paid.depositAmount());
+        handovers.checkout(admin, id, UUID.randomUUID(), new HandoverInput(100, "正常", List.of()));
+        handovers.returnCar(admin, id, UUID.randomUUID(), new HandoverInput(200, "正常", List.of()));
+
+        var settled = settlements.settle(admin, id, UUID.randomUUID());
+        assertEquals(SETTLED, settled.status());
+        assertEquals("0.00", settled.settlement().paidAmount());
+        assertEquals("RELEASED", payments.ledger(driver, id).depositStatus());
     }
 
     @Test

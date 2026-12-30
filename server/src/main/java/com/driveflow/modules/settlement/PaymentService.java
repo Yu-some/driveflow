@@ -432,6 +432,23 @@ public class PaymentService {
                 .param(orderId).query(Long.class).optional().isPresent();
     }
 
+    /**
+     * 新流程订单即使应付为零，也要先完成首付确认并冻结（或免押）两类押金。
+     * 这些押金流水是零元单已进入收银台的凭据，不能因没有 PAY 行而把订单当成未开通收银台。
+     */
+    boolean hasPaidBasis(long orderId) {
+        if (hasEntries(orderId)) return true;
+        boolean vehicle = db.sql("""
+                SELECT 1 FROM payment_entry
+                 WHERE order_id=? AND deposit_type='VEHICLE' AND kind IN ('FREEZE','WAIVE') AND status='SUCCESS' LIMIT 1
+                """).param(orderId).query(Long.class).optional().isPresent();
+        boolean traffic = db.sql("""
+                SELECT 1 FROM payment_entry
+                 WHERE order_id=? AND deposit_type='TRAFFIC' AND kind='FREEZE' AND status='SUCCESS' LIMIT 1
+                """).param(orderId).query(Long.class).optional().isPresent();
+        return vehicle && traffic;
+    }
+
     /** 净已付 = 成功付款与补款 − 成功退款，不含押金。 */
     BigDecimal netPaid(long orderId) {
         return db.sql("""
@@ -601,11 +618,13 @@ public class PaymentService {
                 .optional();
         if (existing.isPresent()) {
             if ("SUCCESS".equals(existing.get()[1]) || failed) return;
+            // 同一业务键的金额可能在失败后被合法重算（典型是提前退款降低冻结账单后的 BALANCE）。
+            // 新的一次成功支付必须按本次服务端校验的金额入账，不能把旧失败金额直接“复活”。
             db.sql("""
-                    UPDATE payment_entry SET status='SUCCESS',failure_reason=NULL,succeeded_at=NOW(3),
+                    UPDATE payment_entry SET status='SUCCESS',amount=?,failure_reason=NULL,succeeded_at=NOW(3),
                         channel=COALESCE(?,channel)
                      WHERE id=?
-                    """).params(channel, (Long) existing.get()[0]).update();
+                    """).params(amount.setScale(2, RoundingMode.HALF_UP), channel, (Long) existing.get()[0]).update();
             return;
         }
         db.sql("""

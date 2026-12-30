@@ -126,9 +126,8 @@ public class OrderPaymentPort {
     /** 改单/续租生效的差额：已支付过才同时记一笔补款或退款；未支付只更新订单应付额。 */
     public void recordChangeDelta(long orderId, long changeId, BigDecimal delta, long operatorId, boolean simulateFailure) {
         if (!available() || delta == null || delta.signum() == 0) return;
-        if (!exists("""
-                SELECT 1 FROM payment_entry WHERE order_id=? AND kind='PAY' AND status='SUCCESS' LIMIT 1
-                """, orderId) && netPaid(orderId).signum() <= 0) return;
+        // 零元首付没有 PAY 流水，但两类押金已成功冻结/免押，后续改单产生的差价也必须照常补退。
+        if (!hasInitialPayment(orderId)) return;
         String key = orderId + ":CHANGE:" + changeId;
         if (keyExists(key)) return;
         if (simulateFailure) {
@@ -151,6 +150,20 @@ public class OrderPaymentPort {
 
     private boolean keyExists(String businessKey) {
         return exists("SELECT 1 FROM payment_entry WHERE business_key=? LIMIT 1", businessKey);
+    }
+
+    private boolean hasInitialPayment(long orderId) {
+        if (exists("SELECT 1 FROM payment_entry WHERE order_id=? AND kind='PAY' AND status='SUCCESS' LIMIT 1",
+                orderId)) return true;
+        boolean vehicle = exists("""
+                SELECT 1 FROM payment_entry
+                 WHERE order_id=? AND deposit_type=? AND kind IN ('FREEZE','WAIVE') AND status='SUCCESS' LIMIT 1
+                """, orderId, VEHICLE);
+        boolean traffic = exists("""
+                SELECT 1 FROM payment_entry
+                 WHERE order_id=? AND deposit_type='TRAFFIC' AND kind='FREEZE' AND status='SUCCESS' LIMIT 1
+                """, orderId);
+        return vehicle && traffic;
     }
 
     private void insert(long orderId, String businessKey, String kind, BigDecimal amount, Long source,

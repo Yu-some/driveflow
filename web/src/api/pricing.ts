@@ -38,23 +38,6 @@ export interface Quote {
   protectionPlan?: string | null
   protectionTerms?: string | null
 }
-export interface PreviewQuery {
-  vehicleId: string
-  startDate?: string
-  endDate?: string
-  startAt?: string
-  endAt?: string
-  pickupStoreId?: number
-  returnStoreId?: number
-  protectionPlanId?: number | null
-  packageCode?: string
-}
-
-/** B 的试算入口：传日期按自然日，或传带偏移的半小时时刻按 T16/T19 分段计费。 */
-export function previewQuote(input: PreviewQuery) {
-  return request<Quote>('/pricing/quotes', { method: 'POST', body: JSON.stringify(input) })
-}
-
 export interface ChangeLine { code: string, label: string, before: string, after: string, delta: string }
 export interface ChangeQuote {
   kind: 'MODIFY' | 'EXTEND'

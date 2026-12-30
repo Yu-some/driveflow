@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { HomeFilled, DataAnalysis, Tickets, Checked, Location, Service, Van, OfficeBuilding,
+import { HomeFilled, DataAnalysis, Tickets, Checked, Location, Service, Van, Connection, OfficeBuilding,
   PriceTag, User, Postcard, Reading, Picture, Fold, Expand, Menu } from '@element-plus/icons-vue'
 import { tasks } from '../api/workflow'
 import { listServiceRequests } from '../api/trip'
@@ -99,7 +99,8 @@ const drawer = ref<HTMLDialogElement>()
 const groups = [
   { title:'工作概览', items:[['工作台','/admin',HomeFilled], ['经营大屏','/admin/dashboard',DataAnalysis]] },
   { title:'业务办理', items:[['订单管理','/admin/orders',Tickets], ['审批任务','/admin/tasks',Checked],
-    ['门店与还车','/admin/stores',Location], ['服务工单','/admin/service-requests',Service]] },
+    ['门店与还车','/admin/stores',Location], ['车辆调拨','/admin/transfers',Connection],
+    ['服务工单','/admin/service-requests',Service]] },
   { title:'资源管理', items:[['车辆管理','/admin/vehicles',Van], ['门店配置','/admin/store-config',OfficeBuilding],
     ['计价规则','/admin/pricing',PriceTag]] },
   { title:'用户管理', items:[['账号管理','/admin/users',User], ['驾驶资格审核','/admin/licenses',Postcard]] },
@@ -190,9 +191,10 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div :class="{ workspace: route.meta.admin, compact: collapsed }">
+  <div :class="{ landing: route.path === '/portal', workspace: route.meta.admin, compact: collapsed }">
   <header>
     <nav class="wrap">
+      <button v-if="route.meta.admin" class="mobile-menu" aria-label="打开管理导航" @click="drawer?.showModal()"><Menu /></button>
       <button class="brand" @click="router.push(route.meta.admin ? '/admin' : '/portal')"><BrandMark /></button>
       <div v-if="!route.meta.admin" class="navlinks">
         <button v-for="[name, path] in visibleLinks" :key="path"
@@ -200,7 +202,6 @@ onUnmounted(() => {
           @click="router.push(path)">{{ name }}</button>
       </div>
       <div v-if="route.meta.admin" class="userbar">
-        <button class="mobile-menu" aria-label="打开管理导航" @click="drawer?.showModal()"><Menu /></button>
         <button class="line" @click="router.push('/portal')">切换至用户端</button>
         <button :disabled="busy" @click="exit">退出</button>
       </div>
@@ -236,7 +237,7 @@ onUnmounted(() => {
       <div class="rail-heading">
         <b>管理导航</b>
         <button v-if="mobile" aria-label="关闭导航" @click="drawer?.close()">×</button>
-        <button v-else :aria-label="collapsed ? '展开导航' : '收起导航'" @click="collapsed = !collapsed">
+        <button v-else :aria-expanded="!collapsed" :aria-label="collapsed ? '展开导航' : '收起导航'" @click="collapsed = !collapsed">
           <component :is="collapsed ? Expand : Fold" />
         </button>
       </div>
@@ -277,6 +278,9 @@ onUnmounted(() => {
   </div>
 </template>
 <style scoped>
+.landing { min-height:100vh; min-height:100dvh; display:flex; flex-direction:column }
+.landing main { flex:1; display:flex; flex-direction:column }
+.landing footer { margin-block:0; padding-block:clamp(12px,2vh,26px) }
 .menu p { padding: 8px 16px; }
 .guest { gap: 8px; }
 .self-prompt { width: min(480px, 94%); }
@@ -292,10 +296,10 @@ onUnmounted(() => {
   .userbar button { padding: 6px; }
 }
 .navlinks { overflow-x:auto; min-width:0 }
-.workspace { --rail:220px; padding-right:var(--rail) }
+.workspace { --rail:220px; padding-left:var(--rail) }
 .compact { --rail:68px }
-.rail { position:fixed; inset:0 0 0 auto; z-index:6; margin:0; width:var(--rail); max-height:none;
-  height:100dvh; padding:12px; overflow-y:auto; border:0; border-left:1px solid var(--line); background:white; color:#172b4d }
+.rail { position:fixed; inset:0 auto 0 0; z-index:6; margin:0; width:var(--rail); max-height:none;
+  height:100dvh; padding:12px; overflow-y:auto; border:0; border-right:1px solid var(--line); background:white; color:#172b4d }
 .rail-heading,.rail a,.rail button { display:flex; align-items:center; justify-content:center; gap:12px }
 .rail-heading { justify-content:space-between; padding:0 6px; height:40px }
 .rail svg,.mobile-menu svg { width:18px; height:18px; flex:none }
@@ -313,9 +317,11 @@ onUnmounted(() => {
 dialog.rail { width:230px }
 dialog.rail::backdrop { background:#13264455 }
 @media(max-width:1100px) {
-  .workspace { padding-right:0 }
+  .workspace { padding-left:0 }
+  .workspace .brand { margin-right:auto }
+  .workspace nav { gap:6px }
   aside.rail { display:none }
-  .mobile-menu { display:inline-flex }
+  .mobile-menu { display:inline-flex; padding:8px; align-items:center }
 }
 @media(max-width:1050px) {
   nav { flex-wrap:wrap; height:auto; padding-block:8px }

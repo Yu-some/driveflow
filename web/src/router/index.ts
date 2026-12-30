@@ -24,6 +24,7 @@ const router = createRouter({
         { path: 'portal/orders', component: () => import('../views/portal/order/OrdersView.vue') },
         { path: 'portal/trip/:id', component: () => import('../views/portal/TripView.vue') },
         { path: 'admin/stores', meta: { admin: true, branch: true }, component: () => import('../views/admin/StoreDesk.vue') },
+        { path: 'admin/transfers', meta: { admin: true, branch: true }, component: () => import('../views/admin/TransferView.vue') },
         { path: 'admin/orders', meta: { admin: true, branch: true }, component: () => import('../views/portal/order/OrdersView.vue') },
         { path: 'admin/tasks', meta: { admin: true, branch: true }, component: () => import('../views/admin/workflow/TasksView.vue') },
         { path: 'admin/users', meta: { admin: true }, component: () => import('../views/admin/user/UsersView.vue') },

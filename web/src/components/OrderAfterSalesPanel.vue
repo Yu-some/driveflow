@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PhotoPicker from './PhotoPicker.vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { request, sessionToken } from '../api/client'
@@ -8,7 +9,7 @@ import { useStores } from '../api/stores'
 
 interface Invoice { id: number, title: string, taxNo?: string, amount: string, status: string, reason?: string }
 interface AfterRental { outstanding: string, operatorId: number, reviewerId?: number, responseNote?: string, decisionNote?: string, respondedAt?: string, decidedAt?: string, id: number, type: string, status: string, amount: string, reason: string, evidenceFileId?: number, handoverId?: number, serviceRequestId?: number }
-interface SelfSub { id: number, kind: string, status: string, submittedAt: string, mileageKm: number, energyLevel?: string, conditionNote: string, parkingSpot?: string, rejectReason?: string, handoverId?: number, photoIds: string[] }
+interface SelfSub { id: number, orderId: number, kind: string, status: string, submittedAt: string, mileageKm: number, energyLevel?: string, conditionNote: string, parkingSpot?: string, rejectReason?: string, handoverId?: number, photoIds: string[] }
 interface Cap { selfCheckout: boolean, selfReturn: boolean }
 interface HandoverOption { photoIds: number[], id: number, kind: string, occurredAt: string, mileageKm: number, condition: string }
 interface ServiceRequestOption { id: number, type: string, status: string, description: string, createdAt: string }
@@ -76,7 +77,8 @@ const serviceRequestTypeLabels: Record<string, string> = { FAULT: '故障', ACCI
 const serviceRequestStatusLabels: Record<string, string> = { SUBMITTED: '待受理', ACCEPTED: '处理中', CLOSED: '已办结' }
 
 const timed = computed(() => !!(props.order.startAt && props.order.endAt))
-const pendingSub = computed(() => subs.value.find(s => s.kind === 'RETURN' && s.status === 'PENDING_REVIEW'))
+const pendingSub = computed(() => subs.value.find(s => s.orderId === Number(props.order.id)
+  && s.kind === 'RETURN' && s.status === 'PENDING_REVIEW'))
 const selfPickupOffered = computed(() => !props.admin && props.order.status === 'APPROVED' && capPickup.value.selfCheckout)
 // 自然日订单只能取车当天自助出车，和服务端 startDate 等于上海当天日期的校验保持一致。
 const shanghaiToday = computed(() => new Date(now.value + 8 * 3600_000).toISOString().slice(0, 10))
@@ -136,9 +138,7 @@ async function load() {
       const targets = await request<AfterRentalTargets>(`/admin/orders/${props.order.id}/after-rental-targets`).catch(() => null)
       handoverOptions.value = targets?.handovers ?? []
       serviceRequestOptions.value = targets?.serviceRequests ?? []
-      const pending = await request<SelfSub[]>(`/admin/self-returns?status=PENDING_REVIEW`)
-      const mine = pending.filter(s => s.kind === 'RETURN')
-      if (mine.length) subs.value = [...subs.value.filter(s => !mine.some(m => m.id === s.id)), ...mine]
+      // 当前订单的待复核记录已经由 /orders/{id}/self-handovers 返回，不再混入门店其他订单的申请。
     }
     for (const s of subs.value) {
       for (const id of s.photoIds ?? []) {
@@ -333,9 +333,8 @@ defineExpose({ pendingCases })
           <label>车况 / 异常说明<input v-model="condition" maxlength="500" :disabled="busy" required></label>
         </div>
         <label>外观与仪表照片（PNG/JPEG，≤5MiB）
-          <input type="file" accept="image/jpeg,image/png" multiple :disabled="busy || photoBusy" @change="pickPhoto">
+          <PhotoPicker :count="photoIds.length" :disabled="busy" :uploading="photoBusy" @pick="pickPhoto" />
         </label>
-        <p class="sub">已上传 {{ photoIds.length }} 张</p>
         <p v-if="photoError" class="error">{{ photoError }}</p>
         <label class="confirm-check"><input v-model="simulateFailure" type="checkbox" :disabled="busy">
           演练模拟解锁/锁车失败（失败不产生记录、不出车；可转人工）</label>

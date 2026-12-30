@@ -15,8 +15,6 @@ export interface Vehicle {
   sameModelCount?: number | null
   imageIds: string[]
 }
-export interface Day { date: string, available: boolean }
-
 export const today = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
 export const plus = (day: string, n: number) => new Date(Date.parse(day) + n * 86400000).toISOString().slice(0, 10)
 export const categories = ['全部车型', '经济型', '舒适型', 'SUV', '商务型', '新能源']
@@ -29,13 +27,6 @@ export const samples: Record<string, [number,string]> = {
   '白沙 03': [3,'1.2T'], '微澜 GT': [4,'纯电'], '林境 R6': [5,'混动'],
 }
 export const vehicle = (id: string) => request<Vehicle>('/vehicles/' + encodeURIComponent(id))
-export function calendar(id: string, start: string, trip: { pickupStoreId?: number; returnStoreId?: number }) {
-  const query = new URLSearchParams({ startDate: start, endDate: plus(start, 21) })
-  if (trip.pickupStoreId !== undefined) query.set('pickupStoreId', String(trip.pickupStoreId))
-  if (trip.returnStoreId !== undefined) query.set('returnStoreId', String(trip.returnStoreId))
-  return request<Day[]>('/vehicles/' + encodeURIComponent(id) + '/calendar?' + query)
-}
-
 export function timedCalendar(id: string, startAt: string, endAt: string,
   trip: { pickupStoreId?: number; returnStoreId?: number }) {
   const query = new URLSearchParams({ startAt, endAt })
@@ -45,10 +36,8 @@ export function timedCalendar(id: string, startAt: string, endAt: string,
 }
 
 export interface FleetQuery {
-  startDate?: string
-  endDate?: string
-  startAt?: string
-  endAt?: string
+  startAt: string
+  endAt: string
   pickupStoreId: string
   returnStoreId: string
   energy?: string
@@ -118,6 +107,8 @@ export function vehicleError(error: unknown) {
     VEHICLE_BUSY: '该车仍有待取车或在租订单，请先处理订单再下架或转维保。',
     INVALID_IMAGE: '车图编号不可用，请重新关联。',
     VEHICLE_NOT_FOUND: '车辆不存在，请刷新列表。',
+    INVALID_STATUS: '不能手工设置“调拨中”或“待入库”状态。',
+    VEHICLE_IN_TRANSFER: '车辆正在调拨或待入库，暂不能修改运营状态。',
     EMPTY_PATCH: '请至少修改一项内容。',
     INVALID_RULE: '计价规则不合法，请检查周末系数、折扣档位与时分参数。',
     PRICING_UNAVAILABLE: '尚未发布计价规则。',

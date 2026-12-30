@@ -18,7 +18,6 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
@@ -79,32 +78,20 @@ public class StoreController {
     }
 
     /**
-     * 地图/列表选店使用的门店当前可用车数：上架且当前在店、且不被已有时分/自然日订单占用的车辆数。
-     * 与 A 的 Availability 共用占用、整备、逾期和异地尾单判断；只返回数量，不泄露车牌或订单信息。
+     * 地图/列表选店使用的门店当前可用车数：上架且当前在店、且不被已有时分订单占用的车辆数。
+     * 只支持分时窗口 startAt/endAt；与 Availability 共用占用、整备、逾期和异地尾单判断，只返回数量。
      */
     @GetMapping("/stores/availability")
     public ApiResponse<List<StoreAvailability>> storeAvailability(
-            @RequestParam(required = false) OffsetDateTime startAt,
-            @RequestParam(required = false) OffsetDateTime endAt,
-            @RequestParam(required = false) LocalDate startDate,
-            @RequestParam(required = false) LocalDate endDate,
+            @RequestParam OffsetDateTime startAt,
+            @RequestParam OffsetDateTime endAt,
             @RequestParam(required = false) Long returnStoreId) {
-        boolean timed = startAt != null || endAt != null;
-        if (timed && (startAt == null || endAt == null || startDate != null || endDate != null)) {
-            throw new ResponseStatusException(BAD_REQUEST, "INVALID_TIME_RANGE");
-        }
-        if (!timed && (startDate == null || endDate == null)) {
-            throw new ResponseStatusException(BAD_REQUEST, "INVALID_DATES");
-        }
-        if (timed) availability.validateTime(startAt, endAt);
-        else availability.validate(startDate, endDate);
+        availability.validateTime(startAt, endAt);
         List<Long> storeIds = db.sql("SELECT id FROM store ORDER BY id").query(Long.class).list();
         List<long[]> vehicles = db.sql("SELECT id,current_store_id FROM vehicle WHERE status='LISTED' ORDER BY id")
                 .query((rs, n) -> new long[]{rs.getLong(1), rs.getLong(2)}).list();
         List<Long> ids = vehicles.stream().map(row -> row[0]).toList();
-        Set<Long> blocked = timed
-                ? availability.blockedAt(ids, startAt.toInstant(), endAt.toInstant(), returnStoreId)
-                : availability.blocked(ids, startDate, endDate, returnStoreId);
+        Set<Long> blocked = availability.blockedAt(ids, startAt.toInstant(), endAt.toInstant(), returnStoreId);
         Map<Long, Long> counts = vehicles.stream().filter(row -> !blocked.contains(row[0]))
                 .collect(Collectors.groupingBy(row -> row[1], Collectors.counting()));
         return ApiResponse.ok(storeIds.stream()
@@ -284,7 +271,8 @@ public class StoreController {
                 SELECT t.id,t.from_store_id AS fromId,t.to_store_id AS toId,t.order_id AS orderId,
                     t.status,v.plate_no AS plateNo,t.created_at AS createdAt
                 FROM vehicle_transfer t JOIN vehicle v ON v.id=t.vehicle_id
-                WHERE :branch IS NULL OR :branch IN (from_store_id,to_store_id)
+                WHERE t.request_id IS NULL
+                  AND (:branch IS NULL OR :branch IN (t.from_store_id,t.to_store_id))
                 ORDER BY t.status='PENDING' DESC,t.id DESC
                 """).param("branch", actor.storeId()).query().listOfRows());
     }
@@ -295,8 +283,8 @@ public class StoreController {
         var vehicle = pricing.lockVehicle(input.vehicleId());
         long from = pricing.location(vehicle.id());
         actor.requireStore(from);
-        if (from == input.toStoreId() || availability.hasActiveOrders(vehicle.id())
-                || db.sql("SELECT COUNT(*) FROM vehicle_transfer WHERE vehicle_id=? AND status='PENDING'")
+        if (from == input.toStoreId() || !"LISTED".equals(vehicle.status()) || availability.hasActiveOrders(vehicle.id())
+                || db.sql("SELECT COUNT(*) FROM vehicle_transfer WHERE vehicle_id=? AND status IN ('PENDING','MATCHED','DISPATCHED')")
                 .param(vehicle.id()).query(Integer.class).single() > 0)
             throw new ResponseStatusException(CONFLICT, "TRANSFER_CONFLICT");
         db.sql("""

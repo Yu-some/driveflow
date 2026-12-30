@@ -10,7 +10,9 @@ const busy = ref(false)
 const error = ref('')
 
 const renting = computed(() => props.order.status === 'RENTING')
-const alreadyApplied = computed(() => Number(props.order.earlyReturnRefund) > 0 || !!result.value?.applied)
+const refundApplied = computed(() => Number(props.order.earlyReturnRefund) > 0 || !!result.value?.applied)
+const requested = computed(() => !!props.order.earlyRefundRequested || !!result.value?.requested)
+const alreadyApplied = computed(() => refundApplied.value || requested.value)
 const money = (amount: string) => '¥' + Number(amount).toFixed(2)
 const recalculatedRent = computed(() => (Number(props.order.total) - Number(props.order.relocationFee)).toFixed(2))
 
@@ -27,7 +29,7 @@ async function submit() {
     busy.value = false
   }
 }
-watch(() => props.order.id, () => { result.value = undefined; error.value = '' })
+watch(() => [props.order.id, props.order.status], () => { result.value = undefined; error.value = '' })
 </script>
 
 <template>
@@ -50,7 +52,8 @@ watch(() => props.order.id, () => { result.value = undefined; error.value = '' }
     <p v-if="result" class="notice" role="status">{{ result.message }}</p>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <button v-if="!alreadyApplied" type="button" class="soft" :disabled="busy" @click="submit">{{ busy ? '正在计算…' : '申请提前还车退款' }}</button>
-    <p v-if="alreadyApplied" class="sub">退款差额已计入收银台待退款；结算后会生成原路退款流水，失败可在资金流水中重试。</p>
+    <p v-else-if="refundApplied" class="sub">退款差额已计入收银台待退款；结算后会生成原路退款流水，失败可在资金流水中重试。</p>
+    <p v-else class="sub">{{ renting ? '已登记申请，请在实际提前归还后再看按归还时刻计算的退款。' : '申请已登记，当前没有可退差额。' }}</p>
   </section>
 </template>
 

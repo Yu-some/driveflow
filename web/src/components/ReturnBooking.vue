@@ -78,7 +78,7 @@ async function save(cancel = false) {
         <label>车辆情况<select v-model="abnormal"><option :value="false">正常</option><option :value="true">存在异常</option></select></label>
         <label>补充说明<textarea v-model="note" maxlength="300" rows="2" placeholder="可填写损伤、故障或到店说明" /></label>
         <p>异地服务费 ¥{{ order.relocationFee }} → ¥{{ options.fee }}，审核通过后生效。改约审核期间保留已批准的原时段，通过后才释放。</p>
-        <p :class="{ warning: date > order.endDate }">合同截止 {{ order.endAt ? new Date(order.endAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' }) : order.endDate }}。预约不延长租期，延期请先续租。提前归还可在下方申请提前还车退款，按实际租期重算；已逾期请尽快还车，费用按有效归还时间计算。</p>
+        <p :class="{ warning: date > order.endDate }">合同截止 {{ new Date(order.endAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' }) }}。预约不延长租期，延期请先续租。提前归还可在下方申请提前还车退款，按实际租期重算；已逾期请尽快还车，费用按有效归还时间计算。</p>
       </template>
       <div class="split">
         <button type="button" class="soft" :disabled="busy" @click="editing = false">返回</button>

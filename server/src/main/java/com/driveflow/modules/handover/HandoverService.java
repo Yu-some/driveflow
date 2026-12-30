@@ -30,7 +30,6 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.springframework.http.HttpStatus.BAD_REQUEST;
-import static org.springframework.http.HttpStatus.CONFLICT;
 
 /**
  * 出车与还车交接。状态迁移、事件追加与通知统一走订单服务入口，本类只核对里程、车况与凭证。
@@ -61,6 +60,7 @@ public class HandoverService {
 
     @Transactional
     public Order checkout(UserView actor, long id, UUID key, HandoverInput input) {
+        orders.lockForHandover(id, actor);
         long actorId = Long.parseLong(actor.id());
         String route = "POST /admin/orders/" + id + "/checkout";
         return retries.execute(actorId, route, key, input, Order.class, () -> {
@@ -74,6 +74,7 @@ public class HandoverService {
 
     @Transactional
     public Order returnCar(UserView actor, long id, UUID key, HandoverInput input) {
+        orders.lockForHandover(id, actor);
         long actorId = Long.parseLong(actor.id());
         String route = "POST /admin/orders/" + id + "/return";
         return retries.execute(actorId, route, key, input, Order.class, () -> {

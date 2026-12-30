@@ -19,11 +19,9 @@ import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
-import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.List;
-import java.util.UUID;
 
 import static org.springframework.http.HttpStatus.*;
 
@@ -215,7 +213,18 @@ public class OrderDocuments {
         lines.add("订单号：" + row.orderNo() + "　状态：" + row.status());
         lines.add("车型：" + row.model() + "　车辆编号：" + row.vehicleId());
         lines.add("租期：" + itinerary(row));
-        lines.add("成交租金：" + row.rentAmount() + "　异地费：" + row.relocationFee() + "　冻结补收：" + overdue);
+        var adjustment = db.sql("""
+                SELECT final_bill_snapshot->>'$.originalRentAmount',
+                       final_bill_snapshot->>'$.earlyReturnRefund'
+                  FROM rental_order WHERE id=?
+                """).param(id).query((rs, n) -> new String[]{rs.getString(1), rs.getString(2)}).optional();
+        if (adjustment.isPresent() && adjustment.get()[1] != null
+                && new BigDecimal(adjustment.get()[1]).signum() > 0) {
+            lines.add("原成交租金：" + adjustment.get()[0] + "　提前还车退款：" + adjustment.get()[1]
+                    + "　重算后租金：" + row.rentAmount() + "　异地费：" + row.relocationFee());
+        } else {
+            lines.add("成交租金：" + row.rentAmount() + "　异地费：" + row.relocationFee() + "　冻结补收：" + overdue);
+        }
         lines.add("当前应收：" + receivable.setScale(2, java.math.RoundingMode.HALF_UP) + "　净已付：" + net.setScale(2, java.math.RoundingMode.HALF_UP));
         var settle = db.sql("SELECT receipt_no,paid_amount,paid_at,receivable_amount,net_paid_amount,balance_amount FROM settlement WHERE order_id=?")
                 .param(id).query((rs, n) -> new Object[]{rs.getString("receipt_no"), rs.getBigDecimal("paid_amount"),
@@ -327,11 +336,14 @@ public class OrderDocuments {
                 rs.getTimestamp("occurred_at").toInstant(), rs.getInt("mileage_km"),
                 rs.getString("condition_note"), db.sql("SELECT file_id FROM handover_photo WHERE handover_id=?")
                         .param(rs.getLong("id")).query(Long.class).list())).list();
+        // 工单按提交时的受理店逐条授权；改店后的当前还车店只能看到自己受理的工单，总部可看全部。
         List<ServiceRequestOption> serviceRequests = db.sql("""
-                SELECT id,type,status,description,created_at FROM service_request WHERE order_id=? ORDER BY id
-                """).param(id).query((rs, n) -> new ServiceRequestOption(rs.getLong("id"), rs.getString("type"),
-                rs.getString("status"), rs.getString("description"),
-                rs.getTimestamp("created_at").toInstant())).list();
+                SELECT id,type,status,description,created_at FROM service_request
+                 WHERE order_id=:orderId AND (:store IS NULL OR store_id=:store) ORDER BY id
+                """).param("orderId", id).param("store", actor.storeId())
+                .query((rs, n) -> new ServiceRequestOption(rs.getLong("id"), rs.getString("type"),
+                        rs.getString("status"), rs.getString("description"),
+                        rs.getTimestamp("created_at").toInstant())).list();
         return ApiResponse.ok(new AfterRentalTargets(handovers, serviceRequests));
     }
 
@@ -376,7 +388,10 @@ public class OrderDocuments {
 
     @GetMapping({"/orders/{id}/after-rental-cases", "/admin/orders/{id}/after-rental-cases"})
     public ApiResponse<List<AfterRentalView>> afterRentals(@AuthenticationPrincipal UserView actor, @PathVariable long id) {
-        orders.requireVisible(id, actor, "ADMIN".equals(actor.role()));
+        boolean admin = "ADMIN".equals(actor.role());
+        Row row = orders.requireVisible(id, actor, admin);
+        // 租后定损、违章和申诉归当前还车店处理；取车店不因曾经经办取车而获得这些内容。
+        if (admin) actor.requireStore(row.returnStoreId());
         return ApiResponse.ok(db.sql("SELECT * FROM after_rental_case WHERE order_id=? ORDER BY id DESC").param(id)
                 .query((rs, n) -> afterRentalMap(rs)).list());
     }
