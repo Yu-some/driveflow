@@ -10,7 +10,15 @@ export interface Stats {
   rentingCount: number
 }
 
+export interface Bookings {
+  total: number
+  pending: number
+  approved: number
+  rejected: number
+  cancelled: number
+}
 export interface StoreStat {
+  bookings: Bookings
   storeId: number
   storeName: string
   city: string
@@ -20,6 +28,7 @@ export interface StoreStat {
   relocationCount: number
 }
 export interface StoreBoard {
+  bookings: Bookings
   branches: StoreStat[]
   revenueTotal: string
   settledTotal: number

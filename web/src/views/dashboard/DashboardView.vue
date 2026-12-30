@@ -5,7 +5,7 @@ import * as echarts from 'echarts/core'
 import { BarChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
-import { statistics, storeBoard, type Stats, type StoreBoard } from '../../api/statistics'
+import { statistics, storeBoard, type Stats, type StoreBoard, type Bookings } from '../../api/statistics'
 import { orderError } from '../../api/order'
 import { useSession } from '../../stores/session'
 
@@ -13,6 +13,8 @@ echarts.use([BarChart, GridComponent, TooltipComponent, CanvasRenderer])
 
 const startDate = ref('')
 const endDate = ref('')
+const other = (b: Bookings) => b.total - b.pending - b.approved - b.rejected - b.cancelled
+const receipts = ref(false)
 const branch = useSession().user?.storeId
 const stats = ref<Stats>()
 const board = ref<StoreBoard>()
@@ -23,14 +25,8 @@ const rankEl = ref<HTMLDivElement>()
 let revenueChart: echarts.ECharts | null = null
 let rankChart: echarts.ECharts | null = null
 
-function today() {
-  const d = new Date()
-  return d.toISOString().slice(0, 10)
-}
-function defaultStart() {
-  const d = new Date()
-  d.setDate(d.getDate() - 6)
-  return d.toISOString().slice(0, 10)
+function today(offset = 0) {
+  return new Date(Date.now() + (8 + 24 * offset) * 3600000).toISOString().slice(0, 10)
 }
 const revenueTotal = () => stats.value
   ? stats.value.revenueByDay.reduce((sum, d) => sum + Number(d.amount), 0).toFixed(2)
@@ -62,7 +58,7 @@ async function load() {
 }
 function renderCharts() {
   if (!stats.value) return
-  if (revenueEl.value) {
+  if (revenueEl.value && stats.value.revenueByDay.length) {
     revenueChart?.dispose()
     revenueChart = echarts.init(revenueEl.value)
     revenueChart.setOption({
@@ -74,7 +70,7 @@ function renderCharts() {
         itemStyle: { color: '#167bff' } }],
     })
   }
-  if (rankEl.value) {
+  if (rankEl.value && stats.value.popularModels.length) {
     rankChart?.dispose()
     rankChart = echarts.init(rankEl.value)
     rankChart.setOption({
@@ -92,7 +88,7 @@ function resize() {
   rankChart?.resize()
 }
 onMounted(() => {
-  startDate.value = defaultStart()
+  startDate.value = today(-29)
   endDate.value = today()
   load()
   window.addEventListener('resize', resize)
@@ -117,13 +113,19 @@ onBeforeUnmount(() => {
     </form>
     <p v-if="error" role="alert" class="note" style="margin-top:16px;color:#c0392b">{{ error }}</p>
     <template v-else>
+      <div v-if="board?.bookings" class="booking-summary">
+        <div class="box"><small>区间下单</small><h3>{{ board.bookings.total }} 单</h3></div>
+        <div class="box"><small>待审批</small><h3>{{ board.bookings.pending }} 单</h3></div>
+        <div class="box"><small>已通过待取车</small><h3>{{ board.bookings.approved }} 单</h3></div>
+        <div class="box"><small>已取消或驳回</small><h3>{{ board.bookings.cancelled + board.bookings.rejected }} 单</h3></div>
+      </div>
       <template v-if="!branch && stats">
         <div class="grid" style="margin-top:18px">
           <div class="box"><small>区间已收款收入</small><h3>¥{{ revenueTotal() }}</h3></div>
           <div class="box"><small>当前出租中订单</small><h3>{{ stats.rentingCount }}</h3></div>
           <div class="box"><small>区间出租率</small><h3>{{ utilizationText() }}</h3></div>
         </div>
-        <div class="two" style="margin-top:18px">
+        <div v-show="stats.revenueByDay.length || stats.popularModels.length" class="two" style="margin-top:18px">
           <div class="box">
             <h3>每日收入</h3>
             <p v-if="!stats.revenueByDay.length" class="note">所选区间暂无已收款订单。</p>
@@ -137,10 +139,32 @@ onBeforeUnmount(() => {
         </div>
       </template>
       <div v-if="board" class="box" style="margin-top:18px">
-        <h3>分店台账</h3>
+        <div class="split ledger-head">
+          <h3>分店台账</h3>
+          <div v-if="board.bookings" class="row">
+            <button :class="receipts ? 'soft' : 'go'" :aria-pressed="!receipts" @click="receipts=false">订单分布</button>
+            <button :class="receipts ? 'go' : 'soft'" :aria-pressed="receipts" @click="receipts=true">收款与在租</button>
+          </div>
+        </div>
         <p v-if="!board.branches.length" class="note">所选区间暂无门店台账。</p>
         <div v-else class="scroll">
-          <table>
+          <table v-if="board.bookings && !receipts" class="bookings">
+            <thead><tr><th>取车门店</th><th>城市</th><th>下单总数</th><th>待审批</th><th>已通过</th><th>已驳回</th><th>已取消</th><th>其他状态</th></tr></thead>
+            <tbody>
+              <tr v-for="b in board.branches" :key="b.storeId">
+                <td>{{ b.storeName }}</td><td>{{ b.city }}</td>
+                <td><strong>{{ b.bookings.total }}</strong></td>
+                <td>{{ b.bookings.pending || '—' }}</td><td>{{ b.bookings.approved || '—' }}</td>
+                <td>{{ b.bookings.rejected || '—' }}</td><td>{{ b.bookings.cancelled || '—' }}</td>
+                <td>{{ other(b.bookings) || '—' }}</td>
+              </tr>
+            </tbody>
+            <tfoot><tr><th colspan="2">合计</th><th>{{ board.bookings.total }}</th>
+              <th>{{ board.bookings.pending }}</th><th>{{ board.bookings.approved }}</th>
+              <th>{{ board.bookings.rejected }}</th><th>{{ board.bookings.cancelled }}</th>
+              <th>{{ other(board.bookings) }}</th></tr></tfoot>
+          </table>
+          <table v-else>
             <thead>
               <tr><th>门店</th><th>城市</th><th>区间已收款</th><th>结算单数</th><th>在租单数</th><th>异地还车</th></tr>
             </thead>
@@ -162,7 +186,8 @@ onBeforeUnmount(() => {
             </tfoot>
           </table>
         </div>
-      <p class="sub" style="margin-top:12px;color:#435573">口径：收入与结算单按还车门店归属，在租单按约定还车门店归属；合计行等于各分店相加，可与线下台账逐笔核对。营收只计结算单一次；押金冻结/解冻、租后押金扣款与预收款均不计入营收，账单另列应收、净已付与差额。</p>
+      <p v-if="board.bookings && !receipts" class="sub ledger-note">按北京时间和取车门店统计区间内创建的订单，状态取当前值。其他状态包括在租、已还车、已结算和已过期等。横线表示该状态为零。</p>
+      <p v-else class="sub" style="margin-top:12px;color:#435573">口径：收入与结算单按还车门店归属，在租单按约定还车门店归属；合计行等于各分店相加，可与线下台账逐笔核对。营收只计结算单一次；押金冻结/解冻、租后押金扣款与预收款均不计入营收，账单另列应收、净已付与差额。</p>
       </div>
       <p v-if="board" class="sub" style="margin-top:14px;color:#435573">数据截止：{{ new Date(board.asOf).toLocaleString('zh-CN') }}；收入仅统计已收款订单。</p>
       <p v-else-if="!loading" class="box empty">暂无统计数据。</p>
@@ -170,3 +195,19 @@ onBeforeUnmount(() => {
     <NetworkPanel />
   </section>
 </template>
+
+<style scoped>
+.booking-summary { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; margin-top:18px }
+.booking-summary .box,.grid .box { padding:16px 20px }
+.booking-summary h3,.grid h3 { margin:6px 0 0; font-variant-numeric:tabular-nums }
+.booking-summary .box:first-child { background:#095fda; color:white }
+.booking-summary .box:first-child :is(h3,small) { color:white }
+.ledger-head { margin-bottom:14px; gap:10px; flex-wrap:wrap }
+.ledger-head button { padding:8px 14px }
+.ledger-note { margin-top:14px }
+.bookings { min-width:720px; font-variant-numeric:tabular-nums }
+.bookings :is(td,th):nth-child(n+3),.bookings tfoot th:nth-child(2) { text-align:right }
+.bookings strong { color:#095fda }
+tfoot { background:#edf5ff }
+@media(max-width:800px){ .booking-summary { grid-template-columns:repeat(2,minmax(0,1fr)) } }
+</style>
