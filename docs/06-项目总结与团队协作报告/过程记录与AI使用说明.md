@@ -204,3 +204,9 @@ PR 冲突处理：main 在 PR #59/#60 后推进到 `392a502`，与 `web/src/api/
 - 本分支合并前 main 已有 PR #76 修复 future `validFrom` 与 MODIFY 延长资格校验，本分支不重复修改。
 
 验证：空 `driveflow_test` 库 23 个迁移到 v30；全量 **173 项通过，0 失败/错误/跳过**（含新增门店可读自助复核/租后列表、管理员不可代付、重复发票断言）。前端 `vue-tsc --noEmit`、ESLint、Vite build 通过。
+
+## 2026-12-30 模拟付款渠道与二维码
+
+用户指出付款默认成功并缺少渠道/二维码体验。新增 C 预留 V24 `payment_session` 与 `payment_entry.channel`：`POST /orders/{id}/payment-sessions` 支持 INITIAL/BALANCE、WECHAT/ALIPAY/UNIONPAY，生成 10 分钟有效随机 qrToken 和对应渠道的模拟 payload；再次调用刷新并作废旧 PENDING 会话。`POST /orders/{id}/payments` 可带 `paymentSessionId`+`channel`，服务端在订单锁内校验本人、会话状态、过期、金额、订单版本/账单号及渠道；旧直付调用保持兼容，成功流水记录 channel。前端重写收银台：提供「首付 / 补款」类型选择（按当前可付状态启用）、三渠道选择、统一样式的模拟二维码卡片、实时倒计时、刷新二维码、模拟扫码支付成功；新增自绘 SVG 模拟二维码组件（不退真支付），流水回显渠道，零元首付保留直接确认并冻结押金。
+
+验证：空 `driveflow_test` 库 24 个迁移到 v30；全量 **174 项通过，0 失败/错误/跳过**；新增 `TimedSettlementIntegrationTest.paymentQrSessionsExpireRefreshAndBindChannel` 覆盖刷新作废旧码、旧码不可付、十分钟过期、确认绑定渠道并写 PAID/payment_entry_id；前端 `vue-tsc --noEmit`、ESLint、Vite build 通过。二维码为演示图形，不接真实支付渠道或扫码回调。
