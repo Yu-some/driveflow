@@ -1,0 +1,317 @@
+{
+  "checkType": "AI-assisted Pillow verify+decode of returned readback images; NOT B/D human acceptance",
+  "files": 30,
+  "decoded": 30,
+  "formats": {
+    "PNG": 15,
+    "JPEG": 15
+  },
+  "dimensions": [
+    [
+      8,
+      8
+    ]
+  ],
+  "rows": [
+    {
+      "file": "handover-01-file-16.jpg",
+      "ok": true,
+      "format": "JPEG",
+      "size": [
+        8,
+        8
+      ],
+      "mode": "RGB"
+    },
+    {
+      "file": "handover-02-file-17.png",
+      "ok": true,
+      "format": "PNG",
+      "size": [
+        8,
+        8
+      ],
+      "mode": "RGB"
+    },
+    {
+      "file": "handover-03-file-18.jpg",
+      "ok": true,
+      "format": "JPEG",
+      "size": [
+        8,
+        8
+      ],
+      "mode": "RGB"
+    },
+    {
+      "file": "handover-04-file-19.png",
+      "ok": true,
+      "format": "PNG",
+      "size": [
+        8,
+        8
+      ],
+      "mode": "RGB"
+    },
+    {
+      "file": "handover-05-file-20.jpg",
+      "ok": true,
+      "format": "JPEG",
+      "size": [
+        8,
+        8
+      ],
+      "mode": "RGB"
+    },
+    {
+      "file": "handover-06-file-21.png",
+      "ok": true,
+      "format": "PNG",
+      "size": [
+        8,
+        8
+      ],
+      "mode": "RGB"
+    },
+    {
+      "file": "handover-07-file-22.jpg",
+      "ok": true,
+      "format": "JPEG",
+      "size": [
+        8,
+        8
+      ],
+      "mode": "RGB"
+    },
+    {
+      "file": "handover-08-file-23.png",
+      "ok": true,
+      "format": "PNG",
+      "size": [
+        8,
+        8
+      ],
+      "mode": "RGB"
+    },
+    {
+      "file": "handover-09-file-24.jpg",
+      "ok": true,
+      "format": "JPEG",
+      "size": [
+        8,
+        8
+      ],
+      "mode": "RGB"
+    },
+    {
+      "file": "handover-10-file-25.png",
+      "ok": true,
+      "format": "PNG",
+      "size": [
+        8,
+        8
+      ],
+      "mode": "RGB"
+    },
+    {
+      "file": "handover-11-file-26.jpg",
+      "ok": true,
+      "format": "JPEG",
+      "size": [
+        8,
+        8
+      ],
+      "mode": "RGB"
+    },
+    {
+      "file": "handover-12-file-27.png",
+      "ok": true,
+      "format": "PNG",
+      "size": [
+        8,
+        8
+      ],
+      "mode": "RGB"
+    },
+    {
+      "file": "handover-13-file-28.jpg",
+      "ok": true,
+      "format": "JPEG",
+      "size": [
+        8,
+        8
+      ],
+      "mode": "RGB"
+    },
+    {
+      "file": "handover-14-file-29.png",
+      "ok": true,
+      "format": "PNG",
+      "size": [
+        8,
+        8
+      ],
+      "mode": "RGB"
+    },
+    {
+      "file": "handover-15-file-30.jpg",
+      "ok": true,
+      "format": "JPEG",
+      "size": [
+        8,
+        8
+      ],
+      "mode": "RGB"
+    },
+    {
+      "file": "vehicle-01-file-1.png",
+      "ok": true,
+      "format": "PNG",
+      "size": [
+        8,
+        8
+      ],
+      "mode": "RGB"
+    },
+    {
+      "file": "vehicle-02-file-2.jpg",
+      "ok": true,
+      "format": "JPEG",
+      "size": [
+        8,
+        8
+      ],
+      "mode": "RGB"
+    },
+    {
+      "file": "vehicle-03-file-3.png",
+      "ok": true,
+      "format": "PNG",
+      "size": [
+        8,
+        8
+      ],
+      "mode": "RGB"
+    },
+    {
+      "file": "vehicle-04-file-4.jpg",
+      "ok": true,
+      "format": "JPEG",
+      "size": [
+        8,
+        8
+      ],
+      "mode": "RGB"
+    },
+    {
+      "file": "vehicle-05-file-5.png",
+      "ok": true,
+      "format": "PNG",
+      "size": [
+        8,
+        8
+      ],
+      "mode": "RGB"
+    },
+    {
+      "file": "vehicle-06-file-6.jpg",
+      "ok": true,
+      "format": "JPEG",
+      "size": [
+        8,
+        8
+      ],
+      "mode": "RGB"
+    },
+    {
+      "file": "vehicle-07-file-7.png",
+      "ok": true,
+      "format": "PNG",
+      "size": [
+        8,
+        8
+      ],
+      "mode": "RGB"
+    },
+    {
+      "file": "vehicle-08-file-8.jpg",
+      "ok": true,
+      "format": "JPEG",
+      "size": [
+        8,
+        8
+      ],
+      "mode": "RGB"
+    },
+    {
+      "file": "vehicle-09-file-9.png",
+      "ok": true,
+      "format": "PNG",
+      "size": [
+        8,
+        8
+      ],
+      "mode": "RGB"
+    },
+    {
+      "file": "vehicle-10-file-10.jpg",
+      "ok": true,
+      "format": "JPEG",
+      "size": [
+        8,
+        8
+      ],
+      "mode": "RGB"
+    },
+    {
+      "file": "vehicle-11-file-11.png",
+      "ok": true,
+      "format": "PNG",
+      "size": [
+        8,
+        8
+      ],
+      "mode": "RGB"
+    },
+    {
+      "file": "vehicle-12-file-12.jpg",
+      "ok": true,
+      "format": "JPEG",
+      "size": [
+        8,
+        8
+      ],
+      "mode": "RGB"
+    },
+    {
+      "file": "vehicle-13-file-13.png",
+      "ok": true,
+      "format": "PNG",
+      "size": [
+        8,
+        8
+      ],
+      "mode": "RGB"
+    },
+    {
+      "file": "vehicle-14-file-14.jpg",
+      "ok": true,
+      "format": "JPEG",
+      "size": [
+        8,
+        8
+      ],
+      "mode": "RGB"
+    },
+    {
+      "file": "vehicle-15-file-15.png",
+      "ok": true,
+      "format": "PNG",
+      "size": [
+        8,
+        8
+      ],
+      "mode": "RGB"
+    }
+  ]
+}

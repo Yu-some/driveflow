@@ -1,0 +1,29 @@
+P06 A-SIDE / ROUND-2 / FINAL FIREWALL EVIDENCE
+Captured: 2026-12-30 10:53:56 +08:00
+Host: LAPTOP-7CU0HLUJ   Approved P06 client: 10.140.185.61/32
+
+== relevant inbound rules ==
+[1] Docker Desktop Backend
+    Enabled=False  Direction=Inbound  Action=Allow  Profile=Public
+    Protocol=TCP  LocalPort=Any  RemoteAddress=Any
+    Program=D:\docker\docker\resources\com.docker.backend.exe
+
+[2] Docker Desktop Backend
+    Enabled=False  Direction=Inbound  Action=Allow  Profile=Public
+    Protocol=UDP  LocalPort=Any  RemoteAddress=Any
+    Program=D:\docker\docker\resources\com.docker.backend.exe
+
+[3] DriveFlow P06 - allow B only on TCP 18106
+    Enabled=True  Direction=Inbound  Action=Allow  Profile=Any
+    Protocol=TCP  LocalPort=18106  RemoteAddress=10.140.185.61
+    Program=Any
+
+Enabled DriveFlow allow rules: 1 (target TCP 18106; only 10.140.185.61)
+
+== Windows firewall current profile ==
+Public Profile Settings:
+----------------------------------------------------------------------
+State                                 ON
+Ok.
+
+NOTE: Docker Desktop Backend auto-generated allow rules (Any remote) remain disabled.
