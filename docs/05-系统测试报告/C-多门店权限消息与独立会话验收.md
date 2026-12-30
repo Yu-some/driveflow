@@ -49,7 +49,7 @@
 - `tests/perf/c-common.mjs` 新增 `openIndependentSessions(accounts,{concurrency})`：每个账号仅登录一次，校验 HTTP 200/OK、用户名、期望角色/门店、JWT `sub` 与字符串用户 ID，并确保用户 ID、规范化令牌哈希互不重复；返回值含原始令牌，只在调用方内存中使用，禁止写入报告或日志。
 - 新增 CLI `tests/perf/c-session-pool.mjs`：从隔离库选取 `role='USER' AND status='ACTIVE' AND store_id IS NULL` 的 `PERF_USER_PREFIX` 数字账号（A 快照用 `PERF_USER_PREFIX=perfuser`），默认 200 个，每人一次登录建立独立会话，再用各自令牌 GET `/orders?size=1&page=1` 验证会话真正可用。脱敏汇总见 [session-pool-summary.json](C-多门店证据-20261229/session-pool-summary.json)。
 - 实际冒烟：在已从 V1 升至 V2 的 `driveflow_perf_a`（A 的 9,999 个 `perfuser…` 账号、10,000 用户快照）上，`PERF_SESSION_USERS=200`：**200/200** 会话建立、**200** 个唯一用户 ID、**200** 个唯一令牌哈希、全部 USER 且无门店范围，身份探测 **200/200** 成功；20 并发登录总耗时 2,135.22 ms，探测总耗时 920.01 ms，原始令牌未落盘。该结果只证明 P08/P10 可复用的独立会话池，不代替 A 牵头的业务负载、库存/占位断言。
-- P06 文件样本仍由 `tests/perf/c-fixtures.mjs` 构造的 30 个精确 5,242,880 字节有效 PNG/JPEG 提供，`c-upload.mjs` 覆盖管理员上传、车图匿名回读、交接所属用户回读和 401/404。正式 P06 仍缺固定局域网第二台设备，也仍待 B、D 的正式人工确认；不因本轮权限回归而关闭。
+- 截至本轮，P06 文件样本由 `tests/perf/c-fixtures.mjs` 构造的 30 个精确 5,242,880 字节有效 PNG/JPEG 提供，当时的 `c-upload.mjs` 覆盖管理员上传、车图匿名回读、交接所属用户回读和 401/404。正式 P06 仍缺固定局域网第二台设备，也仍待 B、D 的正式人工确认；不因本轮权限回归而关闭。2026-12-30 起该脚本已改为电脑 B 纯 HTTP 版本（管理员回读交接照片、不访问 MySQL），操作见 [P06 双机实测操作单](P06-双机实测操作单.md)。
 
 ## 回归、覆盖率与边界
 

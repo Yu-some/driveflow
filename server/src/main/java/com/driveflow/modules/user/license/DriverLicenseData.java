@@ -7,7 +7,7 @@ import jakarta.validation.constraints.Size;
 import java.time.Instant;
 import java.time.LocalDate;
 
-/** C1 驾驶资格的输入、响应与资格校验视图。原始证件号码不进入任何响应。 */
+/** C1/C2 驾驶资格的输入、响应与资格校验视图。原始证件号码不进入任何响应。 */
 public final class DriverLicenseData {
     private DriverLicenseData() {}
 

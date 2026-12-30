@@ -173,3 +173,15 @@ Codex 以 `main e5d19c2` 为基线接入分时日历、免押报价、支付与�
 用户给出评审截图，指出：订单级取车指引缺失（门店不能为某单填写具体车位并在付款后向本人开放）、自助还车表单缺停车位输入、工单缺照片上传和还车后未结工单回查入口、租后事项页面未接入工单/交接凭证选择。AI 从最新 main（`ba2ae69`）建 `feat/c-self-service-guide-workorder`，完成 V26 `order_pickup_guide`、`service_request_photo` 与 `SERVICE_REQUEST` 文件用途，`OrderPickupGuides` 读写接口，`/me/files` 用户私有上传与按订单/工单授权回读，服务工单 `photoIds` 校验和前端预览，`TripController`/`TripView` 的还车后只读回查，自助还车停车位输入，`after-rental-targets` 选项接口和租后事项表单下拉；同时修正原 USER 调 `/files` 上传自助交接照片的权限问题。验证：空库 Flyway 18 个迁移到 v26，全量 **154 项通过，0 失败/错误/跳过**；`MultistoreAccessIntegrationTest` 9 项通过；前端 typecheck、ESLint、Vite build 通过。未做浏览器人工验收。
 
 PR 冲突处理：main 在 PR #59/#60 后推进到 `392a502`，与 `web/src/api/order.ts` 的错误文案冲突。合并解决保留双方文案（C 的取车指引错误 + D 的结算差额错误）；同时发现 D 的合并把 C 的 `V25__order_reminders.sql` 回退重命名为 `V16__order_reminders.sql`，与迁移号段表不符，已在合并解决时恢复 V25。合并后空库 18 个迁移到 v26，全量 **155 项通过**，前端 typecheck、ESLint、Vite build 通过。
+
+## 2026-12-30 准驾车型 C2 修复
+
+用户问“为啥驾驶证认证只能 C1，不能 C2 吗”。排查确认认证接口和审核界面早已允许 C2，但 `OrderService`、`OrderChanges`、`BookingPricing`、`PaymentService` 四个调用点写死要求 `"C1"`，导致 C2 审核通过后交车/续租被拒、自动挡也无法享受模拟免押。新增 `DriverLicenseService.requiredClass(gearbox)`，按车辆挡位映射：手动挡 C1、自动挡 C2（C1/C2 均可），四个调用点全部改为读取当前车辆 gearbox；旧三参数 `applyDeposit` 保留 C1 兼容语义。补 C2 资格、报价/首付/交车挡位校验、续租桩测试，前端错误文案和认证提示同步。空库 21 个迁移到 v29，全量 **161 项通过**；定向三类 21 项通过；前端 typecheck、ESLint、Vite build 通过。
+
+## 2026-12-30 CI push check 偶发失败的排查与修复
+
+用户截图显示 PR #68 合并到 main 后 `DriveFlow / check (push)` 失败，但同一提交的 PR check 通过。读取 GitHub Actions job 162951130190 日志：161 项测试只剩 `NewsIntegrationTest.publicVisibilityFollowsExactPublishAndExpiryWindow` 报 Mockito `UnfinishedStubbingException`；同一时刻 `scheduling-1` 线程执行 `OrderExpiry.scan()` 并调用 `Availability.now()/clock.instant()`，与测试第 114 行用 `doReturn(...).when(clock).instant()` 给共享 `Clock` spy 打桩并发，日志中立即出现 `NullPointerException: instant`。这是既有定时任务与测试隔离的竞态，不是 C1/C2 业务断言失败。修复：把 `@EnableScheduling` 从 `OrderExpiry` 移到 `SchedulingConfig`，用 `driveflow.scheduling-enabled` 条件控制（缺省 true，生产不变）；在 `pom.xml` 的 surefire 配置中给自动测试设置 `driveflow.scheduling-enabled=false`，保留 `OrderExpiry`/`OrderReminderJob` Bean 供测试直接调用 `scan()`，只关闭后台调度线程。验证：空库全量 **161 项通过，0 失败 0 错误 0 跳过**，测试日志中无 `scheduling-` 线程活动；定向 News/Order/OrderTimeSlot/MessagePush 31 项通过。
+
+## 2026-12-30 P0：新自然日订单驾驶资格校验补齐
+
+用户给出 P0 卡片“新自然日订单可能跳过驾驶证检查”。排查确认：`OrderService.fulfill` 只在 `startAt != null` 时校验驾驶资格；前端仍提供自然日租，所以新自然日单可创建并在交车时绕过。处理：V27 给 `rental_order` 增加 `license_check_exempt`，迁移只把历史 `start_at IS NULL` 旧单标 TRUE，新单默认 FALSE；交车时除该历史标记外全部统一按准驾车型与有效期校验，时分单付款前置条件不变。新增自然日+时分同用户均被拒、恢复资格后可交车、历史标记旧单查询/列表/交车/还车仍可用等集成测试。空库 22 个迁移到 v29，全量 **163 项通过**；定向四类 **73 项通过**。

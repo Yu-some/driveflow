@@ -131,6 +131,10 @@ public class BookingPricing {
         return db.sql("SELECT current_store_id FROM vehicle WHERE id=?").param(vehicleId).query(Long.class).single();
     }
 
+    private String gearbox(long vehicleId) {
+        return db.sql("SELECT gearbox FROM vehicle WHERE id=?").param(vehicleId).query(String.class).single();
+    }
+
     /** 自然日订单的报价入口。时刻字段由 A 的时分排期接入后再扩展。 */
     @Transactional(propagation = Propagation.MANDATORY)
     public Priced route(Vehicle vehicle, LocalDate start, LocalDate end, Long pickup, Long destination) {
@@ -155,7 +159,7 @@ public class BookingPricing {
         var version = latest(true);
         Plan plan = planVersionId == null ? null : plan(planVersionId);
         Quote quote = calculate(vehicle, start, end, rate(version), plan, current, target, amount);
-        return new Priced(version.id(), applyDeposit(quote, userId, end));
+        return new Priced(version.id(), applyDeposit(quote, userId, end, gearbox(vehicle.id())));
     }
 
     /**
@@ -185,7 +189,8 @@ public class BookingPricing {
         var version = latest(true);
         Plan plan = planVersionId == null ? null : plan(planVersionId);
         Quote quote = calculateAt(vehicle, start, end, rate(version), plan, from, to, amount);
-        return new Priced(version.id(), applyDeposit(quote, userId, end.atZoneSameInstant(BEIJING).toLocalDate()));
+        return new Priced(version.id(), applyDeposit(quote, userId,
+                end.atZoneSameInstant(BEIJING).toLocalDate(), gearbox(vehicle.id())));
     }
 
     /**
@@ -318,7 +323,7 @@ public class BookingPricing {
         Plan plan = planVersionId != null ? plan(planVersionId)
                 : original.protectionPlanId() == null ? null : plan(original.protectionPlanId());
         Quote next = calculateSegment(vehicle, start, end, rate(version), plan, from, to, relocation, true, "RENT");
-        next = applyDeposit(next, userId, end.atZoneSameInstant(BEIJING).toLocalDate());
+        next = applyDeposit(next, userId, end.atZoneSameInstant(BEIJING).toLocalDate(), gearbox(vehicle.id()));
         return result("MODIFY", String.valueOf(version.versionNo()), original, next, new BigDecimal(next.payable()),
                 new BigDecimal(next.payable()).subtract(new BigDecimal(original.payable())), next.items());
     }
@@ -622,9 +627,14 @@ public class BookingPricing {
      * 是否免押按租期结束日仍在有效期内判断，资格变化会同步改变报价指纹。
      */
     public Quote applyDeposit(Quote quote, Long userId, LocalDate throughDate) {
+        return applyDeposit(quote, userId, throughDate, "MANUAL");
+    }
+
+    public Quote applyDeposit(Quote quote, Long userId, LocalDate throughDate, String gearbox) {
         boolean vehicleWaived = false;
         if (userId != null) {
-            vehicleWaived = licenses.eligibility(userId, throughDate, "C1").depositFreeEligible();
+            vehicleWaived = licenses.eligibility(userId, throughDate, DriverLicenseService.requiredClass(gearbox))
+                    .depositFreeEligible();
         }
         return withDeposit(quote, vehicleWaived);
     }

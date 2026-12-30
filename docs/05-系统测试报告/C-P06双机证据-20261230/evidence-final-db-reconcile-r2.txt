@@ -1,0 +1,23 @@
+P06 A-SIDE / ROUND-2 / POST-TEST DB + FILE STORAGE RECONCILIATION
+Captured: 2026-12-30 10:54:08 +08:00
+Database: driveflow_perf_p06lanr2   Volume: driveflow_p06lanr2_driveflow_mysql
+Storage: D:\Docker\P06LAN\R2\files   (read-only audit; not rebuilt or cleared after B test)
+
+== file_asset ==
+rows=30, id_range=1..30, byte_size=5242880..5242880, distinct_uploader_id=1
+HANDOVER rows=15 bytes=78643200 uploader_id=2..2
+VEHICLE rows=15 bytes=78643200 uploader_id=2..2
+uploader=admin role=ADMIN uploader_id=2 rows=30
+mime image/jpeg rows=15
+mime image/png rows=15
+
+== admin_audit ==
+audit_rows=30, action=FILE_UPLOAD, target_type=FILE, actor_id=2..2
+target_check distinct_target_ids=30, matched_file_rows=30
+rental_order=0
+
+== D:\Docker\P06LAN\R2\files ==
+regular_files=30  subdirs=0
+total_bytes=157286400  files_of_5242880_bytes=30  other_sizes=0
+db_storage_key_to_disk matched=30 missing=0 extra=0 size_mismatch=0
+expected_total=157286400  actual_total=157286400  match=True

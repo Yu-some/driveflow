@@ -52,7 +52,11 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.verify;
 
 /** D1+D2 真实收银台表联调：时分单首付/押金、交车条件、超时补收、补款与结算解押、取消退款。 */
 @EnabledIfEnvironmentVariable(named = "RUN_MYSQL_TESTS", matches = "true")
@@ -165,6 +169,92 @@ class TimedSettlementIntegrationTest {
         db.update("UPDATE rental_order SET start_at=?,end_at=?,start_date=?,end_date=? WHERE id=?",
                 Timestamp.from(now.minusSeconds(1800)), Timestamp.from(now.plusSeconds(9000)),
                 LocalDate.now(ZONE), LocalDate.now(ZONE), id);
+    }
+
+    @Test
+    void licenseRequirementFollowsVehicleGearboxForQuotePaymentAndCheckout() {
+        long driverId = Long.parseLong(driver.id());
+        clearInvocations(licenses);
+        var autoQuote = orders.quote(new Dates(carId, startAt, endAt), driverId);
+        verify(licenses, atLeastOnce()).eligibility(anyLong(), any(), eq("C2"));
+
+        db.update("UPDATE vehicle SET gearbox='MANUAL' WHERE id=?", car);
+        clearInvocations(licenses);
+        orders.quote(new Dates(carId, startAt, endAt), driverId);
+        verify(licenses, atLeastOnce()).eligibility(anyLong(), any(), eq("C1"));
+        db.update("UPDATE vehicle SET gearbox='AUTO' WHERE id=?", car);
+
+        long id = Long.parseLong(orders.book(driver, UUID.randomUUID(),
+                new Booking(carId, startAt, endAt, autoQuote.quoteFingerprint(), 1L, 1L, null)).id());
+        orders.decide(id, admin, UUID.randomUUID(),
+                new com.driveflow.modules.order.OrderData.Review(Decision.APPROVE, null));
+        makePickupWindowNow(id);
+        clearInvocations(licenses);
+        payments.pay(driver, id, new Pay("INITIAL", false));
+        verify(licenses, atLeastOnce()).eligibility(anyLong(), any(), eq("C2"));
+        clearInvocations(licenses);
+        handovers.checkout(admin, id, UUID.randomUUID(), new HandoverInput(100, "正常", List.of()));
+        verify(licenses, atLeastOnce()).eligibility(anyLong(), any(), eq("C2"));
+    }
+
+    @Test
+    void newNaturalDayAndTimedOrdersBothEnforceLicenseAtCheckout() {
+        long driverId = Long.parseLong(driver.id());
+        // 走真实 DriverLicenseService：该测试账号没有审核通过的驾驶证。
+        org.mockito.Mockito.doCallRealMethod().when(licenses).eligibility(anyLong(), any(), anyString());
+
+        LocalDate today = ZonedDateTime.now(ZONE).toLocalDate();
+        var naturalQuote = orders.quote(new Dates(carId, today, today.plusDays(1)), driverId);
+        long naturalId = Long.parseLong(orders.book(driver, UUID.randomUUID(),
+                new Booking(carId, today, today.plusDays(1), naturalQuote.quoteFingerprint())).id());
+        orders.decide(naturalId, admin, UUID.randomUUID(),
+                new com.driveflow.modules.order.OrderData.Review(Decision.APPROVE, null));
+        assertEquals(Boolean.FALSE, db.queryForObject(
+                "SELECT license_check_exempt FROM rental_order WHERE id=?", Boolean.class, naturalId));
+        var deniedNatural = assertThrows(ResponseStatusException.class,
+                () -> handovers.checkout(admin, naturalId, UUID.randomUUID(),
+                        new HandoverInput(100, "正常", List.of())));
+        assertEquals("LICENSE_REQUIRED", deniedNatural.getReason());
+        assertEquals(APPROVED, orders.detail(naturalId, driver, false).status());
+
+        OffsetDateTime timedStart = day.plusDays(5).atTime(10, 0).atZone(ZONE).toOffsetDateTime();
+        OffsetDateTime timedEnd = day.plusDays(5).atTime(15, 0).atZone(ZONE).toOffsetDateTime();
+        long timedId = approvedTimedOrder(timedStart, timedEnd);
+        makePickupWindowNow(timedId);
+        var deniedTimed = assertThrows(ResponseStatusException.class,
+                () -> handovers.checkout(admin, timedId, UUID.randomUUID(),
+                        new HandoverInput(100, "正常", List.of())));
+        assertEquals("LICENSE_REQUIRED", deniedTimed.getReason());
+        assertEquals(APPROVED, orders.detail(timedId, driver, false).status());
+
+        doReturn(new DriverLicenseData.Eligibility("ELIGIBLE", true, false, "C1", today.plusYears(1)))
+                .when(licenses).eligibility(anyLong(), any(), anyString());
+        var naturalOut = handovers.checkout(admin, naturalId, UUID.randomUUID(),
+                new HandoverInput(100, "正常", List.of()));
+        assertEquals(RENTING, naturalOut.status());
+        assertEquals(APPROVED, orders.detail(timedId, driver, false).status(),
+                "自然日单成功后不应改变另一笔未通过资格校验的时分单");
+    }
+
+    @Test
+    void migratedNaturalDayOrderRemainsQueryableAndCheckoutAllowedWithoutLicense() {
+        org.mockito.Mockito.doCallRealMethod().when(licenses).eligibility(anyLong(), any(), anyString());
+        LocalDate today = ZonedDateTime.now(ZONE).toLocalDate();
+        var quote = orders.quote(new Dates(carId, today, today.plusDays(1)), Long.valueOf(driver.id()));
+        long id = Long.parseLong(orders.book(driver, UUID.randomUUID(),
+                new Booking(carId, today, today.plusDays(1), quote.quoteFingerprint())).id());
+        orders.decide(id, admin, UUID.randomUUID(),
+                new com.driveflow.modules.order.OrderData.Review(Decision.APPROVE, null));
+        // 模拟 V27 迁移已给迁移前的历史自然日单打上兼容标记。
+        db.update("UPDATE rental_order SET license_check_exempt=TRUE WHERE id=?", id);
+        assertEquals(APPROVED, orders.detail(id, driver, false).status());
+        assertTrue(orders.list(driver, false, null, null, 1, 100).items().stream()
+                .anyMatch(order -> order.id().equals(String.valueOf(id))));
+        var out = handovers.checkout(admin, id, UUID.randomUUID(), new HandoverInput(100, "正常", List.of()));
+        assertEquals(RENTING, out.status());
+        var returned = handovers.returnCar(admin, id, UUID.randomUUID(),
+                new HandoverInput(300, "正常", List.of()));
+        assertEquals(RETURNED, returned.status());
     }
 
     @Test

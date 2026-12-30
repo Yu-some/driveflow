@@ -83,6 +83,7 @@ export function licenseError(error: unknown) {
     LICENSE_EXPIRED: '驾驶证已过期，请检查有效期后重新提交。',
     LICENSE_ALREADY_BOUND: '该驾驶证已绑定其他账号。',
     INVALID_LICENSE_CLASS: '当前仅支持 C1、C2 小型汽车驾驶证。',
+    LICENSE_CLASS_MISMATCH: '准驾车型不符：手动挡车辆仅支持 C1，自动挡车辆支持 C1/C2。',
     INVALID_LICENSE_PERIOD: '驾驶证有效期起止不正确。',
     INVALID_LICENSE_NUMBER: '证件号码应为 6～32 位字母、数字或连字符。',
     INVALID_LICENSE_FILE: '请重新上传本人清晰的有效证件图片。',

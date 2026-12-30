@@ -47,6 +47,7 @@ class OrderIntegrationTest {
     @Autowired JdbcTemplate db;
     @Autowired OrderService orders;
     @MockitoSpyBean Availability calendar;
+    @MockitoSpyBean com.driveflow.modules.user.license.DriverLicenseService licenses;
     @Autowired OrderExpiry expiry;
     @Autowired TaskService tasks;
     @Autowired RuntimeService runtime;
@@ -89,6 +90,10 @@ class OrderIntegrationTest {
         var quote = orders.quote(dates);
         assertEquals("1998.00", quote.total());
         booking = new Booking(dates.vehicleId(), start, dates.endDate(), quote.quoteFingerprint());
+        doReturn(new com.driveflow.modules.user.license.DriverLicenseData.Eligibility(
+                "ELIGIBLE", true, false, "C1", booking.endDate().plusYears(1)))
+                .when(licenses).eligibility(org.mockito.ArgumentMatchers.anyLong(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString());
     }
 
     @AfterEach
