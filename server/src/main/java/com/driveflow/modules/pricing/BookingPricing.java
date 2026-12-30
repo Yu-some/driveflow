@@ -25,6 +25,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 
 import static org.springframework.http.HttpStatus.BAD_REQUEST;
@@ -629,6 +630,103 @@ public class BookingPricing {
     public BigDecimal overdueFee(String ruleVersion, BigDecimal dailyPrice, OffsetDateTime agreedEnd,
                                  OffsetDateTime actualReturn) {
         return overdueFee(dailyPrice, rateOf(ruleVersion), Duration.between(agreedEnd, actualReturn));
+    }
+
+    /**
+     * 提前归还重算：沿用原成交日价、计价版本、保障方案、还车店和异地费，按实际租期重新计算租金/保障/整备；
+     * 已享受的套餐和优惠券绝对抵扣额保留（套餐不再满足完整日门槛时取消，抵扣不超过实际可折租金）。
+     * 仅用于用户申请的提前还车退款，调用方仍负责比较原价并封顶，不会因重算向用户多收。
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Quote earlyReturnQuote(Quote original, Instant startAt, Instant actualReturn) {
+        Rate rate = rateOf(original.ruleVersion());
+        Plan plan = original.protectionPlanId() == null ? null : planVersion(original.protectionPlanId());
+        Vehicle vehicle = snapshotVehicle(original);
+        long pickup = original.pickupStoreId() == null ? 0L : original.pickupStoreId();
+        long destination = original.returnStoreId() == null ? pickup : original.returnStoreId();
+        OffsetDateTime from = startAt.atZone(BEIJING).toOffsetDateTime();
+        OffsetDateTime to = actualReturn.atZone(BEIJING).toOffsetDateTime();
+        // 归还时刻的秒数不足一分钟按已经开始的小时计，和 T16 尾段向上取整口径一致。
+        to = to.plusSeconds(59).truncatedTo(ChronoUnit.MINUTES);
+        if (to.isBefore(from)) to = from;
+        Quote base = calculateSegment(vehicle, from, to, rate, plan, pickup, destination,
+                new BigDecimal(original.relocationFee()), true, "RENT");
+        return retainOriginalDiscounts(original, base);
+    }
+
+    /** 自然日旧单的提前归还重算；提前当日归仍至少计一日。 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Quote earlyReturnQuote(Quote original, LocalDate startDate, LocalDate actualReturnDate) {
+        Rate rate = rateOf(original.ruleVersion());
+        Plan plan = original.protectionPlanId() == null ? null : planVersion(original.protectionPlanId());
+        Vehicle vehicle = snapshotVehicle(original);
+        long pickup = original.pickupStoreId() == null ? 0L : original.pickupStoreId();
+        long destination = original.returnStoreId() == null ? pickup : original.returnStoreId();
+        LocalDate end = actualReturnDate.isBefore(startDate.plusDays(1)) ? startDate.plusDays(1) : actualReturnDate;
+        Quote base = calculate(vehicle, startDate, end, rate, plan, pickup, destination,
+                new BigDecimal(original.relocationFee()));
+        return retainOriginalDiscounts(original, base);
+    }
+
+    private static Vehicle snapshotVehicle(Quote quote) {
+        return new Vehicle(0L, null, null, null, new BigDecimal(quote.dailyPrice()), "LISTED");
+    }
+
+    private static Quote retainOriginalDiscounts(Quote original, Quote base) {
+        BigDecimal packageSaving = itemSaving(original, "PACKAGE_DISCOUNT");
+        if (packageSaving.signum() > 0 && original.packageTerms() != null) {
+            int fullDays = base.dailyAmounts() == null ? 0 : base.dailyAmounts().size();
+            if (fullDays < original.packageTerms().minDays()) packageSaving = BigDecimal.ZERO;
+        }
+        BigDecimal couponSaving = itemSaving(original, "COUPON_DISCOUNT");
+        BigDecimal rent = new BigDecimal(base.subtotal()).subtract(new BigDecimal(base.discount()))
+                .add(itemAmount(base, "TAIL_HOURS"));
+        BigDecimal appliedPackage = packageSaving.min(rent.max(BigDecimal.ZERO)).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal availableForCoupon = rent.subtract(appliedPackage).max(BigDecimal.ZERO);
+        BigDecimal appliedCoupon = couponSaving.min(availableForCoupon).setScale(2, RoundingMode.HALF_UP);
+        if (appliedPackage.signum() == 0 && appliedCoupon.signum() == 0) return base;
+        List<Item> items = new ArrayList<>(base.items() == null ? List.of() : base.items());
+        if (appliedPackage.signum() > 0) {
+            Item saved = itemOf(original, "PACKAGE_DISCOUNT");
+            String label = saved == null ? "套餐优惠" : saved.label();
+            items.add(new Item("PACKAGE_DISCOUNT", label, "1", "-" + appliedPackage.toPlainString(),
+                    "-" + appliedPackage.toPlainString()));
+        }
+        if (appliedCoupon.signum() > 0) {
+            Item saved = itemOf(original, "COUPON_DISCOUNT");
+            String label = saved == null ? "优惠券" : saved.label();
+            items.add(new Item("COUPON_DISCOUNT", label, "1", "-" + appliedCoupon.toPlainString(),
+                    "-" + appliedCoupon.toPlainString()));
+        }
+        BigDecimal discount = new BigDecimal(base.discount()).add(appliedPackage).add(appliedCoupon)
+                .setScale(2, RoundingMode.HALF_UP);
+        BigDecimal total = new BigDecimal(base.payable()).subtract(appliedPackage).subtract(appliedCoupon)
+                .max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+        String fingerprint = fingerprint(base.quoteFingerprint() + "|EARLY:" + appliedPackage.toPlainString()
+                + ":" + appliedCoupon.toPlainString());
+        return new Quote(base.ruleVersion(), fingerprint, base.dailyAmounts(), base.subtotal(), discount.toPlainString(),
+                total.toPlainString(), base.dailyPrice(), base.minDays(), base.rate(), base.pickupStoreId(),
+                base.returnStoreId(), base.relocationFee(), items, total.toPlainString(), base.deposit(),
+                base.protectionPlanId(), base.protectionPlan(), base.protectionTerms(), base.packageTerms());
+    }
+
+    private static BigDecimal itemSaving(Quote quote, String code) {
+        if (quote.items() == null) return BigDecimal.ZERO;
+        return quote.items().stream().filter(item -> code.equals(item.code()))
+                .map(item -> new BigDecimal(item.amount()).abs())
+                .reduce(BigDecimal.ZERO, BigDecimal::add).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private static Item itemOf(Quote quote, String code) {
+        return quote.items() == null ? null : quote.items().stream()
+                .filter(item -> code.equals(item.code())).findFirst().orElse(null);
+    }
+
+    private static BigDecimal itemAmount(Quote quote, String code) {
+        if (quote.items() == null) return BigDecimal.ZERO;
+        return quote.items().stream().filter(item -> code.equals(item.code()))
+                .map(item -> new BigDecimal(item.amount()))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
     /**

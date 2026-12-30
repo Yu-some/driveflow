@@ -312,6 +312,53 @@ class TimedSettlementIntegrationTest {
     }
 
     @Test
+    void earlyReturnRefundRecalculatesActualRentAndSettlesRefund() {
+        long id = approvedTimedOrder(startAt, endAt);
+        payments.pay(driver, id, new Pay("INITIAL", false));
+        makePickupWindowNow(id);
+        handovers.checkout(admin, id, UUID.randomUUID(), new HandoverInput(100, "正常", List.of()));
+        var requested = orders.earlyReturnRefund(driver, id, UUID.randomUUID());
+        assertEquals(true, requested.requested());
+        assertEquals(false, requested.applied());
+        assertEquals("120.00", requested.originalRentAmount());
+        assertEquals("40.00", requested.rentAmount());
+        assertEquals("80.00", requested.refundAmount());
+
+        var returned = handovers.returnCar(admin, id, UUID.randomUUID(), new HandoverInput(200, "正常", List.of()));
+        assertEquals("40.00", returned.total());
+        var ledger = payments.ledger(driver, id);
+        assertEquals("40.00", ledger.payable());
+        assertEquals("80.00", ledger.refundable());
+        var settled = settlements.settle(admin, id, UUID.randomUUID());
+        assertEquals(SETTLED, settled.status());
+        assertEquals("40.00", settled.settlement().paidAmount());
+        var refunded = payments.ledger(driver, id);
+        assertEquals("0.00", refunded.refundable());
+        assertEquals("40.00", refunded.netPaid());
+        assertEquals(1, refunded.entries().stream().filter(e -> "REFUND".equals(e.kind()) && "80.00".equals(e.amount()))
+                .count());
+    }
+
+    @Test
+    void returnedOrderCanApplyEarlyReturnRefundBeforeSettlement() {
+        long id = approvedTimedOrder(startAt, endAt);
+        payments.pay(driver, id, new Pay("INITIAL", false));
+        makePickupWindowNow(id);
+        handovers.checkout(admin, id, UUID.randomUUID(), new HandoverInput(100, "正常", List.of()));
+        var returned = handovers.returnCar(admin, id, UUID.randomUUID(), new HandoverInput(200, "正常", List.of()));
+        assertEquals("120.00", returned.total());
+        var applied = orders.earlyReturnRefund(driver, id, UUID.randomUUID());
+        assertEquals(true, applied.applied());
+        assertEquals("40.00", applied.rentAmount());
+        assertEquals("80.00", applied.refundAmount());
+        assertEquals("40.00", payments.ledger(driver, id).payable());
+        var again = orders.earlyReturnRefund(driver, id, UUID.randomUUID());
+        assertEquals("80.00", again.refundAmount());
+        assertEquals("40.00", again.rentAmount());
+        assertEquals("40.00", payments.ledger(driver, id).payable());
+    }
+
+    @Test
     void timedOrderPaysDepositThenOverdueBalanceThenSettlesAndReleasesDeposits() {
         long id = approvedTimedOrder(startAt, endAt);
         // 未付款、未冻结押金：交车被拒（A2 交车前条件），此时真实 payment_entry 表已存在。

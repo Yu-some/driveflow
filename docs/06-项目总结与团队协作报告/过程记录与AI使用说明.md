@@ -228,3 +228,9 @@ B、D 的测试阶段 AI 使用、人工验证及学生修改由各自本人提�
 用户指出付款默认成功并缺少渠道/二维码体验。新增 C 预留 V24 `payment_session` 与 `payment_entry.channel`：`POST /orders/{id}/payment-sessions` 支持 INITIAL/BALANCE、WECHAT/ALIPAY/UNIONPAY，生成 10 分钟有效随机 qrToken 和对应渠道的模拟 payload；再次调用刷新并作废旧 PENDING 会话。`POST /orders/{id}/payments` 可带 `paymentSessionId`+`channel`，服务端在订单锁内校验本人、会话状态、过期、金额、订单版本/账单号及渠道；旧直付调用保持兼容，成功流水记录 channel。前端重写收银台：提供「首付 / 补款」类型选择（按当前可付状态启用）、三渠道选择、统一样式的模拟二维码卡片、实时倒计时、刷新二维码、模拟扫码支付成功；新增自绘 SVG 模拟二维码组件（不退真支付），流水回显渠道，零元首付保留直接确认并冻结押金。
 
 验证：空 `driveflow_test` 库 24 个迁移到 v30；全量 **174 项通过，0 失败/错误/跳过**；新增 `TimedSettlementIntegrationTest.paymentQrSessionsExpireRefreshAndBindChannel` 覆盖刷新作废旧码、旧码不可付、十分钟过期、确认绑定渠道并写 PAID/payment_entry_id；前端 `vue-tsc --noEmit`、ESLint、Vite build 通过。二维码为演示图形，不接真实支付渠道或扫码回调。
+
+## 2026-12-30 提前还车退款
+
+用户要求修改「提前还车不退原租金」并补前端入口。新规则：用户在租时可在订单详情点击「申请提前还车退款」登记，归还后仍可申请；实际归还早于约定时，按成交日价、计价版本、保障方案、门店和异地费，用实际租期重算租金/保障/整备费（自然日至少一日；套餐/券按原绝对抵扣额保留并受实际可折租金封顶；重算更高时封顶原应收）。在租时登记 `EARLY_REFUND_REQUEST` 后，人工归还和自助归还复核通过均通过 `billCutoff` 自动在归还时重算；已归还待结算也可调用 `POST /orders/{id}/early-return-refund` 立即重算。重算只改 `rent_amount` 和冻结账单的 `originalRentAmount/earlyReturnRefund`，不修改成交 `quote_snapshot`；资金仍走结算 `refundOverpaid` 的 `REFUND` 流水，押金解押不变。未申请不自动重算，保留原规则与历史账单。
+
+影响面同步：业务规则、接口清单/规范、数据字典、静态原型 FAQ、用户订单详情价格与账单、订单详情操作事件；新增 `EarlyReturnRefundPanel.vue`，自助还车页与预约提示同步说明。验证：`TimedSettlementIntegrationTest` 新增 2 项覆盖在租申请→归还自动重算→结算退款、归还后申请及重复调用幂等；全量 **176 项通过，0 失败/错误/跳过**；前端 `vue-tsc --noEmit`、ESLint、Vite build 通过。未做浏览器人工走查。

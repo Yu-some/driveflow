@@ -69,6 +69,18 @@ export interface Order {
   paidAmount?: string
   settlement?: { receiptNo: string, paidAmount: string, paidAt: string }
   receipts?: Receipt[]
+  originalRentAmount?: string | null
+  earlyReturnRefund?: string | null
+}
+export interface EarlyReturnRefund {
+  orderId: string
+  requested: boolean
+  applied: boolean
+  originalRentAmount: string
+  rentAmount: string
+  refundAmount: string
+  actualReturnAt?: string | null
+  message: string
 }
 export interface Page<T> { items: T[], total: number }
 export interface Dates {
@@ -134,6 +146,7 @@ export function orderError(error: unknown) {
     PAYMENT_AMOUNT_CHANGED: '应付金额已变化，请刷新二维码后重新扫码。',
     ALREADY_PAID: '该订单已支付，请刷新收银台。',
     NOTHING_DUE: '当前没有需要支付的金额。',
+    NOT_EARLY: '当前未早于约定归还时间，不能申请提前还车退款。',
     ORDER_VERSION_CHANGED: '订单已发生变化，请刷新后重新确认。',
     PRICE_CHANGED: '报价已更新，请重新试算并确认。',
     RELEASE_CONFIRM_REQUIRED: '请先确认释放受影响的还车预约并重新预约。',
@@ -163,4 +176,10 @@ export function orderError(error: unknown) {
     PRICING_UNAVAILABLE: '门店尚未发布计价规则。',
   }
   return messages[error.code] || error.message
+}
+
+export function earlyReturnRefund(orderId: string) {
+  return request<EarlyReturnRefund>('/orders/' + orderId + '/early-return-refund', {
+    method: 'POST', headers: { 'Idempotency-Key': crypto.randomUUID() },
+  })
 }
