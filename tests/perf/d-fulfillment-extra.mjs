@@ -185,8 +185,10 @@ async function main() {
   // ---------- B 自助还车复核 ----------
   fixture()
   const b = await bookAndPay(driver, storePickup)
-  // 自助还车要求归还门店开户自助还车能力（开关由总部下发）。
-  await ok(`admin/stores/${RETURN_STORE}/self-service`, hq, { selfCheckout: false, selfReturn: true }, null, 'PATCH')
+  // 自助还车要求归还门店开户自助还车能力（开关由总部下发）。原值记下来，跑完还原，避免改动共享的门店配置。
+  const capBefore = await ok(`stores/${RETURN_STORE}/self-service`, driver)
+  await ok(`admin/stores/${RETURN_STORE}/self-service`, hq,
+    { selfCheckout: capBefore.selfCheckout, selfReturn: true }, null, 'PATCH')
   const cap = await ok(`stores/${RETURN_STORE}/self-service`, driver)
   record('自助服务能力', { capability: JSON.stringify(cap).slice(0, 200) })
   assert.equal(cap.selfReturn, true, 'self return must be enabled for the return store')
@@ -245,6 +247,12 @@ async function main() {
   record('逾期单结算', { api: settledC?.status ?? null, order: settleRowC[0], receivable: settleRowC[1], netPaid: settleRowC[2], balance: settleRowC[3] })
   assert.equal(settleRowC[0], 'SETTLED')
   assert.equal(Number(settleRowC[3]), 0, 'settlement balance must be cleared')
+
+  // 还原门店自助开关，跑完不在共享库留痕迹。
+  await ok(`admin/stores/${RETURN_STORE}/self-service`, hq,
+    { selfCheckout: capBefore.selfCheckout, selfReturn: capBefore.selfReturn }, null, 'PATCH')
+  const capAfter = await ok(`stores/${RETURN_STORE}/self-service`, driver)
+  record('门店开关还原', { capability: JSON.stringify(capAfter) })
 
   const outDir = join(env.PERF_OUT || 'server/target/perf-d', 'extra-' + Date.now())
   mkdirSync(outDir, { recursive: true })
