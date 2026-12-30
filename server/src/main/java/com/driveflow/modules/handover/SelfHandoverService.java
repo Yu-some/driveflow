@@ -131,7 +131,7 @@ public class SelfHandoverService {
             if (Boolean.TRUE.equals(input.simulateFailure()))
                 throw new ResponseStatusException(CONFLICT, "UNLOCK_FAILED");
             boolean window = row.startAt() != null
-                    ? !now.isBefore(row.startAt()) && now.isBefore(Availability.pickupDeadline(row.startAt(), row.endAt()))
+                    ? Availability.withinPickupWindow(row.startAt(), row.endAt(), now)
                     : row.startDate().equals(availability.today());
             if (!window) throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
             requireCurrentVehicle(row, input);

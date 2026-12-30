@@ -26,6 +26,8 @@ import static org.springframework.http.HttpStatus.CONFLICT;
 @Service
 public class Availability {
     public static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
+    /** 分时订单最早出车：约定取车时刻前 2 小时。 */
+    public static final Duration PICKUP_EARLY = Duration.ofHours(2);
     /** 未取车保留：约定取车后 2 小时或约定归还时刻，取较早者。 */
     public static final Duration PICKUP_GRACE = Duration.ofHours(2);
     private static final long SLOT_SECONDS = 1800; // 半小时一档
@@ -108,6 +110,12 @@ public class Availability {
 
     public static Instant pickupDeadline(Row row) {
         return row.startAt() == null ? null : pickupDeadline(row.startAt(), row.endAt());
+    }
+
+    /** 分时订单出车窗口：约定取车前 2 小时至 min(约定取车后 2 小时，约定归还) 前。 */
+    public static boolean withinPickupWindow(Instant startAt, Instant endAt, Instant now) {
+        if (startAt == null || endAt == null || now == null) return false;
+        return !now.isBefore(startAt.minus(PICKUP_EARLY)) && now.isBefore(pickupDeadline(startAt, endAt));
     }
 
     // 下架或维保前，调用方已锁车。租期上限不能用作预约提前量上限。

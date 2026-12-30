@@ -199,6 +199,49 @@ class TimedSettlementIntegrationTest {
     }
 
     @Test
+    void operatorCanPickUpTwoHoursEarlyButNotBeforeTheWindow() {
+        long id = approvedTimedOrder(startAt, endAt);
+        payments.pay(driver, id, new Pay("INITIAL", false));
+        LocalDate today = ZonedDateTime.now(ZONE).toLocalDate();
+        Instant now = Instant.now();
+        Instant tooEarlyStart = now.plusSeconds(7200 + 120);
+        db.update("UPDATE rental_order SET start_at=?,end_at=?,start_date=?,end_date=? WHERE id=?",
+                Timestamp.from(tooEarlyStart), Timestamp.from(tooEarlyStart.plusSeconds(18000)), today, today, id);
+        var denied = assertThrows(ResponseStatusException.class,
+                () -> handovers.checkout(admin, id, UUID.randomUUID(),
+                        new HandoverInput(100, "正常", List.of())));
+        assertEquals("INVALID_STATE", denied.getReason());
+        assertEquals(APPROVED, orders.detail(id, driver, false).status());
+
+        Instant earlyStart = now.plusSeconds(3600);
+        db.update("UPDATE rental_order SET start_at=?,end_at=? WHERE id=?",
+                Timestamp.from(earlyStart), Timestamp.from(earlyStart.plusSeconds(18000)), id);
+        var out = handovers.checkout(admin, id, UUID.randomUUID(),
+                new HandoverInput(100, "正常", List.of()));
+        assertEquals(RENTING, out.status());
+    }
+
+    @Test
+    void earlyPickupCannotTakeVehicleFromEarlierUnfinishedReservation() {
+        OffsetDateTime earlierEnd = startAt.plusHours(2);
+        OffsetDateTime laterStart = earlierEnd.plusMinutes(30);
+        long earlier = approvedTimedOrder(startAt, earlierEnd);
+        long later = approvedTimedOrder(laterStart, laterStart.plusHours(5));
+        payments.pay(driver, later, new Pay("INITIAL", false));
+        Instant now = Instant.now();
+        LocalDate today = ZonedDateTime.now(ZONE).toLocalDate();
+        db.update("UPDATE rental_order SET start_at=?,end_at=? WHERE id=?",
+                Timestamp.from(now.minusSeconds(3600)), Timestamp.from(now.plusSeconds(1800)), earlier);
+        db.update("UPDATE rental_order SET start_at=?,end_at=?,start_date=?,end_date=? WHERE id=?",
+                Timestamp.from(now.plusSeconds(3600)), Timestamp.from(now.plusSeconds(21600)), today, today, later);
+        var denied = assertThrows(ResponseStatusException.class,
+                () -> handovers.checkout(admin, later, UUID.randomUUID(),
+                        new HandoverInput(100, "正常", List.of())));
+        assertEquals("INVALID_STATE", denied.getReason());
+        assertEquals(APPROVED, orders.detail(later, driver, false).status());
+    }
+
+    @Test
     void newNaturalDayAndTimedOrdersBothEnforceLicenseAtCheckout() {
         long driverId = Long.parseLong(driver.id());
         // 提交预约时也校验驾驶资格：预约阶段沿用 setup 的合格桩构造新单，交车前再切回真实服务。
