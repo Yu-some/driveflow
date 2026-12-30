@@ -11,7 +11,7 @@ const port = Number(env.PERF_PORT || 18239)
 export const day = n => new Date(Date.now() + (8 + 24*n)*3600000).toISOString().slice(0,10)
 export const dates = (id, n) => ({vehicleId:String(id), startDate:day(n), endDate:day(n+7)})
 export function sql(input) {
-  return execFileSync(env.MYSQL || 'mysql', ['--no-defaults','--protocol=TCP','-h','127.0.0.1',
+  return execFileSync(env.MYSQL || 'mysql', ['--no-defaults','--default-character-set=utf8mb4','--protocol=TCP','-h','127.0.0.1',
     '-P',String(Number(env.DB_PORT)), '-u',env.DB_USER || 'driveflow','-N','-B',db], {
     input, encoding:'utf8', maxBuffer:32*1024*1024, env:{...env, MYSQL_PWD:env.DB_PASSWORD}
   }).trim()
@@ -36,6 +36,20 @@ export async function login(username, admin=false) {
   assert.ok(session.accessToken && session.user.username===username && session.user.role===(admin?'ADMIN':'USER'))
   return session.accessToken
 }
+
+export async function uploadHandoverPhoto(token, owner = false) {
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAANUlEQVR4nGPkyP7FgAoed7IyMDAwYRVFl4CLokggiyIk0EShEpiiDAwMjK+//McUxeIqOAAA6EsNAFH60G4AAAAASUVORK5CYII=', 'base64')
+  const body = new FormData()
+  body.append('scope', 'HANDOVER')
+  body.append('file', new Blob([png], { type: 'image/png' }), 'performance-fixture.png')
+  const response = await fetch(`http://127.0.0.1:${port}/api/v1/${owner ? 'me/' : ''}files`, {
+    method: 'POST', headers: { Authorization: 'Bearer ' + token }, body, signal: AbortSignal.timeout(15000)
+  })
+  const result = await response.json()
+  assert.equal(response.status, 201, 'Upload handover fixture: ' + result.code)
+  return String(result.data.id)
+}
+
 export async function book(token, input) {
   const {quoteFingerprint} = await api('quotes',token,input)
   const order = await api('orders',token,{...input,quoteFingerprint})
