@@ -71,6 +71,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/v1/files").hasAnyRole("ADMIN", "BRANCH")
                         .requestMatchers("/api/v1/admin/tasks", "/api/v1/admin/orders/**", "/api/v1/admin/vehicles/**",
                                 "/api/v1/admin/transfers", "/api/v1/admin/returns", "/api/v1/admin/network",
+                                "/api/v1/admin/transfer-requests", "/api/v1/admin/transfer-requests/**",
                                 "/api/v1/admin/statistics/stores", "/api/v1/admin/service-requests",
                                 "/api/v1/admin/service-requests/**", "/api/v1/admin/self-returns",
                                 "/api/v1/admin/after-rental-cases")

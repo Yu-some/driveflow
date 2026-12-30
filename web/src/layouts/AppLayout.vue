@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { HomeFilled, DataAnalysis, Tickets, Checked, Location, Service, Van, OfficeBuilding,
+import { HomeFilled, DataAnalysis, Tickets, Checked, Location, Service, Van, Connection, OfficeBuilding,
   PriceTag, User, Postcard, Reading, Picture, Fold, Expand, Menu } from '@element-plus/icons-vue'
 import { tasks } from '../api/workflow'
 import { listServiceRequests } from '../api/trip'
@@ -29,7 +29,8 @@ const drawer = ref<HTMLDialogElement>()
 const groups = [
   { title:'工作概览', items:[['工作台','/admin',HomeFilled], ['经营大屏','/admin/dashboard',DataAnalysis]] },
   { title:'业务办理', items:[['订单管理','/admin/orders',Tickets], ['审批任务','/admin/tasks',Checked],
-    ['门店与还车','/admin/stores',Location], ['服务工单','/admin/service-requests',Service]] },
+    ['门店与还车','/admin/stores',Location], ['车辆调拨','/admin/transfers',Connection],
+    ['服务工单','/admin/service-requests',Service]] },
   { title:'资源管理', items:[['车辆管理','/admin/vehicles',Van], ['门店配置','/admin/store-config',OfficeBuilding],
     ['计价规则','/admin/pricing',PriceTag]] },
   { title:'用户管理', items:[['账号管理','/admin/users',User], ['驾驶资格审核','/admin/licenses',Postcard]] },
