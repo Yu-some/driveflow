@@ -348,7 +348,7 @@ async function submit() {
           <p v-if="!confirming" class="split">预估总价<strong>¥{{ price.total }}</strong></p>
           <QuoteDetails v-else :quote="price" :start="start" />
           <p class="note">{{ name(price.pickupStoreId) }} 取车 → {{ name(price.returnStoreId) }} 还车。{{ mode === 'TIME'
-            ? '分时订单按北京时间半小时一档，须在门店营业时间内。整备间隔按计价规则判断，未取车保留至约定取车后 2 小时或约定归还时刻（取较早者）。提前还车可在订单详情申请退款，按实际租期重算差额。'
+            ? '分时订单按北京时间半小时一档，须在门店营业时间内。整备间隔按计价规则判断，约定取车前后各 2 小时内可办理出车，未取车保留至约定取车后 2 小时或约定归还时刻（取较早者）。提前还车可在订单详情申请退款，按实际租期重算差额。'
             : '提前还车可在订单详情申请按实际租期重算退款；超期按原基础日租补收。' }}</p>
           <p v-if="session.user?.role === 'ADMIN'">管理员可试算费用，预约由租车用户本人提交。</p>
           <button v-else-if="!confirming" type="button" class="go full" :disabled="busy" @click="changeStep(true)">立即预订</button>

@@ -449,8 +449,17 @@ public class OrderService {
             case RENTING -> {
                 Instant now = availability.now();
                 boolean pickupWindow = row.startAt() != null
-                        ? !now.isBefore(row.startAt()) && now.isBefore(Availability.pickupDeadline(row.startAt(), row.endAt()))
+                        ? Availability.withinPickupWindow(row.startAt(), row.endAt(), now)
                         : row.startDate().equals(availability.today());
+                // 提前出车不能抢占更早一笔尚未完成的预约；正常的相邻订单仍须等待前单出车、归还或释放。
+                boolean earlierActiveClaim = row.startAt() != null && db.sql("""
+                        SELECT EXISTS(
+                          SELECT 1 FROM rental_order o
+                           WHERE o.vehicle_id=? AND o.id<>? AND o.status IN ('PENDING','APPROVED')
+                             AND o.start_at IS NOT NULL AND o.start_at < ?
+                             AND ? < LEAST(DATE_ADD(o.start_at, INTERVAL 2 HOUR), o.end_at))
+                        """).params(row.vehicleId(), row.id(), Timestamp.from(row.startAt()), Timestamp.from(now))
+                        .query(Boolean.class).single();
                 boolean previousSettledInPrep = row.startAt() == null || db.sql("""
                         SELECT EXISTS(
                           SELECT 1 FROM rental_order o
@@ -462,7 +471,7 @@ public class OrderService {
                         """).params(row.vehicleId(), row.id(), java.sql.Timestamp.from(now)).query(Boolean.class).single() == false;
                 if (pricing.location(row.vehicleId()) != row.pickupStoreId()
                         || !"LISTED".equals(pricing.lockVehicle(row.vehicleId()).status())
-                        || !pickupWindow || !previousSettledInPrep || !db.sql("""
+                        || !pickupWindow || earlierActiveClaim || !previousSettledInPrep || !db.sql("""
                         SELECT id FROM rental_order WHERE vehicle_id=? AND status='RENTING' FOR UPDATE
                         """).param(row.vehicleId()).query(Long.class).list().isEmpty()) {
                     throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
