@@ -464,7 +464,8 @@ async function nfr35() {
   await resetTransfersVehicles(vehicles)
   const reports = []
   const branchResults = {}
-  for (const branch of ['submit', 'reject', 'approve']) {
+  const onlyBranches = env.NFR35_BRANCHES ? env.NFR35_BRANCHES.split(',').map(value => value.trim()).filter(Boolean) : null
+  for (const branch of ['submit', 'reject', 'approve'].filter(branch => !onlyBranches || onlyBranches.includes(branch))) {
     for (let round = 1; round <= rounds; round++) {
       await resetTransfersVehicles(vehicles)
       const clients = vehicles.map((vehicleId, i) => ({ vehicleId, origStore: i + 1, currentStore: i + 1,
