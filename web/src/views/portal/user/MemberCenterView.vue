@@ -163,7 +163,7 @@ function openOrder(id: string) {
     <template v-else>
       <p v-if="error" class="note warning" role="alert">{{ error }}</p>
       <div class="member-stats">
-        <article class="box stat"><span>积分余额</span><strong>{{ loading && !points ? '—' : points?.total ?? 0 }}</strong><small>评价成功后按实收入账</small></article>
+          <article class="box stat"><span>可用积分</span><strong>{{ loading && !points ? '—' : points?.total ?? 0 }}</strong><small>评价成功后按实收入账</small></article>
         <article class="box stat"><span>收藏车辆</span><strong>{{ loading && !orders.length && !favorites.length ? '—' : favorites.length }}</strong><small>登录后跨会话保留</small></article>
         <article class="box stat"><span>待评价订单</span><strong>{{ loading ? '—' : pendingOrders.length }}</strong><small>仅已结算本人订单</small></article>
         <article class="box stat"><span>已发表评价</span><strong>{{ loading ? '—' : reviews.length }}</strong><small>每笔订单一次</small></article>
@@ -178,7 +178,7 @@ function openOrder(id: string) {
           <div class="split">
             <div>
               <h3><DriveIcon name="coins" />积分明细</h3>
-              <p class="sub">已结算订单评价成功后，按订单实收每满 1 元积 1 分（向下取整），每单只入账一次。重复评价或结算回调不会重复发分。</p>
+              <p class="sub">已结算订单评价成功后，按订单实收每满 1 元积 1 分（向下取整），每单只入账一次。每满 10,000 积分可在预订时抵 10 元；下单占用，取消、拒绝或过期退回，结算后正式扣减。</p>
             </div>
             <strong class="total-points">{{ points?.total ?? 0 }}<small> 积分</small></strong>
           </div>
@@ -191,7 +191,7 @@ function openOrder(id: string) {
                   <button class="link" @click="openOrder(String(entry.orderId))">查看订单</button>
                 </span>
               </div>
-              <strong class="plus">+{{ entry.points }}</strong>
+              <strong :class="entry.points >= 0 ? 'plus' : 'minus'">{{ entry.points > 0 ? '+' : '' }}{{ entry.points }}</strong>
             </li>
           </ul>
         </section>
@@ -346,6 +346,7 @@ function openOrder(id: string) {
 .ledger li { display:flex; align-items:center; justify-content:space-between; gap:14px; padding:14px 0; border-top:1px solid var(--line); }
 .ledger li div { display:grid; gap:4px; min-width:0; }
 .ledger .plus { color:#087443; font-size:20px; white-space:nowrap; }
+.ledger .minus { color:#b93c2a; font-size:20px; white-space:nowrap; }
 .link { padding:0; background:none; color:#075ed5; text-decoration:underline; font-size:inherit; }
 .favorite-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); gap:18px; margin-top:18px; }
 .favorite { border:1px solid var(--line); border-radius:12px; padding:16px; min-width:0; }

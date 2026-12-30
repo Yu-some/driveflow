@@ -37,6 +37,8 @@ export interface Quote {
   protectionPlanId?: number | null
   protectionPlan?: string | null
   protectionTerms?: string | null
+  usedPoints?: number
+  pointsDiscount?: string
 }
 export interface ChangeLine { code: string, label: string, before: string, after: string, delta: string }
 export interface ChangeQuote {

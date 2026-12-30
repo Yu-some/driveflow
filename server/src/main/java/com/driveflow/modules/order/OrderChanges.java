@@ -454,7 +454,8 @@ public class OrderChanges {
         Long planId = t.planVersionId() != null ? t.planVersionId() : old.protectionPlanId();
         var vehicle = pricing.lockVehicle(row.vehicleId());
         Priced priced = pricing.routeAt(vehicle, t.startAt(), t.endAt(), row.pickupStoreId(), dest, planId, row.userId());
-        Quote nq = promotions.retainPromotions(old, priced.quote(), row.couponCode());
+        Quote nq = PromotionPricing.retainPoints(old,
+                promotions.retainPromotions(old, priced.quote(), row.couponCode()));
         BigDecimal oldPayable = row.rentAmount().add(row.relocationFee());
         BigDecimal total = new BigDecimal(nq.total()).setScale(2, RoundingMode.HALF_UP);
         BigDecimal delta = total.subtract(oldPayable).setScale(2, RoundingMode.HALF_UP);
@@ -820,7 +821,8 @@ public class OrderChanges {
         return new Quote(old.ruleVersion(), fingerprint, amounts, subtotal.toPlainString(), discount.toPlainString(),
                 total.toPlainString(), old.dailyPrice(), old.minDays(), old.rate(), old.pickupStoreId(),
                 old.returnStoreId(), old.relocationFee(), items, total.toPlainString(), old.deposit(),
-                old.protectionPlanId(), old.protectionPlan(), old.protectionTerms(), old.packageTerms());
+                old.protectionPlanId(), old.protectionPlan(), old.protectionTerms(), old.packageTerms(),
+                old.usedPoints(), old.pointsDiscount());
     }
 
     private static String sha256(String material) {

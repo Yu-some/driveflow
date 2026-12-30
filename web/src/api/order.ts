@@ -23,6 +23,8 @@ export interface Quote {
   protectionPlanId?: number | null
   protectionPlan?: string | null
   protectionTerms?: string | null
+  usedPoints?: number
+  pointsDiscount?: string
 }
 export interface Receipt { kind: string, occurredAt: string, mileageKm: number, condition: string, energyLevel?: string | null, photoIds: string[], swapChangeId?: number | null }
 export interface PickupGuide {
@@ -86,7 +88,7 @@ export interface EarlyReturnRefund {
 export interface Page<T> { items: T[], total: number }
 export interface Dates {
   pickupStoreId?: number, returnStoreId?: number, vehicleId: string, protectionPlanId?: number,
-  startAt: string, endAt: string, couponCode?: string, packageCode?: string,
+  startAt: string, endAt: string, couponCode?: string, packageCode?: string, usePoints?: boolean,
 }
 export function quote(input: Dates) {
   return request<Quote>('/quotes', { method: 'POST', body: JSON.stringify(input) })
@@ -138,6 +140,9 @@ export function orderError(error: unknown) {
     INVALID_COUPON: '优惠券当前不可用，请重新选择。',
     COUPON_THRESHOLD: '本次租金未满足所选优惠券的使用条件。',
     CHANGE_COUPON_EXCEEDS_RENT: '新行程的租金低于原券抵扣金额，请调整行程后再试。',
+    POINTS_NOT_ENOUGH: '可用积分不足 10,000，暂不能使用积分抵扣。',
+    POINTS_NOT_ELIGIBLE: '请使用租车用户账号登录后使用积分抵扣。',
+    POINTS_AMOUNT_MISMATCH: '积分抵扣金额与当前规则不一致，请重新试算。',
     PAYMENT_REQUIRED: '尚未完成首次付款或押金冻结，请先到收银台办理。',
     INVALID_PAYMENT_CHANNEL: '请选择支持的模拟付款渠道。',
     PAYMENT_SESSION_NOT_FOUND: '付款二维码不存在，请重新生成。',

@@ -5,6 +5,7 @@ import com.driveflow.modules.order.Availability;
 import com.driveflow.modules.pricing.BookingPricing.Quote;
 import com.driveflow.modules.user.entity.Account.UserView;
 import com.driveflow.modules.user.service.CouponWalletService;
+import com.driveflow.modules.user.service.PointWalletService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
@@ -17,6 +18,7 @@ import java.time.OffsetDateTime;
 import java.util.List;
 
 import static org.springframework.http.HttpStatus.BAD_REQUEST;
+import static org.springframework.http.HttpStatus.FORBIDDEN;
 
 /**
  * B 的独立试算入口，只接受分时 startAt/endAt，支持选择保障方案与套餐/优惠。
@@ -28,7 +30,7 @@ public class PricingQuotes {
     public record Preview(@NotNull @Pattern(regexp = "[1-9][0-9]{0,17}") String vehicleId,
                           OffsetDateTime startAt, OffsetDateTime endAt,
                           Long pickupStoreId, Long returnStoreId, Long protectionPlanId, String packageCode,
-                          String couponCode) {}
+                          String couponCode, boolean usePoints) {}
 
     /**
      * B 的改单/续租试算入口，供 A 的订单变更接口复用前先行验证。
@@ -45,13 +47,15 @@ public class PricingQuotes {
     private final PromotionPricing promotions;
     private final Availability availability;
     private final CouponWalletService coupons;
+    private final PointWalletService points;
 
     public PricingQuotes(BookingPricing pricing, PromotionPricing promotions, Availability availability,
-                         CouponWalletService coupons) {
+                         CouponWalletService coupons, PointWalletService points) {
         this.pricing = pricing;
         this.promotions = promotions;
         this.availability = availability;
         this.coupons = coupons;
+        this.points = points;
     }
 
     @PostMapping("/quotes")
@@ -74,7 +78,12 @@ public class PricingQuotes {
         String couponCode = input.couponCode();
         List<String> eligible = couponCode == null || couponCode.isBlank()
                 ? List.of() : coupons.eligibleCouponCodes(actor);
-        return promotions.apply(base, input.packageCode(), eligible, couponCode);
+        Quote quote = promotions.apply(base, input.packageCode(), eligible, couponCode);
+        if (!input.usePoints()) return quote;
+        if (actor == null || !"USER".equals(actor.role())) {
+            throw new ResponseStatusException(FORBIDDEN, "POINTS_NOT_ELIGIBLE");
+        }
+        return PromotionPricing.applyPoints(quote, points.available(Long.parseLong(actor.id())));
     }
 
     @PostMapping("/change-quotes")

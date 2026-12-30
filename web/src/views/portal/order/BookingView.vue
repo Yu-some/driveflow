@@ -6,7 +6,7 @@ import { ApiError } from '../../../api/client'
 import { orderError, orderWriter, quote, type Page, type Quote } from '../../../api/order'
 import { bookingOffers, promotions, type Plan, type RentalPackage } from '../../../api/pricing'
 import { today, plus, vehicle, timedCalendar, type Vehicle } from '../../../api/vehicle'
-import { listMyCoupons, memberError, vehicleReviews, type MemberReview, type UserCoupon } from '../../../api/member'
+import { getPoints, listMyCoupons, memberError, vehicleReviews, type MemberReview, type UserCoupon } from '../../../api/member'
 import { getDriverLicense, licenseError as licenseErrorText, type DriverLicense } from '../../../api/license'
 import QuoteDetails from '../../../components/QuoteDetails.vue'
 import CarPhoto from '../../../components/CarPhoto.vue'
@@ -44,6 +44,9 @@ const optionError = ref('')
 const couponCode = ref('')
 const coupons = ref<UserCoupon[]>([])
 const couponError = ref('')
+const pointsBalance = ref(0)
+const pointsError = ref('')
+const usePoints = ref(false)
 const price = ref<Quote>()
 const busy = ref(false)
 const error = ref('')
@@ -102,7 +105,8 @@ const licenseNotice = computed(() => {
 })
 function payload() {
   const selection = { ...trip, vehicleId: id, couponCode: couponCode.value || undefined,
-    protectionPlanId: protectionPlanId.value, packageCode: packageCode.value || undefined }
+    protectionPlanId: protectionPlanId.value, packageCode: packageCode.value || undefined,
+    usePoints: usePoints.value }
   return { ...selection, startAt:startAt.value, endAt:endAt.value }
 }
 const confirming = computed(() => route.query.step === 'confirm')
@@ -152,20 +156,23 @@ watch([start, end, startTime, endTime], () => {
   timeAvailable.value = undefined
   error.value = ''
 })
-watch([couponCode, protectionPlanId, packageCode], () => { price.value = undefined; error.value = '' })
+watch([couponCode, protectionPlanId, packageCode, usePoints], () => { price.value = undefined; error.value = '' })
 watch(() => session.user?.id, async (userId, _, cleanup) => {
   coupons.value = []
   couponCode.value = ''
   couponError.value = ''
+  pointsBalance.value = 0
+  pointsError.value = ''
+  usePoints.value = false
   if (!userId || session.user?.role !== 'USER') return
   let current = true
   cleanup(() => { current = false })
-  try {
-    const result = await listMyCoupons()
-    if (current) coupons.value = result.filter(c => c.eligibleNow)
-  } catch (e) {
-    if (current) couponError.value = memberError(e)
-  }
+  const [couponResult, pointsResult] = await Promise.allSettled([listMyCoupons(), getPoints()])
+  if (!current) return
+  if (couponResult.status === 'fulfilled') coupons.value = couponResult.value.filter(c => c.eligibleNow)
+  else couponError.value = memberError(couponResult.reason)
+  if (pointsResult.status === 'fulfilled') pointsBalance.value = pointsResult.value.total
+  else pointsError.value = '会员积分暂时无法加载，仍可继续预订。'
 }, { immediate: true })
 watch(() => session.user?.id, () => { void loadLicense() }, { immediate: true })
 async function refresh() {
@@ -223,6 +230,7 @@ async function submit() {
     if (e instanceof ApiError && e.code === 'PRICE_CHANGED') price.value = e.data as Quote
     error.value = orderError(e)
     if (e instanceof ApiError && e.code.startsWith('COUPON_')) price.value = undefined
+    if (e instanceof ApiError && e.code.startsWith('POINTS_')) price.value = undefined
     if (e instanceof ApiError && (e.code.startsWith('LICENSE_') || e.code === 'RENEWAL_LICENSE_REQUIRED')) {
       await loadLicense()
     }
@@ -316,6 +324,11 @@ async function submit() {
           </select>
         </label>
         <p v-if="couponError" class="sub" role="status">暂时无法加载券包，仍可继续预订。</p>
+        <label class="points-option">
+          <span><input v-model="usePoints" type="checkbox" :disabled="busy || pointsBalance < 10000"> 使用积分抵扣</span>
+          <small>可用 {{ pointsBalance }} 积分，每满 10,000 积分抵 10 元；取消、拒绝或过期退回，结算后正式扣减。</small>
+        </label>
+        <p v-if="pointsError" class="sub" role="status">{{ pointsError }}</p>
         </template>
         <button class="soft full" :disabled="busy || optionsLoading || packageIneligible">更新时刻与报价</button>
         <p v-if="error" role="alert" class="note warning">{{ error }}</p>
@@ -382,5 +395,9 @@ async function submit() {
 .license-gate.ok .pill { background:#e5f8ef; color:#0b7949; }
 .license-gate.warn .pill { background:#fff0ee; color:#b93c2a; }
 .license-gate .sub { margin:6px 0 0; }
+.points-option { display:grid; gap:4px; margin-top:12px; }
+.points-option span { display:flex; align-items:center; gap:8px; font-weight:600; }
+.points-option input { width:auto; }
+.points-option small { color:var(--muted); font-size:12px; line-height:1.5; }
 @media(max-width:760px) { .review-list { grid-template-columns:1fr; } }
 </style>

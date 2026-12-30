@@ -14,6 +14,8 @@ import com.driveflow.modules.user.entity.Account.UserView;
 import com.driveflow.modules.user.license.DriverLicenseData;
 import com.driveflow.modules.user.license.DriverLicenseService;
 import com.driveflow.modules.user.service.CouponWalletService;
+import com.driveflow.modules.user.service.MemberService;
+import com.driveflow.modules.user.service.PointWalletService;
 import org.flowable.engine.HistoryService;
 import org.flowable.engine.RuntimeService;
 import org.flowable.engine.TaskService;
@@ -71,6 +73,8 @@ class TimedSettlementIntegrationTest {
     @Autowired PaymentService payments;
     @Autowired ReturnAppointments returns;
     @Autowired CouponWalletService coupons;
+    @Autowired MemberService members;
+    @Autowired PointWalletService wallet;
     @Autowired HandoverService handovers;
     @Autowired SettlementService settlements;
     @MockitoSpyBean DriverLicenseService licenses;
@@ -141,6 +145,8 @@ class TimedSettlementIntegrationTest {
         db.update("DELETE FROM order_change WHERE order_id IN (SELECT id FROM rental_order WHERE vehicle_id=?)", car);
         db.update("DELETE FROM return_appointment WHERE order_id IN (SELECT id FROM rental_order WHERE vehicle_id=?)", car);
         db.update("DELETE FROM vehicle_transfer WHERE vehicle_id=?", car);
+        db.update("DELETE FROM order_point_redemption WHERE user_id=?", driver.id());
+        db.update("DELETE FROM loyalty_point_entry WHERE user_id=?", driver.id());
         db.update("DELETE FROM user_coupon WHERE user_id=?", driver.id());
         db.update("DELETE FROM coupon_rule WHERE code=?", tag);
         db.update("DELETE FROM rental_order WHERE vehicle_id=?", car);
@@ -170,6 +176,80 @@ class TimedSettlementIntegrationTest {
         db.update("UPDATE rental_order SET start_at=?,end_at=?,start_date=?,end_date=? WHERE id=?",
                 Timestamp.from(now.minusSeconds(1800)), Timestamp.from(now.plusSeconds(9000)),
                 LocalDate.now(ZONE), LocalDate.now(ZONE), id);
+    }
+
+    private void givePoints(long orderId, int points) {
+        db.update("""
+                INSERT INTO loyalty_point_entry(user_id,order_id,points,reason)
+                VALUES (?,?,?,'测试积分')
+                """, Long.parseLong(driver.id()), orderId, points);
+    }
+
+    @Test
+    void pointsDiscountUsesWholeBlocksAndReturnsOnCancellation() {
+        long seed = approvedTimedOrder(startAt, endAt);
+        long userId = Long.parseLong(driver.id());
+        givePoints(seed, 25_000);
+        OffsetDateTime from = startAt.plusDays(2), to = from.plusHours(5);
+        var base = orders.quote(new Dates(carId, null, null, from, to, 1L, 1L, null, null, null, false), userId);
+        var quote = orders.quote(new Dates(carId, null, null, from, to, 1L, 1L, null, null, null, true), userId);
+        assertEquals(20_000, quote.usedPoints());
+        assertEquals("20.00", quote.pointsDiscount());
+        assertEquals(new BigDecimal(base.total()).subtract(new BigDecimal("20.00")), new BigDecimal(quote.total()));
+        assertTrue(quote.items().stream().anyMatch(item -> "POINTS_DISCOUNT".equals(item.code())));
+
+        var order = orders.book(driver, UUID.randomUUID(),
+                new Booking(carId, null, null, from, to, quote.quoteFingerprint(), 1L, 1L, null, null, null, true));
+        long id = Long.parseLong(order.id());
+        assertEquals(5_000, wallet.available(userId));
+        assertEquals("HELD", db.queryForObject(
+                "SELECT status FROM order_point_redemption WHERE order_id=?", String.class, id));
+        assertEquals(5_000, members.points(driver).total());
+        assertTrue(members.points(driver).entries().stream()
+                .anyMatch(entry -> entry.points() == -20_000 && "积分抵扣订单".equals(entry.reason())));
+
+        orders.cancel(id, driver, false, UUID.randomUUID(), new Cancellation("积分退回测试"));
+        assertEquals(25_000, wallet.available(userId));
+        assertEquals("RELEASED", db.queryForObject(
+                "SELECT status FROM order_point_redemption WHERE order_id=?", String.class, id));
+        assertEquals(25_000, members.points(driver).total());
+    }
+
+    @Test
+    void pointsDiscountRequiresAFullBlock() {
+        long seed = approvedTimedOrder(startAt, endAt);
+        givePoints(seed, 9_999);
+        OffsetDateTime from = startAt.plusDays(2), to = from.plusHours(5);
+        var denied = assertThrows(ResponseStatusException.class,
+                () -> orders.quote(new Dates(carId, null, null, from, to, 1L, 1L, null, null, null, true),
+                        Long.valueOf(driver.id())));
+        assertEquals("POINTS_NOT_ENOUGH", denied.getReason());
+    }
+
+    @Test
+    void pointsDiscountIsConsumedAtSettlement() {
+        long seed = approvedTimedOrder(startAt, endAt);
+        long userId = Long.parseLong(driver.id());
+        givePoints(seed, 10_000);
+        OffsetDateTime from = startAt.plusDays(2), to = from.plusHours(5);
+        var quote = orders.quote(new Dates(carId, null, null, from, to, 1L, 1L, null, null, null, true), userId);
+        var order = orders.book(driver, UUID.randomUUID(),
+                new Booking(carId, null, null, from, to, quote.quoteFingerprint(), 1L, 1L, null, null, null, true));
+        long id = Long.parseLong(order.id());
+        orders.decide(id, admin, UUID.randomUUID(), new com.driveflow.modules.order.OrderData.Review(Decision.APPROVE, null));
+        payments.pay(driver, id, new Pay("INITIAL", false));
+        makePickupWindowNow(id);
+        handovers.checkout(admin, id, UUID.randomUUID(), new HandoverInput(100, "正常", List.of()));
+        var requested = orders.earlyReturnRefund(driver, id, UUID.randomUUID());
+        assertEquals("110.00", requested.originalRentAmount());
+        assertEquals("30.00", requested.rentAmount());
+        assertEquals("80.00", requested.refundAmount());
+        handovers.returnCar(admin, id, UUID.randomUUID(), new HandoverInput(200, "正常", List.of()));
+        settlements.settle(admin, id, UUID.randomUUID());
+        assertEquals("USED", db.queryForObject(
+                "SELECT status FROM order_point_redemption WHERE order_id=?", String.class, id));
+        assertEquals(0, wallet.available(userId));
+        assertEquals(0, members.points(driver).total());
     }
 
     @Test
