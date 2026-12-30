@@ -1,0 +1,369 @@
+{
+  "schema": "driveflow-c-final-security-v1",
+  "executedAt": "2026-12-30T05:55:38.010Z",
+  "runId": "csecmy9q1cii7c37",
+  "apiBase": "http://127.0.0.1:18239/api/v1",
+  "database": {
+    "name": "driveflow_c_final",
+    "serverVersion": "8.0.46",
+    "port": "13307"
+  },
+  "node": "v24.22.3",
+  "platform": "win32",
+  "sourceCommit": "765df29ae1a188e7ecab291066f0c575f97d055c",
+  "cases": [
+    {
+      "id": "S01-A",
+      "title": "自注册账号在数据库仅存 BCrypt 摘要，默认普通用户且不能读取明文",
+      "actor": "匿名访客",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/auth/register",
+        "body": {
+          "username": "csecmy9q1cii7c37a",
+          "password": "[REDACTED]",
+          "nickname": "安全探针甲"
+        }
+      },
+      "expected": {
+        "httpStatus": 201,
+        "storedAsBcrypt": true,
+        "equalsSubmittedPassword": false,
+        "containsSubmittedPassword": false,
+        "role": "USER",
+        "status": "ACTIVE"
+      },
+      "actual": {
+        "httpStatus": 201,
+        "dataKeys": [
+          "id",
+          "username",
+          "nickname",
+          "role",
+          "status"
+        ],
+        "forbidden": {
+          "fieldNames": [],
+          "containsPlaintext": false,
+          "containsBcryptHash": false
+        },
+        "db": {
+          "storedAsBcrypt": true,
+          "bcryptPrefix": "$2a$10$",
+          "hashLength": 60,
+          "equalsSubmittedPassword": false,
+          "containsSubmittedPassword": false,
+          "role": "USER",
+          "status": "ACTIVE",
+          "tokenVersion": "0"
+        }
+      },
+      "passed": true
+    },
+    {
+      "id": "S01-B",
+      "title": "自注册请求夹带 role=ADMIN 被请求白名单拒绝，数据库无该账号",
+      "actor": "匿名访客",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/auth/register",
+        "body": {
+          "username": "csecmy9q1cii7c37g",
+          "password": "[REDACTED]",
+          "role": "ADMIN"
+        }
+      },
+      "expected": {
+        "httpStatus": 400,
+        "accountRowCreated": 0
+      },
+      "actual": {
+        "httpStatus": 400,
+        "responseCode": "HTTP_400",
+        "accountRowCreated": 0
+      },
+      "passed": true
+    },
+    {
+      "id": "S02-A",
+      "title": "登录及 /me 不回显明文口令、密码摘要或会话版本，错误口令被拒",
+      "actor": "普通用户甲",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/auth/login",
+        "body": {
+          "username": "csecmy9q1cii7c37a",
+          "password": "[REDACTED]"
+        },
+        "then": "GET /api/v1/me"
+      },
+      "expected": {
+        "loginStatus": 200,
+        "meStatus": 200,
+        "forbiddenFields": [],
+        "plaintextOrHashInBody": false,
+        "wrongPasswordStatus": 401
+      },
+      "actual": {
+        "loginStatus": 200,
+        "loginKeys": [
+          "accessToken",
+          "expiresAt",
+          "user"
+        ],
+        "userKeys": [
+          "id",
+          "username",
+          "nickname",
+          "role",
+          "status"
+        ],
+        "loginForbidden": {
+          "fieldNames": [],
+          "containsPlaintext": false,
+          "containsBcryptHash": false
+        },
+        "meStatus": 200,
+        "meKeys": [
+          "id",
+          "username",
+          "nickname",
+          "role",
+          "status"
+        ],
+        "meForbidden": {
+          "fieldNames": [],
+          "containsPlaintext": false,
+          "containsBcryptHash": false
+        },
+        "wrongPasswordStatus": 401
+      },
+      "passed": true
+    },
+    {
+      "id": "S02-B",
+      "title": "管理员账号列表不泄露密码摘要，电话不是本次虚构账号的返回字段",
+      "actor": "总部管理员",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/users?page=1&size=100",
+        "note": "管理员响应脱敏抽查"
+      },
+      "expected": {
+        "httpStatus": 200,
+        "forbiddenFields": [],
+        "plaintextOrHashInBody": false
+      },
+      "actual": {
+        "httpStatus": 200,
+        "forbidden": {
+          "fieldNames": [],
+          "containsPlaintext": false,
+          "containsBcryptHash": false
+        },
+        "itemCount": 6,
+        "returnedUserKeys": [
+          "id",
+          "username",
+          "nickname",
+          "role",
+          "status"
+        ]
+      },
+      "passed": true
+    },
+    {
+      "id": "S03-A",
+      "title": "驾驶资格私有文件仅有本人和总部可读，其他普通账号及匿名被拒",
+      "actor": "普通用户甲/乙、匿名",
+      "request": {
+        "steps": [
+          "用户甲 POST /api/v1/me/driver-license/files（真实 PNG）",
+          "用户甲/乙/匿名 GET /api/v1/files/1"
+        ]
+      },
+      "expected": {
+        "uploadStatus": 201,
+        "scope": "LICENSE",
+        "uploaderId": "3",
+        "ownerReadStatus": 200,
+        "otherReadStatus": 404,
+        "anonymousReadStatus": 401,
+        "ownerBytesEqual": true
+      },
+      "actual": {
+        "uploadStatus": 201,
+        "fileId": "1",
+        "db": {
+          "uploaderId": "3",
+          "scope": "LICENSE",
+          "mimeType": "image/png",
+          "byteSize": 110
+        },
+        "ownerReadStatus": 200,
+        "ownerContentType": "image/png",
+        "ownerBytesEqual": true,
+        "otherReadStatus": 404,
+        "otherCode": "FILE_NOT_FOUND",
+        "anonymousReadStatus": 401
+      },
+      "passed": true
+    },
+    {
+      "id": "S04-A",
+      "title": "门店管理员仅见本店网络数据；分配后旧令牌失效，须重新登录",
+      "actor": "总部管理员、一店与三店管理员",
+      "request": {
+        "steps": [
+          "总部 POST /api/v1/admin/store-managers 分配门店 1/3",
+          "旧门店令牌 GET /api/v1/me",
+          "重新登录后 GET /api/v1/admin/network"
+        ]
+      },
+      "expected": {
+        "assignStatuses": [
+          200,
+          200
+        ],
+        "oldTokenStatus": 401,
+        "newRoles": [
+          "ADMIN",
+          "ADMIN"
+        ],
+        "stores": [
+          1,
+          3
+        ],
+        "networkOne": [
+          1
+        ],
+        "networkThree": [
+          3
+        ]
+      },
+      "actual": {
+        "assignStatuses": [
+          200,
+          200
+        ],
+        "oldTokenStatus": 401,
+        "newRoles": [
+          "ADMIN",
+          "ADMIN"
+        ],
+        "stores": [
+          1,
+          3
+        ],
+        "networkOneStatus": 200,
+        "networkOneIds": [
+          1
+        ],
+        "networkThreeStatus": 200,
+        "networkThreeIds": [
+          3
+        ]
+      },
+      "passed": true
+    },
+    {
+      "id": "S04-B",
+      "title": "门店管理员不能访问总部账号列表或调店接口，也不能读取其他账号私有凭证；总部按职责可读",
+      "actor": "一店/三店管理员、总部管理员",
+      "request": {
+        "steps": [
+          "一店管理员 GET /api/v1/admin/users",
+          "一店管理员 POST /api/v1/admin/store-managers",
+          "一店/三店管理员 GET /api/v1/files/1",
+          "总部管理员同路径回读"
+        ]
+      },
+      "expected": {
+        "branchUsersStatus": 403,
+        "branchAssignStatus": 403,
+        "alphaRoleAfter": "USER",
+        "alphaStoreAfter": "NULL",
+        "branch1FileStatus": 404,
+        "branch3FileStatus": 404,
+        "hqFileStatus": 200
+      },
+      "actual": {
+        "branchUsersStatus": 403,
+        "branchAssignStatus": 403,
+        "alphaRoleAfter": "USER",
+        "alphaStoreAfter": "NULL",
+        "branch1FileStatus": 404,
+        "branch3FileStatus": 404,
+        "hqFileStatus": 200
+      },
+      "passed": true
+    },
+    {
+      "id": "S05-A",
+      "title": "普通用户不能创建资讯；总部草稿对匿名访客不可见",
+      "actor": "总部管理员、普通用户甲、匿名",
+      "request": {
+        "steps": [
+          "总部 POST /api/v1/admin/news",
+          "普通用户 POST /api/v1/admin/news",
+          "匿名 GET /api/v1/news/{id}"
+        ]
+      },
+      "expected": {
+        "adminCreateStatus": 201,
+        "createdStatus": "DRAFT",
+        "normalCreateStatus": 403,
+        "anonymousDraftStatus": 404
+      },
+      "actual": {
+        "adminCreateStatus": 201,
+        "createdStatus": "DRAFT",
+        "normalCreateStatus": 403,
+        "anonymousDraftStatus": 404,
+        "draftCode": "NEWS_NOT_FOUND"
+      },
+      "passed": true
+    },
+    {
+      "id": "S05-B",
+      "title": "资讯发布生效后匿名可读、撤下后隐藏，生效窗口来自服务端状态",
+      "actor": "总部管理员、匿名",
+      "request": {
+        "steps": [
+          "总部 PATCH status=PUBLISHED,publishAt=当前时间前 1 分钟",
+          "匿名 GET /api/v1/news/{id}",
+          "总部 PATCH status=WITHDRAWN",
+          "匿名再次 GET 与 GET /api/v1/news?page=1&size=100"
+        ]
+      },
+      "expected": {
+        "publishStatus": 200,
+        "publishState": "PUBLISHED",
+        "publicStatus": 200,
+        "publicTitleMatches": true,
+        "withdrawStatus": 200,
+        "withdrawState": "WITHDRAWN",
+        "withdrawnPublicStatus": 404,
+        "feedStillContains": false
+      },
+      "actual": {
+        "publishStatus": 200,
+        "publishState": "PUBLISHED",
+        "publicStatus": 200,
+        "publicTitleMatches": true,
+        "withdrawStatus": 200,
+        "withdrawState": "WITHDRAWN",
+        "withdrawnPublicStatus": 404,
+        "feedStillContains": false
+      },
+      "passed": true
+    }
+  ],
+  "summary": {
+    "total": 9,
+    "passed": 9,
+    "failed": 0
+  },
+  "passed": true,
+  "cleanup": "本脚本只写入隔离安全探针库；测试账号、文件和公告保留供现场复核，未连接业务库。"
+}
