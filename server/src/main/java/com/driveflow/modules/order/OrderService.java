@@ -11,6 +11,8 @@ import com.driveflow.modules.user.entity.Account.UserView;
 import com.driveflow.modules.user.license.DriverLicenseService;
 import com.driveflow.modules.user.service.CouponWalletService;
 import com.driveflow.modules.workflow.ReservationWorkflow;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -19,9 +21,13 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -44,11 +50,12 @@ public class OrderService {
     private final PromotionPricing promotions;
     private final CouponWalletService coupons;
     private final JdbcClient db;
+    private final ObjectMapper json;
 
     public OrderService(OrderStore store, Availability availability, BookingPricing pricing,
                         ReservationWorkflow workflow, OrderEvents events, OrderNotifications messages,
                         IdempotencyService retries, DriverLicenseService licenses, OrderPaymentPort payments,
-                        PromotionPricing promotions, CouponWalletService coupons, JdbcClient db) {
+                        PromotionPricing promotions, CouponWalletService coupons, JdbcClient db, ObjectMapper json) {
         this.store = store;
         this.availability = availability;
         this.pricing = pricing;
@@ -61,6 +68,7 @@ public class OrderService {
         this.promotions = promotions;
         this.coupons = coupons;
         this.db = db;
+        this.json = json;
     }
 
     public static class PriceChanged extends RuntimeException {
@@ -431,6 +439,8 @@ public class OrderService {
             throw new ResponseStatusException(FORBIDDEN, "FORBIDDEN");
         }
         row.status().requireNext(next);
+        BigDecimal earlyReturnRefund = BigDecimal.ZERO.setScale(2);
+        Map<String, Object> eventEvidence = new LinkedHashMap<>(evidence);
         String action = switch (next) {
             case RENTING -> {
                 Instant now = availability.now();
@@ -479,8 +489,19 @@ public class OrderService {
             case RETURNED -> {
                 if (overdue == null || overdue.signum() < 0 || overdue.scale() > 2)
                     throw new ResponseStatusException(BAD_REQUEST, "INVALID_AMOUNT");
-                db.sql("UPDATE rental_order SET overdue_amount=? WHERE id=?").params(overdue, id).update();
-                freezeBill(id, row, overdue);
+                BigDecimal rentAmount = row.rentAmount();
+                if (hasEvent(id, "EARLY_REFUND_REQUEST") && evidence.get("billCutoff") instanceof String cutoff) {
+                    EarlyAdjustment adjustment = earlyReturnAdjustment(row, Instant.parse(cutoff));
+                    if (adjustment != null && adjustment.refundAmount().signum() > 0) {
+                        rentAmount = adjustment.rentAmount();
+                        earlyReturnRefund = adjustment.refundAmount();
+                        eventEvidence.put("originalRentAmount", adjustment.originalRentAmount().toPlainString());
+                        eventEvidence.put("earlyReturnRefund", earlyReturnRefund.toPlainString());
+                    }
+                }
+                db.sql("UPDATE rental_order SET overdue_amount=?, rent_amount=? WHERE id=?")
+                        .params(overdue, rentAmount, id).update();
+                freezeBill(id, row, overdue, rentAmount, earlyReturnRefund);
                 yield "RETURN";
             }
             case SETTLED -> "SETTLE";
@@ -501,7 +522,11 @@ public class OrderService {
                     """).param(id).update();
         }
         long event = events.append(id, action, row.status().name(), next.name(), Long.valueOf(actor.id()),
-                actor.role(), null, store.encode(evidence));
+                actor.role(), null, store.encode(eventEvidence));
+        if (next == RETURNED && earlyReturnRefund.signum() > 0) {
+            messages.write(row.userId(), event, "订单 " + row.orderNo() + " 提前还车退款 ¥"
+                    + earlyReturnRefund.toPlainString() + " 已计入待退差额，结算时原路退回。");
+        }
         if (next == SETTLED) {
             if (row.couponCode() != null) coupons.redeem(row.id());
             messages.write(row.userId(), event, "订单 " + row.orderNo() + " 已结算");
@@ -512,17 +537,25 @@ public class OrderService {
      * T18：门店验收归还时冻结最终账单（只冻结一次），生成唯一账单号与应收/净已付/待补待退快照。
      * 冻结后金额不随后续调价改变；历史已验收旧单不回填。
      */
-    private void freezeBill(long id, Row row, BigDecimal overdue) {
+    private void freezeBill(long id, Row row, BigDecimal overdue, BigDecimal rentAmount, BigDecimal earlyReturnRefund) {
         String existing = db.sql("SELECT bill_no FROM rental_order WHERE id=?").param(id).query(String.class).optional().orElse(null);
         if (existing != null) return;
-        BigDecimal net = payments.netPaid(id);
-        BigDecimal receivable = row.rentAmount().add(row.relocationFee()).add(overdue).setScale(2, java.math.RoundingMode.HALF_UP);
-        BigDecimal outstandingPayment = receivable.subtract(net).max(BigDecimal.ZERO).setScale(2, java.math.RoundingMode.HALF_UP);
-        BigDecimal outstandingRefund = net.subtract(receivable).max(BigDecimal.ZERO).setScale(2, java.math.RoundingMode.HALF_UP);
         String billNo = "BILL-" + row.orderNo();
-        Map<String, Object> snapshot = new java.util.LinkedHashMap<>();
-        snapshot.put("billNo", billNo);
-        snapshot.put("rentAmount", row.rentAmount());
+        Map<String, Object> snapshot = billSnapshot(row, overdue, rentAmount, earlyReturnRefund,
+                availability.now().toString());
+        db.sql("UPDATE rental_order SET bill_no=?,final_bill_snapshot=?,bill_frozen_at=NOW(3) WHERE id=?")
+                .params(billNo, store.encode(snapshot), id).update();
+    }
+
+    private Map<String, Object> billSnapshot(Row row, BigDecimal overdue, BigDecimal rentAmount,
+                                             BigDecimal earlyReturnRefund, String frozenAt) {
+        BigDecimal net = payments.netPaid(row.id());
+        BigDecimal receivable = rentAmount.add(row.relocationFee()).add(overdue).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal outstandingPayment = receivable.subtract(net).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal outstandingRefund = net.subtract(receivable).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+        Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("billNo", "BILL-" + row.orderNo());
+        snapshot.put("rentAmount", rentAmount);
         snapshot.put("relocationFee", row.relocationFee());
         snapshot.put("overdueAmount", overdue);
         snapshot.put("receivable", receivable);
@@ -530,8 +563,133 @@ public class OrderService {
         snapshot.put("outstandingPayment", outstandingPayment);
         snapshot.put("outstandingRefund", outstandingRefund);
         snapshot.put("pricingId", row.pricingId());
-        snapshot.put("frozenAt", availability.now().toString());
-        db.sql("UPDATE rental_order SET bill_no=?,final_bill_snapshot=?,bill_frozen_at=NOW(3) WHERE id=?")
-                .params(billNo, store.encode(snapshot), id).update();
+        snapshot.put("frozenAt", frozenAt);
+        if (earlyReturnRefund != null && earlyReturnRefund.signum() > 0) {
+            snapshot.put("originalRentAmount", row.rentAmount());
+            snapshot.put("earlyReturnRefund", earlyReturnRefund);
+            snapshot.put("earlyReturnAdjustedAt", availability.now().toString());
+        }
+        return snapshot;
+    }
+
+    private record EarlyAdjustment(BigDecimal originalRentAmount, BigDecimal rentAmount, BigDecimal refundAmount,
+                                   Instant actualReturnAt) {}
+
+    private boolean hasEvent(long orderId, String action) {
+        return db.sql("SELECT 1 FROM order_event WHERE order_id=? AND action=? LIMIT 1")
+                .params(orderId, action).query(Long.class).optional().isPresent();
+    }
+
+    /** 实际归还早于约定时才重算；重新计算更贵的极端情况封顶原租金，保证提前还车不增加应收。 */
+    private EarlyAdjustment earlyReturnAdjustment(Row row, Instant actualReturn) {
+        boolean early = row.startAt() != null
+                ? actualReturn.isBefore(row.endAt())
+                : actualReturn.atZone(Availability.ZONE).toLocalDate().isBefore(row.endDate());
+        if (!early) return null;
+        Quote original;
+        try {
+            original = json.readValue(row.quoteSnapshot(), Quote.class);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("报价快照无效", e);
+        }
+        Quote recalculated = row.startAt() != null
+                ? pricing.earlyReturnQuote(original, row.startAt(), actualReturn)
+                : pricing.earlyReturnQuote(original, row.startDate(),
+                actualReturn.atZone(Availability.ZONE).toLocalDate());
+        BigDecimal newRent = new BigDecimal(recalculated.total()).subtract(row.relocationFee())
+                .max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal originalRent = row.rentAmount().setScale(2, RoundingMode.HALF_UP);
+        BigDecimal actualRent = newRent.min(originalRent);
+        return new EarlyAdjustment(originalRent, actualRent,
+                originalRent.subtract(actualRent).setScale(2, RoundingMode.HALF_UP), actualReturn);
+    }
+
+    /** 归还后、结算前按用户申请更新租金与冻结账单快照；只降低应收，资金流水留给结算原路退款。 */
+    private void applyEarlyReturnChange(Row row, EarlyAdjustment adjustment) {
+        BigDecimal overdue = row.overdueAmount() == null ? BigDecimal.ZERO.setScale(2) : row.overdueAmount();
+        String frozenAt = db.sql("SELECT final_bill_snapshot->>'$.frozenAt' FROM rental_order WHERE id=?")
+                .param(row.id()).query(String.class).optional().orElse(availability.now().toString());
+        Map<String, Object> snapshot = billSnapshot(row, overdue, adjustment.rentAmount(),
+                adjustment.refundAmount(), frozenAt);
+        db.sql("UPDATE rental_order SET rent_amount=?,final_bill_snapshot=? WHERE id=?")
+                .params(adjustment.rentAmount(), store.encode(snapshot), row.id()).update();
+    }
+
+    /**
+     * 用户申请提前还车退款：在租时登记申请，归还时自动重算；已归还待结算时立即重算并更新待退差额。
+     * 真正的原路退款沿用结算退款流水，失败由门店按原流水重试。
+     */
+    @Transactional
+    public EarlyReturnRefund earlyReturnRefund(UserView actor, long id, UUID key) {
+        if (actor == null || !"USER".equals(actor.role()))
+            throw new ResponseStatusException(FORBIDDEN, "FORBIDDEN");
+        long userId = Long.parseLong(actor.id());
+        return retries.execute(userId, "POST /orders/" + id + "/early-return-refund", key, Map.of(),
+                EarlyReturnRefund.class, () -> {
+                    Row row = lockForSelfService(id, actor);
+                    if (row.status() == RENTING) {
+                        Instant now = availability.now();
+                        EarlyAdjustment adjustment = earlyReturnAdjustment(row, now);
+                        if (adjustment == null)
+                            throw new ResponseStatusException(CONFLICT, "NOT_EARLY");
+                        if (!hasEvent(id, "EARLY_REFUND_REQUEST")) {
+                            events.append(id, "EARLY_REFUND_REQUEST", row.status().name(), row.status().name(),
+                                    userId, actor.role(), "申请提前还车退款", store.encode(Map.of(
+                                            "requestedAt", now.toString(),
+                                            "estimatedRentAmount", adjustment.rentAmount().toPlainString(),
+                                            "estimatedRefundAmount", adjustment.refundAmount().toPlainString())));
+                        }
+                        String text = adjustment.refundAmount().signum() > 0
+                                ? "已登记提前还车退款申请。按当前时刻测算预计可退 ¥"
+                                + adjustment.refundAmount().toPlainString() + "；实际以归还时刻重算为准，验收后结算时原路退回。"
+                                : "已登记提前还车退款申请。按当前时刻测算暂无可退差额；实际以归还时刻为准。";
+                        return new EarlyReturnRefund(Long.toString(id), true, false,
+                                adjustment.originalRentAmount().toPlainString(),
+                                adjustment.rentAmount().toPlainString(), adjustment.refundAmount().toPlainString(),
+                                null, text);
+                    }
+                    if (row.status() != RETURNED)
+                        throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
+                    var done = db.sql("""
+                            SELECT final_bill_snapshot->>'$.originalRentAmount' AS original_rent,
+                                   final_bill_snapshot->>'$.earlyReturnRefund' AS early_refund
+                              FROM rental_order WHERE id=?
+                               AND final_bill_snapshot->>'$.earlyReturnRefund' IS NOT NULL
+                            """).param(id).query((rs, n) -> new String[]{rs.getString("original_rent"),
+                            rs.getString("early_refund")}).optional();
+                    Instant actualReturn = db.sql("""
+                            SELECT occurred_at FROM handover WHERE order_id=? AND kind='IN'
+                             ORDER BY id DESC LIMIT 1
+                            """).param(id).query(Timestamp.class).optional().map(Timestamp::toInstant).orElse(null);
+                    if (done.isPresent()) {
+                        BigDecimal original = new BigDecimal(done.get()[0]).setScale(2, RoundingMode.HALF_UP);
+                        BigDecimal refund = new BigDecimal(done.get()[1]).setScale(2, RoundingMode.HALF_UP);
+                        return new EarlyReturnRefund(Long.toString(id), true, true, original.toPlainString(),
+                                original.subtract(refund).toPlainString(), refund.toPlainString(), actualReturn,
+                                "该订单已按实际提前归还时刻重算，退款已计入待退差额。");
+                    }
+                    if (actualReturn == null) throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
+                    EarlyAdjustment adjustment = earlyReturnAdjustment(row, actualReturn);
+                    if (adjustment == null)
+                        throw new ResponseStatusException(CONFLICT, "NOT_EARLY");
+                    if (adjustment.refundAmount().signum() <= 0) {
+                        return new EarlyReturnRefund(Long.toString(id), true, false,
+                                adjustment.originalRentAmount().toPlainString(),
+                                adjustment.rentAmount().toPlainString(), "0.00", actualReturn,
+                                "按实际归还时刻重算后没有可退差额。");
+                    }
+                    applyEarlyReturnChange(row, adjustment);
+                    long event = events.append(id, "EARLY_RETURN_REFUND", row.status().name(), row.status().name(),
+                            userId, actor.role(), "提前还车按实际租期重算退款", store.encode(Map.of(
+                                    "originalRentAmount", adjustment.originalRentAmount().toPlainString(),
+                                    "rentAmount", adjustment.rentAmount().toPlainString(),
+                                    "earlyReturnRefund", adjustment.refundAmount().toPlainString())));
+                    messages.write(row.userId(), event, "订单 " + row.orderNo() + " 提前还车退款 ¥"
+                            + adjustment.refundAmount().toPlainString() + " 已计入待退差额，结算时原路退回。");
+                    return new EarlyReturnRefund(Long.toString(id), true, true,
+                            adjustment.originalRentAmount().toPlainString(),
+                            adjustment.rentAmount().toPlainString(), adjustment.refundAmount().toPlainString(),
+                            actualReturn, "已按实际租期重算并登记退款，结算时原路退回。");
+                });
     }
 }

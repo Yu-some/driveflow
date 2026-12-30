@@ -94,9 +94,17 @@ public final class OrderData {
                         OrderStatus status, String total, Quote quote, String overdueAmount,
                         String paidAmount, Settlement settlement, List<Receipt> receipts, String reason,
                         long pickupStoreId, long returnStoreId, String relocationFee, Appointment appointment,
-                        String couponCode, boolean selfReturnPending, boolean vehicleInRepair)
+                        String couponCode, boolean selfReturnPending, boolean vehicleInRepair,
+                        String originalRentAmount, String earlyReturnRefund)
             implements IdempotencyService.Resource {
         public String resourceId() { return id; }
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record EarlyReturnRefund(String orderId, boolean requested, boolean applied,
+                                    String originalRentAmount, String rentAmount, String refundAmount,
+                                    Instant actualReturnAt, String message) implements IdempotencyService.Resource {
+        public String resourceId() { return orderId; }
     }
 
     public record Row(long id, String orderNo, long userId, long vehicleId, long pricingId,

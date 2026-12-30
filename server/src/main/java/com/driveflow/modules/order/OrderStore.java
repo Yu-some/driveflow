@@ -117,6 +117,7 @@ public class OrderStore {
         Settlement paid = null;
         List<Receipt> receipts = null;
         String reason = null;
+        String originalRentAmount = null, earlyReturnRefund = null;
         if (detail) {
             paid = db.sql("SELECT receipt_no,paid_at,paid_amount FROM settlement WHERE order_id=?")
                     .param(row.id()).query((rs, n) -> new Settlement(rs.getString(1), rs.getTimestamp(2).toInstant(),
@@ -133,6 +134,16 @@ public class OrderStore {
                     SELECT reason FROM order_event WHERE order_id=? AND after_status IN ('REJECTED','CANCELLED')
                     AND reason IS NOT NULL ORDER BY seq DESC LIMIT 1
                     """).param(row.id()).query(String.class).optional().orElse(null);
+            var adjustment = db.sql("""
+                    SELECT final_bill_snapshot->>'$.originalRentAmount' AS original_rent,
+                           final_bill_snapshot->>'$.earlyReturnRefund' AS early_refund
+                      FROM rental_order WHERE id=?
+                    """).param(row.id()).query((rs, n) -> new String[]{rs.getString("original_rent"),
+                    rs.getString("early_refund")}).optional();
+            if (adjustment.isPresent() && adjustment.get()[1] != null) {
+                originalRentAmount = adjustment.get()[0];
+                earlyReturnRefund = adjustment.get()[1];
+            }
         }
         try {
             return new Order(Long.toString(row.id()), row.orderNo(), Long.toString(row.vehicleId()), row.model(),
@@ -151,7 +162,8 @@ public class OrderStore {
                             """).param(row.id()).query(Long.class).optional().isPresent(),
                     detail && (row.status() == OrderStatus.PENDING || row.status() == OrderStatus.APPROVED)
                             && db.sql("SELECT id FROM vehicle WHERE id=? AND status='MAINTENANCE'")
-                            .param(row.vehicleId()).query(Long.class).optional().isPresent());
+                            .param(row.vehicleId()).query(Long.class).optional().isPresent(),
+                    originalRentAmount, earlyReturnRefund);
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("订单快照无效", e);
         }

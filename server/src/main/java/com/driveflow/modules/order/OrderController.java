@@ -86,6 +86,14 @@ public class OrderController {
         return ApiResponse.ok(orders.cancel(id, actor, admin != null, key, input));
     }
 
+    /** 用户申请提前还车退款：在租登记，归还后待结算时立即重算；结算时按待退差额原路模拟退款。 */
+    @PostMapping("/orders/{id}/early-return-refund")
+    public ApiResponse<EarlyReturnRefund> earlyReturnRefund(@AuthenticationPrincipal UserView actor,
+                                                             @PathVariable long id,
+                                                             @RequestHeader("Idempotency-Key") UUID key) {
+        return ApiResponse.ok(orders.earlyReturnRefund(actor, id, key));
+    }
+
     @PostMapping("/admin/orders/{id}/decision")
     public ApiResponse<Order> decide(@AuthenticationPrincipal UserView actor, @PathVariable long id,
             @RequestHeader("Idempotency-Key") UUID key, @Valid @RequestBody Review input) {
