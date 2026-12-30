@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PhotoPicker from '../../components/PhotoPicker.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { createServiceRequest, getTrip, tripError, type Trip } from '../../api/trip'
@@ -134,12 +135,11 @@ onBeforeUnmount(() => {
         <label>位置或路段说明<input v-model="form.locationNote" maxlength="300" required placeholder="仅填虚构测试地点"></label>
         <label>情况描述<textarea v-model="form.description" maxlength="500" required rows="3"></textarea></label>
         <label>现场照片（PNG/JPEG，≤5MiB，选填）
-          <input type="file" accept="image/jpeg,image/png" multiple :disabled="busy || photoBusy" @change="pickPhotos">
+          <PhotoPicker :count="photoIds.length" :disabled="busy" :uploading="photoBusy" @pick="pickPhotos" />
         </label>
         <p v-if="photoIds.length" class="photo-strip">
           <span v-for="id in photoIds" :key="id" class="shot"><img v-if="photoPreviews[id]" :src="photoPreviews[id]" alt="工单照片预览"></span>
         </p>
-        <p class="sub">已上传 {{ photoIds.length }} 张照片</p>
         <p v-if="photoError" class="error" role="alert">{{ photoError }}</p>
         <button class="go" :disabled="busy || photoBusy">{{ busy ? '正在提交…' : '提交服务请求' }}</button>
         <p v-if="notice" class="success" role="status">{{ notice }}</p>

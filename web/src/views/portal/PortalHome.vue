@@ -142,6 +142,13 @@ async function loadFleet() {
   error.value = ''
   loading.value = !home.value
   if (home.value) return
+  if (!start.value || !end.value || endAt.value <= startAt.value) {
+    loading.value = false
+    cars.value = []
+    total.value = 0
+    error.value = '请选择有效的取还时刻，还车须晚于取车。'
+    return
+  }
   try {
     const base = {
       pickupStoreId: pickup.value, returnStoreId: destination.value || pickup.value,
@@ -306,13 +313,12 @@ watch(home, isHome => {
 </template>
 <style scoped>
 .searchbar > *, .date-time input { min-width:0 }
-.mode-tabs button { flex:1; padding-inline:5px; white-space:nowrap }
 @media(min-width:1160px) {
-  .searchbar { grid-template-columns:repeat(2,minmax(0,1fr)) repeat(2,minmax(222px,1.5fr)) 100px 120px; gap:8px; padding-block:22px }
-  .searchbar label { font-size:12px }
+  .searchbar { grid-template-columns:repeat(2,minmax(0,1fr)) repeat(2,minmax(230px,1.45fr)) minmax(102px,.7fr) 120px; gap:clamp(10px,1vw,20px); padding-block:22px }
 }
 @media(min-width:761px) and (max-width:1159px) {
   .searchbar { grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px }
+  .searchbar input,.searchbar select { padding-inline:5px }
 }
 @media(max-width:760px) {
   .searchbar { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
@@ -322,5 +328,20 @@ watch(home, isHome => {
 .compare table { width: 100%; border-collapse: collapse; margin-top: 8px; }
 .compare th, .compare td { padding: 6px 8px; text-align: left; border-bottom: 1px solid #eef2f7; }
 .date-time { display: flex; gap: 4px; align-items: center; }
-.date-time select { min-width: 76px; }
+.date-time input { flex:1; width:100% }
+.date-time select { flex:0 0 82px; min-width:0 }
+.hero { flex:1 0 auto; min-height:clamp(250px,20vw,320px) }
+.hero + .wrap { flex:none; margin-block:0 }
+@media(min-width:801px) {
+  .hero { display:flex; align-items:stretch; min-height:max(265px,22vw) }
+  .hero .wrap { height:auto; margin-block:0; display:flex; flex-direction:column; align-items:flex-start; justify-content:center; padding-block:20px 72px }
+  .hero:before { background-size:cover; background-position:72% 94%; background-repeat:no-repeat }
+  .hero:after { background:linear-gradient(90deg,#e5f2ff 22%,#e5f2ffed 31%,transparent 60%),linear-gradient(0deg,#f5f8fe,transparent 19%) }
+  .pager { bottom:55px }
+  .benefits { margin:clamp(14px,2.6vh,30px) 0; padding-block:clamp(12px,2.2vh,28px) }
+}
+@media(max-width:800px) {
+  .hero { min-height:clamp(250px,60vw,320px) }
+}
+
 </style>

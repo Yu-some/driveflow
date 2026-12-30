@@ -13,7 +13,7 @@ import DriveIcon from './DriveIcon.vue'
 import CarPhoto from './CarPhoto.vue'
 import ReturnBooking from './ReturnBooking.vue'
 import { useSession } from '../stores/session'
-import { useStores } from '../api/stores'
+import { hourText, useStores } from '../api/stores'
 import ApprovalFlow from './ApprovalFlow.vue'
 import OrderReviewPanel from './OrderReviewPanel.vue'
 import OrderChangePanel from './OrderChangePanel.vue'
@@ -135,13 +135,25 @@ const progress = computed(() => {
     }
   })
 })
+const bookedReturn = computed(() => {
+  const item = order.value?.appointment
+  return item && (item.status === 'PENDING' || item.status === 'APPROVED') ? item : undefined
+})
+const returnLabel = computed(() => bookedReturn.value ? '已预约' : '预约还车')
 const nextAction = computed(() => {
   const o = order.value
   if (!o) return ''
   switch (o.status) {
     case 'PENDING': return '预约已提交，等待门店管理员审批。'
     case 'APPROVED': return `约定取车时间为 ${dateTime(o.startAt)}，可在取车前后各 2 小时内到${name(o.pickupStoreId)}办理出车；未取车保留至约定取车后 2 小时或约定归还时刻（取较早者）。`
-    case 'RENTING': return `请于 ${dateTime(o.endAt)} 到${name(o.returnStoreId)}办理还车手续。`
+    case 'RENTING': {
+      const slot = bookedReturn.value
+      if (slot) {
+        const state = slot.status === 'PENDING' ? '待门店审核' : '已通过'
+        return `还车预约${state} · ${name(slot.storeId)} · ${slot.appointmentDate} ${hourText(slot.startHour)}–${hourText(slot.startHour + 1)}`
+      }
+      return `请于 ${dateTime(o.endAt)} 到${name(o.returnStoreId)}办理还车手续。`
+    }
     case 'RETURNED': return '车辆已归还，等待门店确认收款。'
     default: return ''
   }
@@ -215,7 +227,8 @@ async function onPhotoPick(e: Event) {
     for (const file of files) {
       const { id } = await uploadImage(file, 'HANDOVER')
       photoIds.value.push(id)
-      previews.value.push({ id, url: await loadAuthorizedPreview(id) })
+      const url = await loadAuthorizedPreview(id).catch(() => '')
+      previews.value.push({ id, url })
     }
   } catch (err) { photoError.value = uploadError(err) }
   finally {
@@ -263,7 +276,7 @@ async function submit() {
 </script>
 
 <template>
-  <div class="detail-head split">
+  <div class="detail-head split" :class="{ 'approval-head': fromTasks, 'customer-head': !admin, 'sub-head': !admin && view }">
     <div>
       <div class="crumb"><DriveIcon name="home" />{{ admin ? '业务工作台' : '个人中心' }}
         <span>›</span>{{ fromTasks ? '审批任务' : admin ? '订单管理' : '我的订单' }}<span>›</span><b>订单详情</b>
@@ -283,7 +296,7 @@ async function submit() {
     <button class="go" @click="visit()">查看订单</button>
     <button class="soft" @click="emit('close')">我的订单</button>
   </section>
-  <div v-else class="order-grid" :class="{ customer: !admin, secondary: view }">
+  <div v-else class="order-grid" :class="{ approval: fromTasks, customer: !admin, secondary: view }">
     <div class="order-column">
       <section v-if="!view" class="overview">
         <DriveIcon name="clipboard" />
@@ -307,7 +320,9 @@ async function submit() {
           <button v-if="desk?.canInitial || desk?.canBalance" class="go" @click="visit('payment')">
             {{ desk.canInitial ? '去支付' : '去补款' }}
           </button>
-          <button v-else-if="order.status === 'RENTING' && !order.selfReturnPending" class="go" @click="visit('returns')">预约还车</button>
+          <button v-else-if="order.status === 'RENTING' && !order.selfReturnPending"
+              :class="bookedReturn ? 'booked' : 'go'" :title="bookedReturn ? '查看或修改还车预约' : undefined"
+              @click="visit('returns')"><DriveIcon v-if="bookedReturn" name="tick" />{{ returnLabel }}</button>
           <button v-else-if="order.status === 'SETTLED' && session.user?.role === 'USER'" class="go" @click="visit('review')">订单评价</button>
           <button v-if="['CANCELLED','REJECTED','EXPIRED'].includes(order.status)" class="go" @click="router.push('/portal/vehicles')">重新选车</button>
           <button v-if="changes?.canConfirm" class="soft" @click="visit('change')">换车方案待确认 ›</button>
@@ -391,7 +406,7 @@ async function submit() {
         <button @click="visit('payment')">支付、押金与结算{{ ['RENTING','RETURNED'].includes(order.status) ? ' / 提前还车退款' : '' }}</button>
         <button @click="visit('documents')">合同、账单与交接凭证</button>
         <button v-if="!order.selfReturnPending" @click="visit('change')">行程变更</button>
-        <button v-if="order.status === 'RENTING' && !order.selfReturnPending && desk?.canBalance" @click="visit('returns')">预约还车</button>
+        <button v-if="order.status === 'RENTING' && !order.selfReturnPending && desk?.canBalance" @click="visit('returns')">还车预约 · {{ bookedReturn ? '已预约' : '去预约' }}</button>
         <button @click="visit('service')">取还车指引、自助服务与售后</button>
         <button @click="visit('records')">订单记录</button>
       </section>
@@ -490,7 +505,7 @@ async function submit() {
       <p>{{ order?.model }}　{{ order?.startDate }} 至 {{ order?.endDate }}</p>
       <HandoverForm v-if="mode === 'CHECKOUT' || mode === 'RETURN'" v-model:mileage-km="mileageKm"
         v-model:energy-level="energyLevel" v-model:reason="reason" v-model:maintenance="maintenance"
-        :mode="mode" :busy="busy" :photo-busy="photoBusy" :photo-error="photoError" :previews="previews"
+        :mode="mode" :busy="busy" :photo-busy="photoBusy" :photo-error="photoError" :previews="previews" :photo-count="photoIds.length"
         @pick="onPhotoPick" @remove="removePhoto" />
       <template v-else-if="mode !== 'SETTLE'">
         <label>{{ mode === 'APPROVE' ? '审核意见（选填）' : '原因（必填）' }}
@@ -513,40 +528,69 @@ async function submit() {
 .submitted { max-width:620px; text-align:center; margin:36px auto; padding:46px 18px }
 .submitted .icon { color:#149b64; font-size:42px }
 .submitted p,.submitted button { margin:12px 6px }
+.customer-head,.customer:not(.secondary) { max-width:1024px; margin-inline:auto }
+.customer-head { margin-block:14px 12px }
+.customer-head.sub-head { max-width:820px }
+.customer-head h2 { font-size:22px; margin-top:3px }
+.customer-head .crumb { font-size:13px }
+.customer-head .back { padding:6px 12px; font-size:14px }
+.customer { margin:auto; font-size:14px; gap:14px }
+.customer .order-column { gap:12px }
+.customer .panel,.customer .overview { padding:14px 16px; border-radius:12px }
+.customer .overview { min-height:0; gap:12px; background:linear-gradient(105deg,#e2efff,#f1f7ff) }
+.customer .overview>.icon { width:32px; height:36px }
+.customer .overview p { margin-top:3px; font-size:13px }
+.customer .overview h3 span { font-size:16px; font-variant-numeric:tabular-nums }
+.customer .status { font-size:14px; gap:5px; padding:6px 12px }
+.customer h3 { font-size:16px; gap:6px }
+.customer .steps { --size:29px; margin-top:12px }
+.customer .node { font-size:13px }
+.customer .steps b { margin-top:6px }
+.customer .steps li+li:before { height:3px }
+.customer .basics dl { margin:10px 0 0; gap:9px 16px; grid-template-columns:repeat(2,minmax(0,1fr)) }
+.customer .basics dl div { grid-template-columns:4.6em minmax(0,1fr) }
+.customer .basics dt { color:var(--muted) }
+.customer .basics dd { font-variant-numeric:tabular-nums }
+.customer .vehicle-info { display:grid; grid-template-columns:34% minmax(0,1fr); gap:4px 12px; align-items:center }
+.customer .vehicle-info .photo { grid-row:span 2; width:100%; max-width:145px; margin:auto; aspect-ratio:1.75 }
+.customer .vehicle-info h3 { display:none }
+.customer .model { font-size:16px; flex-wrap:wrap; gap:6px }
+.customer .model span { padding:2px 7px; font-size:12px }
+.customer .specs { margin:0; font-size:13px; justify-content:flex-start; gap:4px 12px }
+.customer .operations { padding:10px 16px }
+.customer .operations button,.action-line button { padding:7px 12px }
 @media(min-width:921px) {
+  .customer:not(.secondary) { grid-template-columns:minmax(0,1.65fr) minmax(330px,1fr) }
+}
+@media(min-width:601px) {
   .customer .steps b { font-size:14px }
   .customer .steps time { font-size:12px }
-  .customer .vehicle-info { display:grid; grid-template-columns:38% 1fr; gap:4px 15px; align-items:center }
-  .customer .vehicle-info .photo { grid-row:span 2; width:100% }
-  .customer .specs { margin:0; font-size:13px }
 }
-.customer .model { flex-wrap:wrap; gap:6px }
-.customer { gap:16px; max-width:1130px; margin:auto }
-.customer .panel,.customer .overview { padding:16px 20px; border-radius:12px }
-.customer .overview { min-height:0; background:#e8f2ff }
-.customer h3 { font-size:16px }
-.customer .steps { --size:31px; margin-top:12px }
-.customer .node { font-size:14px }
-.customer .vehicle-info .photo { max-width:186px; margin:auto }
-.customer .vehicle-info h3 { display:none }
-.customer .model { font-size:17px; margin-top:6px }
+@media(max-width:600px) {
+  .customer { gap:10px }
+  .customer .panel,.customer .overview { padding:12px }
+  .customer .overview { gap:5px }
+  .customer .overview p { grid-area:auto; grid-column:1/-1 }
+  .customer .overview h3 span { font-size:14px }
+  .customer .status { padding:4px 9px; font-size:13px }
+  .customer .basics dl { gap:10px }
+  .customer-head h2 { font-size:19px }
+  .customer-head .back { font-size:13px; padding:6px 9px }
+}
 .action-line { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-bottom:12px; color:#345373 }
+.action-line .booked { display:inline-flex; align-items:center; gap:5px; background:#e6f7ee; color:#087444 }
+.action-line .booked:hover { background:#d3f0e1 }
 .action-line:empty { display:none }
 .action-line span { flex:1; min-width:160px }
 .shortcuts strong { font-size:21px; color:#075dcc }
-.shortcuts button { display:flex; width:100%; align-items:center; justify-content:space-between; padding:10px 0;
+.shortcuts button { display:flex; width:100%; align-items:center; justify-content:space-between; padding:8px 0; text-align:left; gap:8px;
   border-top:1px solid var(--line); border-radius:0; font-size:14px }
-.shortcuts .split { margin-bottom:10px }
+.shortcuts .split { margin-bottom:6px }
 .shortcuts button:after { content:'›'; color:#57708f; font-size:18px }
 .shortcuts button:hover { color:var(--blue) }
 .secondary { display:block; max-width:820px }
 .secondary .order-column:empty { display:none }
 .secondary .panel { margin-bottom:14px }
-@media(max-width:920px) {
-  .customer .vehicle-info { display:grid; grid-template-columns:34% 1fr; column-gap:14px }
-  .customer .vehicle-info .photo { grid-row:span 2; width:100% }
-  .customer .overview p { grid-area:auto; grid-column:1/-1 }
-}
 .receipt + .receipt { margin-top: 14px; }
 .receipt p { margin-top: 4px; font-size: 14px; color: var(--muted); }
 .thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }

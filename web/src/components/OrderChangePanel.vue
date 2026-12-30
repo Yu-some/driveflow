@@ -405,7 +405,7 @@ defineExpose({ canConfirm })
             <h5>{{ label }}</h5>
             <HandoverForm mode="SWAP" v-model:mileage-km="swapEvidence[side].mileageKm"
               v-model:reason="swapEvidence[side].condition" :busy="busy" :photo-busy="photoBusy"
-              :photo-error="''" :previews="swapEvidence[side].photoIds.filter(id => !!swapPhotos[id]).map(id => ({ id, url: swapPhotos[id] }))"
+              :photo-error="''" :photo-count="swapEvidence[side].photoIds.length" :previews="swapEvidence[side].photoIds.map(id => ({ id, url: swapPhotos[id] }))"
               @pick="pickSwapPhotos(side, $event)"
               @remove="id => { swapEvidence[side].photoIds = swapEvidence[side].photoIds.filter(photo => photo !== id) }" />
           </section>
