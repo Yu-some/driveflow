@@ -23,14 +23,22 @@ const slides = [
   ['长租优惠','轻松出发','查看优惠','/portal/offers'],
   ['行程进度','全程可查','我的订单','/portal/orders'],
 ]
+const pickupCity = computed(() => stores.value.find(s => String(s.id) === pickup.value)?.city || '')
+const returnCity = computed(() => stores.value.find(s => String(s.id) === destination.value)?.city || '')
+function chooseCity(city: string, returning = false) {
+  const first = stores.value.find(s => s.city === city)
+  if (returning) destination.value = first ? String(first.id) : ''
+  else if (first) pickup.value = String(first.id)
+}
+const picks = ref<{car: Vehicle, store: string, name: string}[]>([])
+const searching = ref(false)
 const benefits = [
   ['shield','全程可追溯','订单状态实时跟踪'], ['tag','灵活计价','周末价 / 长租优惠'],
   ['bolt','快速审核','在线预约 · 高效处理'], ['support','贴心服务','取还车与费用指引'],
 ]
 const slide = ref(0)
-const defaultStart = plus(today(), 1)
-const start = ref(defaultStart)
-const end = ref(plus(defaultStart, 7))
+const start = ref(plus(today(), 1))
+const end = ref(plus(start.value, 7))
 const startTime = ref('10:00')
 const endTime = ref('10:00')
 const slots = Array.from({ length: 48 }, (_, i) => String(Math.floor(i / 2)).padStart(2, '0') + ':' + (i % 2 ? '30' : '00'))
@@ -103,6 +111,35 @@ function clear() {
   sort.value = minimum.value = limit.value = minSeats.value = minLuggage.value = 0
   saved.value = false
 }
+watch([home, stores, pickup, destination, startAt, endAt, category], async (_, __, cleanup) => {
+  let active = true
+  cleanup(() => { active = false })
+  picks.value = []
+  searching.value = false
+  if (!home.value || !pickupCity.value || !start.value || !end.value || endAt.value <= startAt.value) return
+  const nearby = stores.value.filter(s => s.city === pickupCity.value)
+    .sort((a,b) => Number(String(b.id) === pickup.value) - Number(String(a.id) === pickup.value))
+  searching.value = true
+  const pages = await Promise.allSettled(nearby.map(async s => {
+    const store = String(s.id)
+    const page = await fleet({ pickupStoreId:store, returnStoreId:destination.value || store,
+      startAt:startAt.value, endAt:endAt.value, category:category.value || undefined, size:12, page:1 })
+    return page.items.map(car => ({car,store,name:s.name}))
+  }))
+  if (!active) return
+  searching.value = false
+  const unique = new Set<string>()
+  for (const page of pages) {
+    if (page.status !== 'fulfilled') continue
+    for (const item of page.value) {
+      if (unique.has(item.car.model)) continue
+      unique.add(item.car.model)
+      picks.value.push(item)
+      if (picks.value.length === 4) return
+    }
+  }
+  if (pages.every(p => p.status === 'rejected')) error.value = '查询失败，请检查门店营业时间或稍后重试。'
+}, { immediate:true })
 const filters = [start, end, startTime, endTime, pickup, destination, brand, model, category,
   minimum, limit, sort, energy, gearbox, minSeats, minLuggage, saved]
 watch(filters, () => { page.value = 1 }, { flush: 'sync' })
@@ -119,10 +156,9 @@ watch(() => route.fullPath, () => {
     startTime.value = timedStart.slice(11, 16)
     endTime.value = timedEnd.slice(11, 16)
   } else {
-    start.value = defaultStart
-    end.value = plus(defaultStart, 7)
-    startTime.value = '10:00'
-    endTime.value = '10:00'
+    start.value = plus(today(), 1)
+    end.value = plus(start.value, 7)
+    startTime.value = endTime.value = '10:00'
   }
   category.value = String(route.query.category || '')
   brand.value = String(route.query.brand || '')
@@ -172,11 +208,10 @@ async function loadFleet() {
   finally { if (revision === fleetRevision) loading.value = false }
 }
 watch([...filters, page, home], loadFleet, { immediate: true })
-function open(id?: string) {
+function open(id?: string, store = pickup.value) {
   if (!start.value || !end.value || loading.value) return
   if (endAt.value <= startAt.value) { error.value = '还车时刻必须晚于取车时刻。'; return }
-  const query = { vehicleId:id, pickupStoreId:pickup.value, returnStoreId:destination.value || undefined,
-    startAt:startAt.value, endAt:endAt.value, category:category.value || undefined }
+  const query = { vehicleId:id, pickupStoreId:store, returnStoreId:destination.value || undefined, startAt:startAt.value, endAt:endAt.value, category:category.value || undefined }
   router.push({ path: id ? '/portal/book' : '/portal/vehicles', query: {
     ...query, brand: brand.value || undefined, model: model.value || undefined, sort: sorting[sort.value],
     energy: energy.value || undefined, gearbox: gearbox.value || undefined, minPrice: minimum.value || undefined,
@@ -202,17 +237,23 @@ watch(home, isHome => {
   <div class="wrap">
     <div v-if="!home" class="title split"><h2>车辆租赁</h2><button class="soft" @click="router.push('/portal')">返回首页</button></div>
     <form class="searchbar" @submit.prevent="open()">
-      <label>取车城市与门店<select v-model="pickup" required>
-        <optgroup v-for="city in cities" :key="city" :label="city">
-          <option v-for="s in stores.filter(x => x.city === city)" :key="s.id" :value="String(s.id)">{{ s.name }}</option>
-        </optgroup>
-      </select></label>
-      <label>还车城市与门店<select v-model="destination">
-        <option value="">原店归还</option>
-        <optgroup v-for="city in cities" :key="city" :label="city">
-          <option v-for="s in stores.filter(x => x.city === city)" :key="s.id" :value="String(s.id)">{{ s.name }}</option>
-        </optgroup>
-      </select></label>
+      <div class="location">
+        <label>取车城市<select :value="pickupCity" @change="chooseCity(($event.target as HTMLSelectElement).value)">
+          <option v-for="city in cities" :key="city">{{ city }}</option>
+        </select></label>
+        <label>取车门店<select v-model="pickup" required>
+          <option v-for="s in stores.filter(x => x.city === pickupCity)" :key="s.id" :value="String(s.id)">{{ s.name }}</option>
+        </select></label>
+      </div>
+      <div class="location">
+        <label>还车城市<select :value="returnCity" @change="chooseCity(($event.target as HTMLSelectElement).value,true)">
+          <option value="">原店</option><option v-for="city in cities" :key="city">{{ city }}</option>
+        </select></label>
+        <label>还车门店<select v-model="destination">
+          <option value="">原店归还</option>
+          <option v-for="s in stores.filter(x => x.city === returnCity)" :key="s.id" :value="String(s.id)">{{ s.name }}</option>
+        </select></label>
+      </div>
       <label>取车日期与时刻（北京时间）
         <span class="date-time">
           <input v-model="start" type="date" :min="today()" required>
@@ -243,6 +284,26 @@ watch(home, isHome => {
         <div><b>{{ title }}</b><small>{{ description }}</small></div>
       </div>
     </div>
+    <section v-if="home" class="popular">
+      <div class="row cities"><h3>热门租车城市</h3>
+        <button v-for="city in cities" :key="city" :class="{on:city === pickupCity}" :aria-pressed="city === pickupCity"
+          @click="chooseCity(city)">{{ city }}</button>
+      </div>
+      <div class="split"><h2>热门车型推荐</h2><button class="soft" @click="open()">查看所选门店全部车辆 ›</button></div>
+      <p class="sub">{{ pickupCity }} · 所选时段可租，优先展示取车门店的车型</p>
+      <p v-if="searching" role="status">正在查询车辆…</p>
+      <p v-else-if="!picks.length && !error">暂无可租车辆，请调整城市、车型或取还时间。</p>
+      <div v-else class="fleet">
+        <article v-for="{car,store,name} in picks" :key="car.id" class="vehicle">
+          <CarPhoto :model="car.model" :image-id="car.imageIds[0]" card @click="open(car.id,store)" />
+          <h3>{{ car.brand }} · {{ car.model }}</h3>
+          <p>{{ car.category }} · {{ car.seats }} 座 · {{ energyLabel(car.energy) }}</p>
+          <p class="sub">{{ name }} · 同车型可租 {{ car.sameModelCount ?? 1 }} 辆</p>
+          <div class="split"><span><b class="price">¥{{ Number(car.dailyPrice) }}</b> / 天</span>
+            <button class="go" @click="open(car.id,store)">查看详情</button></div>
+        </article>
+      </div>
+    </section>
     <div v-else class="more">
       <label>品牌<input v-model.lazy.trim="brand" maxlength="60" placeholder="全部品牌"></label>
       <label>车型名称<input v-model.lazy.trim="model" maxlength="60" placeholder="输入车型关键词"></label>
@@ -271,7 +332,7 @@ watch(home, isHome => {
         <div v-else-if="!error" class="fleet">
           <article v-for="car in cars" :key="car.id" class="vehicle">
             <CarPhoto :model="car.model" :image-id="car.imageIds[0]" card @click="open(car.id)" />
-            <div class="split"><h3>{{ car.model }}</h3>
+            <div class="split"><h3>{{ car.brand }} · {{ car.model }}</h3>
               <button v-if="canFavorite" class="heart" :aria-pressed="favorites.has(car.id)" :aria-label="'收藏' + car.model"
                 :disabled="favBusy === car.id" @click="favorite(car.id)"><DriveIcon name="heart" /></button>
             </div>
@@ -313,10 +374,10 @@ watch(home, isHome => {
 </template>
 <style scoped>
 .searchbar > *, .date-time input { min-width:0 }
-@media(min-width:1160px) {
-  .searchbar { grid-template-columns:repeat(2,minmax(0,1fr)) repeat(2,minmax(230px,1.45fr)) minmax(102px,.7fr) 120px; gap:clamp(10px,1vw,20px); padding-block:22px }
+@media(min-width:1240px) {
+  .searchbar { grid-template-columns:repeat(2,minmax(206px,1fr)) repeat(2,minmax(220px,1fr)) minmax(102px,.7fr) 120px; gap:clamp(10px,1vw,20px); padding-block:22px }
 }
-@media(min-width:761px) and (max-width:1159px) {
+@media(min-width:761px) and (max-width:1239px) {
   .searchbar { grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px }
   .searchbar input,.searchbar select { padding-inline:5px }
 }
@@ -344,4 +405,13 @@ watch(home, isHome => {
   .hero { min-height:clamp(250px,60vw,320px) }
 }
 
+.location { display:grid; grid-template-columns:minmax(72px,1fr) minmax(115px,1.65fr); gap:5px }
+.location select { padding-inline:5px }
+.popular { padding-bottom:24px }
+.popular h2 { font-size:21px }
+.popular .fleet { margin-top:14px }
+.cities { background:white; padding:12px 16px; border-radius:14px; gap:6px; margin-bottom:20px }
+.cities h3 { font-size:16px; margin-right:10px }
+.cities button { font-size:14px; padding:6px 13px }
+@media(max-width:760px){ .location { grid-column:1/-1 } .cities button { padding:5px 8px } }
 </style>

@@ -14,7 +14,12 @@ const emit = defineEmits<{
 }>()
 
 const target = ref<'pickup' | 'return'>('pickup')
-const keyword = ref('')
+const city = ref('')
+const cities = computed(() => [...new Set(props.stores.map(s => s.city))])
+const selectedId = computed(() => target.value === 'pickup' ? props.pickup : props.destination)
+watch([target, selectedId, () => props.stores], () => {
+  city.value = props.stores.find(s => String(s.id) === selectedId.value)?.city ?? ''
+}, { immediate:true })
 const category = ref('')
 const onlySelf = ref(false)
 const showMap = ref(true)
@@ -62,15 +67,22 @@ const distanceText = (s: Store) => {
 }
 
 const filtered = computed(() => {
-  const word = keyword.value.trim().toLowerCase()
   const list = props.stores.filter(s => {
-    if (word && ![s.city, s.name, s.address].some(v => (v || '').toLowerCase().includes(word))) return false
+    if (city.value && s.city !== city.value) return false
     if (category.value && (s.category || 'CITY') !== category.value) return false
     if (onlySelf.value && !(target.value === 'pickup' ? s.selfPickup : s.selfReturn)) return false
     return true
   })
   return position.value ? [...list].sort((a, b) => (distance(a) ?? Infinity) - (distance(b) ?? Infinity)) : list
 })
+const visibleId = computed(() => filtered.value.some(s => String(s.id) === selectedId.value) ? selectedId.value : '')
+function chooseStore(event: Event) {
+  const store = filtered.value.find(s => String(s.id) === (event.target as HTMLSelectElement).value)
+  if (store) {
+    city.value = store.city
+    pickOnMap(store)
+  }
+}
 const located = computed(() => filtered.value.filter(hasCoords))
 const points = computed(() => {
   const list = located.value
@@ -106,7 +118,14 @@ const isReturn = (s: Store) => String(s.id) === props.destination
         <button type="button" :aria-pressed="target === 'pickup'" @click="target = 'pickup'">选取车门店</button>
         <button type="button" :aria-pressed="target === 'return'" @click="target = 'return'">选还车门店</button>
       </div>
-      <input v-model.trim="keyword" type="search" placeholder="搜索城市、门店名称或地址" aria-label="搜索门店">
+      <select v-model="city" aria-label="选择城市">
+        <option value="">选择城市（全部）</option>
+        <option v-for="name in cities" :key="name" :value="name">{{ name }}</option>
+      </select>
+      <select :value="visibleId" aria-label="选择门店" :disabled="!filtered.length" @change="chooseStore">
+        <option disabled value="">{{ filtered.length ? '选择门店' : '暂无匹配门店' }}</option>
+        <option v-for="s in filtered" :key="s.id" :value="String(s.id)">{{ city ? s.name : s.city + ' · ' + s.name }}</option>
+      </select>
       <select v-model="category" aria-label="网点类型">
         <option value="">全部类型</option>
         <option v-for="[code,label] in storeCategories" :key="code" :value="code">{{ label }}</option>
@@ -156,16 +175,16 @@ const isReturn = (s: Store) => String(s.id) === props.destination
           <button type="button" class="soft" :class="{ go: isReturn(s) }" @click="setReturn(s.id)">{{ isReturn(s) ? '已选还车' : '设为还车店' }}</button>
         </div>
       </article>
-      <p v-if="!filtered.length" class="note">没有符合条件的门店，请调整搜索或筛选条件。</p>
+      <p v-if="!filtered.length" class="note">没有符合条件的门店，请调整城市或筛选条件。</p>
     </div>
   </section>
 </template>
 
 <style scoped>
 .store-map { margin:14px 0; container-type:inline-size }
-.tools { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(120px,14%) auto auto;
+.tools { display:grid; grid-template-columns:auto minmax(140px,1fr) minmax(145px,1.45fr) minmax(108px,.85fr) auto auto;
   gap:12px; align-items:center; margin:16px 0 10px; font-size:14px }
-.tools input[type="search"],.tools select,.seg,.tools .soft { height:38px; min-height:0; padding-block:0 }
+.tools select,.seg,.tools .soft { height:38px; min-height:0; padding-block:0 }
 .tools .soft { padding-inline:12px; white-space:nowrap }
 .seg { display:flex; border:1px solid #dbe3ef; border-radius:8px; overflow:hidden }
 .seg button { flex:1; border-radius:0; padding:0 12px; white-space:nowrap }
@@ -174,14 +193,15 @@ const isReturn = (s: Store) => String(s.id) === props.destination
 .inline,.location-actions { display:flex; align-items:center; gap:8px; white-space:nowrap }
 .inline { font-size:14px; cursor:pointer }
 .inline input { width:16px; height:16px; min-height:0; padding:0; margin:0; accent-color:var(--blue); cursor:pointer }
-@container (max-width:920px) {
+@container (max-width:1040px) {
   .tools { grid-template-columns:auto minmax(0,1fr) auto; gap:10px }
   .tools select { min-width:112px }
-  .location-actions { grid-column:2/-1; justify-content:flex-end }
+  .location-actions { grid-column:3; justify-content:flex-end }
 }
 @container (max-width:565px) {
   .tools { grid-template-columns:minmax(0,1fr) auto }
-  .seg,.tools input[type="search"] { grid-column:1/-1 }
+  .seg { grid-column:1/-1 }
+  .tools select { min-width:0; padding-inline:5px }
   .location-actions { grid-column:1/-1 }
   .location-actions button { flex:1 }
   .inline { font-size:13px; gap:5px }
