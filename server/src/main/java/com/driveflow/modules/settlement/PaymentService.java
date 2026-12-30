@@ -9,6 +9,8 @@ import com.driveflow.modules.settlement.PaymentData.Deposit;
 import com.driveflow.modules.settlement.PaymentData.Entry;
 import com.driveflow.modules.settlement.PaymentData.Ledger;
 import com.driveflow.modules.settlement.PaymentData.Pay;
+import com.driveflow.modules.settlement.PaymentData.PaymentSession;
+import com.driveflow.modules.settlement.PaymentData.SessionInput;
 import com.driveflow.modules.user.entity.Account.UserView;
 import com.driveflow.modules.user.license.DriverLicenseService;
 import com.driveflow.modules.trace.OrderEvents;
@@ -24,9 +26,13 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.springframework.http.HttpStatus.BAD_REQUEST;
@@ -48,6 +54,8 @@ public class PaymentService {
     private static final String TRAFFIC = "TRAFFIC";
     private static final String INITIAL = "INITIAL";
     private static final String BALANCE = "BALANCE";
+    private static final Set<String> PAYMENT_CHANNELS = Set.of("WECHAT", "ALIPAY", "UNIONPAY");
+    private static final long QR_TTL_SECONDS = 600;
 
     private final OrderService orders;
     private final DriverLicenseService licenses;
@@ -87,6 +95,8 @@ public class PaymentService {
         long operator = Long.parseLong(actor.id());
         boolean fail = Boolean.TRUE.equals(input.simulateFailure());
         String kind = input.kind() == null ? "" : input.kind().trim().toUpperCase();
+        String requestedChannel = input.channel() == null || input.channel().isBlank()
+                ? null : normalizeChannel(input.channel());
         switch (kind) {
             case INITIAL -> {
                 if (row.status() != OrderStatus.APPROVED)
@@ -100,11 +110,15 @@ public class PaymentService {
                 if (netPaid(id).compareTo(BigDecimal.ZERO) > 0)
                     throw new ResponseStatusException(CONFLICT, "ALREADY_PAID");
                 BigDecimal amount = initialAmount(row);
+                String usedChannel = amount.signum() > 0 ? validateSession(input.paymentSessionId(),
+                        requestedChannel, row, operator, INITIAL, amount) : requestedChannel;
                 // 100% 抵扣时应付为 0，不产生金额为 0 的 payment_entry（表约束 amount>0）；
                 // 押金仍按规则冻结，paidAndDeposited 依据零应付+押金流水放行。
                 if (amount.signum() > 0) {
-                    record(id, key(id, "INITIAL:" + row.orderVersion() + ":" + amount), "PAY", amount, fail,
-                            null, null, null, fail ? "模拟支付失败" : null, operator);
+                    String paymentKey = key(id, "INITIAL:" + row.orderVersion() + ":" + amount);
+                    record(id, paymentKey, "PAY", amount, fail, null, null, null,
+                            fail ? "模拟支付失败" : null, operator, usedChannel);
+                    if (!fail) markSessionPaid(input.paymentSessionId(), paymentKey);
                 }
                 if (!fail) {
                     freezeDeposit(row, operator);
@@ -131,14 +145,163 @@ public class PaymentService {
                             .param(id).query(Integer.class).optional().isPresent()) return aggregate(row);
                     throw new ResponseStatusException(BAD_REQUEST, "NOTHING_DUE");
                 }
+                String usedChannel = validateSession(input.paymentSessionId(), requestedChannel, row,
+                        operator, BALANCE, due);
                 record(id, balanceKey, "SUPPLEMENT", due, fail, null, frozenBill, null,
-                        fail ? "模拟补款失败" : null, operator);
-                if (!fail) notifyChange(row.id(), row.userId(), row.status().name(), operator, actor.role(),
-                        "PAYMENT_SUCCESS", "订单 " + row.orderNo() + " 补款 ¥" + money(due) + " 已支付成功。");
+                        fail ? "模拟补款失败" : null, operator, usedChannel);
+                if (!fail) {
+                    notifyChange(row.id(), row.userId(), row.status().name(), operator, actor.role(),
+                            "PAYMENT_SUCCESS", "订单 " + row.orderNo() + " 补款 ¥" + money(due) + " 已支付成功。");
+                    markSessionPaid(input.paymentSessionId(), balanceKey);
+                }
             }
             default -> throw new ResponseStatusException(BAD_REQUEST, "INVALID_KIND");
         }
         return aggregate(row);
+    }
+
+    /** 创建新的十分钟模拟二维码会话；同订单旧 PENDING 会话立即作废，前端刷新时再次调用即可。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public PaymentSession createSession(UserView actor, long id, SessionInput input) {
+        if (actor == null || !"USER".equals(actor.role())) {
+            throw new ResponseStatusException(FORBIDDEN, "FORBIDDEN");
+        }
+        Row row = orders.lockForPayment(id, actor);
+        long userId = Long.parseLong(actor.id());
+        String kind = input == null || input.kind() == null ? ""
+                : input.kind().trim().toUpperCase(Locale.ROOT);
+        if (!INITIAL.equals(kind) && !BALANCE.equals(kind))
+            throw new ResponseStatusException(BAD_REQUEST, "INVALID_KIND");
+        String channel = normalizeChannel(input.channel());
+        BigDecimal amount;
+        String billNo = null;
+        if (INITIAL.equals(kind)) {
+            if (row.status() != OrderStatus.APPROVED)
+                throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
+            if (input.orderVersion() == null)
+                throw new ResponseStatusException(BAD_REQUEST, "ORDER_VERSION_REQUIRED");
+            if (input.orderVersion() != row.orderVersion())
+                throw new ResponseStatusException(CONFLICT, "ORDER_VERSION_CHANGED");
+            if (db.sql("SELECT id FROM payment_entry WHERE order_id=? AND kind='PAY' AND status='SUCCESS' LIMIT 1")
+                    .param(id).query(Long.class).optional().isPresent())
+                throw new ResponseStatusException(CONFLICT, "ALREADY_PAID");
+            if (netPaid(id).signum() > 0) throw new ResponseStatusException(CONFLICT, "ALREADY_PAID");
+            amount = initialAmount(row);
+        } else {
+            if (row.status() != OrderStatus.RENTING && row.status() != OrderStatus.RETURNED)
+                throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
+            String frozenBill = billNo(id);
+            if (input.billNo() != null && !input.billNo().equals(frozenBill))
+                throw new ResponseStatusException(CONFLICT, "BILL_CHANGED");
+            if (input.orderVersion() != null && input.orderVersion() != row.orderVersion())
+                throw new ResponseStatusException(CONFLICT, "ORDER_VERSION_CHANGED");
+            amount = due(payable(row), netPaid(id));
+            billNo = frozenBill;
+        }
+        if (amount.signum() <= 0) throw new ResponseStatusException(BAD_REQUEST, "NOTHING_DUE");
+        Instant now = clock.instant();
+        Instant expires = now.plusSeconds(QR_TTL_SECONDS);
+        db.sql("UPDATE payment_session SET status='CANCELLED' WHERE order_id=? AND user_id=? AND status='PENDING'")
+                .params(id, userId).update();
+        String token = UUID.randomUUID().toString().replace("-", "");
+        db.sql("""
+                INSERT INTO payment_session(order_id,user_id,kind,channel,amount,order_version,bill_no,
+                                            qr_token,status,created_at,expires_at)
+                VALUES (?,?,?,?,?,?,?,?,'PENDING',?,?)
+                """).params(id, userId, kind, channel, amount.setScale(2, RoundingMode.HALF_UP),
+                row.orderVersion(), billNo, token, Timestamp.from(now), Timestamp.from(expires)).update();
+        long sessionId = db.sql("SELECT LAST_INSERT_ID()").query(Long.class).single();
+        return sessionView(sessionId, id, now);
+    }
+
+    private record SessionRow(long id, long orderId, long userId, String kind, String channel, BigDecimal amount,
+                              Integer orderVersion, String billNo, String qrToken, String status,
+                              Instant createdAt, Instant expiresAt) {}
+
+    private SessionRow sessionRow(long sessionId) {
+        return db.sql("""
+                SELECT id,order_id,user_id,kind,channel,amount,order_version,bill_no,qr_token,status,
+                       created_at,expires_at
+                  FROM payment_session WHERE id=?
+                """).param(sessionId).query((rs, n) -> new SessionRow(rs.getLong("id"), rs.getLong("order_id"),
+                rs.getLong("user_id"), rs.getString("kind"), rs.getString("channel"), rs.getBigDecimal("amount"),
+                rs.getObject("order_version", Integer.class), rs.getString("bill_no"), rs.getString("qr_token"),
+                rs.getString("status"), rs.getTimestamp("created_at").toInstant(),
+                rs.getTimestamp("expires_at").toInstant())).optional().orElse(null);
+    }
+
+    private PaymentSession sessionView(long sessionId, long orderId, Instant now) {
+        SessionRow s = sessionRow(sessionId);
+        if (s == null || s.orderId() != orderId)
+            throw new ResponseStatusException(NOT_FOUND, "PAYMENT_SESSION_NOT_FOUND");
+        long remaining = Math.max(0, Duration.between(now, s.expiresAt()).getSeconds());
+        return new PaymentSession(s.id(), s.orderId(), s.kind(), s.channel(), money(s.amount()), s.status(),
+                s.qrToken(), qrPayload(s.channel(), s.qrToken()), s.orderVersion(), s.billNo(),
+                s.createdAt(), s.expiresAt(), remaining);
+    }
+
+    private String validateSession(Long sessionId, String requestedChannel, Row row, long actorId,
+                                   String kind, BigDecimal amount) {
+        if (sessionId == null) return requestedChannel;
+        if (requestedChannel == null)
+            throw new ResponseStatusException(CONFLICT, "PAYMENT_SESSION_INVALID");
+        SessionRow s = db.sql("""
+                SELECT id,order_id,user_id,kind,channel,amount,order_version,bill_no,qr_token,status,
+                       created_at,expires_at
+                  FROM payment_session WHERE id=? AND order_id=? FOR UPDATE
+                """).params(sessionId, row.id()).query((rs, n) -> new SessionRow(rs.getLong("id"),
+                rs.getLong("order_id"), rs.getLong("user_id"), rs.getString("kind"), rs.getString("channel"),
+                rs.getBigDecimal("amount"), rs.getObject("order_version", Integer.class), rs.getString("bill_no"),
+                rs.getString("qr_token"), rs.getString("status"), rs.getTimestamp("created_at").toInstant(),
+                rs.getTimestamp("expires_at").toInstant())).optional().orElse(null);
+        if (s == null || s.userId() != actorId || !s.kind().equals(kind) || !s.channel().equals(requestedChannel))
+            throw new ResponseStatusException(CONFLICT, "PAYMENT_SESSION_INVALID");
+        if (!"PENDING".equals(s.status())) {
+            if ("EXPIRED".equals(s.status()))
+                throw new ResponseStatusException(CONFLICT, "PAYMENT_QR_EXPIRED");
+            throw new ResponseStatusException(CONFLICT, "PAYMENT_SESSION_INVALID");
+        }
+        Instant now = clock.instant();
+        if (!s.expiresAt().isAfter(now)) {
+            throw new ResponseStatusException(CONFLICT, "PAYMENT_QR_EXPIRED");
+        }
+        if (s.amount().compareTo(amount) != 0) {
+            throw new ResponseStatusException(CONFLICT, "PAYMENT_AMOUNT_CHANGED");
+        }
+        if (s.orderVersion() != null && s.orderVersion() != row.orderVersion()) {
+            throw new ResponseStatusException(CONFLICT, "ORDER_VERSION_CHANGED");
+        }
+        if (s.billNo() != null && !s.billNo().equals(billNo(row.id())))
+            throw new ResponseStatusException(CONFLICT, "BILL_CHANGED");
+        return s.channel();
+    }
+
+    private void markSessionPaid(Long sessionId, String businessKey) {
+        if (sessionId == null) return;
+        Long entryId = db.sql("SELECT id FROM payment_entry WHERE business_key=?")
+                .param(businessKey).query(Long.class).optional().orElse(null);
+        db.sql("""
+                UPDATE payment_session SET status='PAID',paid_at=NOW(3),payment_entry_id=?
+                 WHERE id=? AND status='PENDING'
+                """).params(entryId, sessionId).update();
+    }
+
+    private static String normalizeChannel(String value) {
+        if (value == null || value.isBlank())
+            throw new ResponseStatusException(BAD_REQUEST, "INVALID_PAYMENT_CHANNEL");
+        String channel = value.strip().toUpperCase(Locale.ROOT);
+        if (!PAYMENT_CHANNELS.contains(channel))
+            throw new ResponseStatusException(BAD_REQUEST, "INVALID_PAYMENT_CHANNEL");
+        return channel;
+    }
+
+    private static String qrPayload(String channel, String token) {
+        return switch (channel) {
+            case "WECHAT" -> "weixin://wxpay/bizpayurl?pr=" + token;
+            case "ALIPAY" -> "https://qr.alipay.com/bax" + token;
+            case "UNIONPAY" -> "unionpay://qrpay?token=" + token;
+            default -> "driveflow://mock-pay/" + token;
+        };
     }
 
     /** 只重试已有的退款或解冻流水，成功后不新增记录。 */
@@ -359,14 +522,14 @@ public class PaymentService {
         BigDecimal payable = payable(row);
         List<Entry> entries = db.sql("""
                 SELECT id,business_key,kind,amount,status,source_entry_id,bill_no,failure_reason,
-                       created_at,succeeded_at
+                       created_at,succeeded_at,channel
                   FROM payment_entry WHERE order_id=? ORDER BY id
                 """).param(row.id())
                 .query((rs, n) -> new Entry(rs.getLong("id"), rs.getString("business_key"), rs.getString("kind"),
                         money(rs.getBigDecimal("amount")), rs.getString("status"),
                         (Long) rs.getObject("source_entry_id"), rs.getString("bill_no"),
                         rs.getString("failure_reason"), text(rs.getTimestamp("created_at")),
-                        text(rs.getTimestamp("succeeded_at"))))
+                        text(rs.getTimestamp("succeeded_at")), rs.getString("channel")))
                 .list();
         return new Ledger(Long.toString(row.id()), row.orderNo(), row.status().name(), row.orderVersion(), billNo(row.id()),
                 money(payable), money(net), money(due(payable, net)), money(refundable(payable, net)),
@@ -427,24 +590,31 @@ public class PaymentService {
     /** 同一业务键复用一条流水：已成功则保持不动，失败则改为成功，未建则新建。 */
     private void record(long orderId, String businessKey, String kind, BigDecimal amount, boolean failed,
                         Long source, String billNo, String depositType, String reason, long operatorId) {
+        record(orderId, businessKey, kind, amount, failed, source, billNo, depositType, reason, operatorId, null);
+    }
+
+    private void record(long orderId, String businessKey, String kind, BigDecimal amount, boolean failed,
+                        Long source, String billNo, String depositType, String reason, long operatorId,
+                        String channel) {
         var existing = db.sql("SELECT id,status FROM payment_entry WHERE business_key=?")
                 .param(businessKey).query((rs, n) -> new Object[]{rs.getLong("id"), rs.getString("status")})
                 .optional();
         if (existing.isPresent()) {
             if ("SUCCESS".equals(existing.get()[1]) || failed) return;
             db.sql("""
-                    UPDATE payment_entry SET status='SUCCESS',failure_reason=NULL,succeeded_at=NOW(3)
+                    UPDATE payment_entry SET status='SUCCESS',failure_reason=NULL,succeeded_at=NOW(3),
+                        channel=COALESCE(?,channel)
                      WHERE id=?
-                    """).param((Long) existing.get()[0]).update();
+                    """).params(channel, (Long) existing.get()[0]).update();
             return;
         }
         db.sql("""
                 INSERT INTO payment_entry(order_id,business_key,kind,amount,status,deposit_type,source_entry_id,
-                                          bill_no,failure_reason,operator_id,succeeded_at)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?)
+                                          bill_no,failure_reason,operator_id,succeeded_at,channel)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
                 """).params(orderId, businessKey, kind, amount.setScale(2, RoundingMode.HALF_UP),
                 failed ? "FAILED" : "SUCCESS", depositType, source, billNo, reason, operatorId,
-                failed ? null : Timestamp.from(clock.instant())).update();
+                failed ? null : Timestamp.from(clock.instant()), channel).update();
     }
 
     private static String key(long orderId, String stage) {

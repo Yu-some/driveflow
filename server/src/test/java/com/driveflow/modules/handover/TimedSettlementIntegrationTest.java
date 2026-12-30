@@ -131,6 +131,7 @@ class TimedSettlementIntegrationTest {
                 history.deleteHistoricProcessInstance(id);
             }
         }
+        db.update("DELETE ps FROM payment_session ps JOIN rental_order o ON ps.order_id=o.id WHERE o.vehicle_id=?", car);
         db.update("UPDATE payment_entry p JOIN rental_order o ON p.order_id=o.id SET p.source_entry_id=NULL WHERE o.vehicle_id=?", car);
         db.update("DELETE p FROM payment_entry p JOIN rental_order o ON p.order_id=o.id WHERE o.vehicle_id=?", car);
         db.update("DELETE h FROM handover h WHERE h.order_id IN (SELECT id FROM rental_order WHERE vehicle_id=?)", car);
@@ -266,6 +267,48 @@ class TimedSettlementIntegrationTest {
         var returned = handovers.returnCar(admin, id, UUID.randomUUID(),
                 new HandoverInput(300, "正常", List.of()));
         assertEquals(RETURNED, returned.status());
+    }
+
+    @Test
+    void paymentQrSessionsExpireRefreshAndBindChannel() {
+        long id = approvedTimedOrder(startAt, endAt);
+        var detail = orders.detail(id, driver, false);
+        int version = detail.orderVersion();
+        var first = payments.createSession(driver, id,
+                new com.driveflow.modules.settlement.PaymentData.SessionInput("INITIAL", "WECHAT", version, null));
+        assertEquals("PENDING", first.status());
+        assertEquals("WECHAT", first.channel());
+        assertEquals(detail.total(), first.amount());
+        assertTrue(first.qrPayload().startsWith("weixin://"));
+        assertTrue(first.remainingSeconds() > 0 && first.remainingSeconds() <= 600);
+
+        var second = payments.createSession(driver, id,
+                new com.driveflow.modules.settlement.PaymentData.SessionInput("INITIAL", "ALIPAY", version, null));
+        assertNotEquals(first.id(), second.id());
+        assertEquals("CANCELLED", db.queryForObject(
+                "SELECT status FROM payment_session WHERE id=?", String.class, first.id()));
+        var stale = assertThrows(ResponseStatusException.class, () -> payments.pay(driver, id,
+                new Pay("INITIAL", false, null, version, "WECHAT", first.id())));
+        assertEquals("PAYMENT_SESSION_INVALID", stale.getReason());
+
+        db.update("UPDATE payment_session SET expires_at=? WHERE id=?",
+                Timestamp.from(Instant.now().minusSeconds(1)), second.id());
+        var expired = assertThrows(ResponseStatusException.class, () -> payments.pay(driver, id,
+                new Pay("INITIAL", false, null, version, "ALIPAY", second.id())));
+        assertEquals("PAYMENT_QR_EXPIRED", expired.getReason());
+
+        var third = payments.createSession(driver, id,
+                new com.driveflow.modules.settlement.PaymentData.SessionInput("INITIAL", "UNIONPAY", version, null));
+        assertEquals("CANCELLED", db.queryForObject(
+                "SELECT status FROM payment_session WHERE id=?", String.class, second.id()));
+        var paid = payments.pay(driver, id,
+                new Pay("INITIAL", false, null, version, "UNIONPAY", third.id()));
+        assertEquals("0.00", paid.due());
+        assertTrue(paid.entries().stream().anyMatch(e -> "PAY".equals(e.kind()) && "UNIONPAY".equals(e.channel())));
+        assertEquals("PAID", db.queryForObject(
+                "SELECT status FROM payment_session WHERE id=?", String.class, third.id()));
+        assertNotNull(db.queryForObject(
+                "SELECT payment_entry_id FROM payment_session WHERE id=?", Long.class, third.id()));
     }
 
     @Test
