@@ -48,7 +48,6 @@ const emit = defineEmits<{ updated: [], close: [] }>()
 const order = ref<Order>()
 const car = ref<Vehicle>()
 const refreshKey = ref(0)
-const isTimed = computed(() => !!(order.value?.startAt && order.value?.endAt))
 const route = useRoute()
 const router = useRouter()
 const desk = ref<InstanceType<typeof PaymentDesk>>()
@@ -65,7 +64,7 @@ const view = computed<View | undefined>(() => {
   if (props.admin || !o || typeof key !== 'string' || !Object.hasOwn(titles,key)) return
   if (key === 'submitted' && o.status !== 'PENDING') return
   if (key === 'returns' && (o.status !== 'RENTING' || o.selfReturnPending)) return
-  if (key === 'change' && (!isTimed.value || o.selfReturnPending)) return
+  if (key === 'change' && o.selfReturnPending) return
   if (key === 'review' && (o.status !== 'SETTLED' || session.user?.role !== 'USER')) return
   return key as View
 })
@@ -141,12 +140,8 @@ const nextAction = computed(() => {
   if (!o) return ''
   switch (o.status) {
     case 'PENDING': return '预约已提交，等待门店管理员审批。'
-    case 'APPROVED': return o.startAt
-      ? `约定取车时间为 ${dateTime(o.startAt)}，可在取车前后各 2 小时内到${name(o.pickupStoreId)}办理出车；未取车保留至约定取车后 2 小时或约定归还时刻（取较早者）。`
-      : `请于 ${o.startDate} 到${name(o.pickupStoreId)}办理取车手续。`
-    case 'RENTING': return o.endAt
-      ? `请于 ${dateTime(o.endAt)} 到${name(o.returnStoreId)}办理还车手续。`
-      : `请于 ${o.endDate} 到${name(o.returnStoreId)}办理还车手续。`
+    case 'APPROVED': return `约定取车时间为 ${dateTime(o.startAt)}，可在取车前后各 2 小时内到${name(o.pickupStoreId)}办理出车；未取车保留至约定取车后 2 小时或约定归还时刻（取较早者）。`
+    case 'RENTING': return `请于 ${dateTime(o.endAt)} 到${name(o.returnStoreId)}办理还车手续。`
     case 'RETURNED': return '车辆已归还，等待门店确认收款。'
     default: return ''
   }
@@ -337,10 +332,9 @@ async function submit() {
         <dl>
           <div v-if="admin"><dt>租赁车辆</dt><dd>{{ order.model }}</dd></div>
           <div><dt>车辆编号</dt><dd>{{ order.vehicleId }}</dd></div>
-          <div><dt>{{ isTimed ? '约定取车' : '取车日期' }}</dt><dd>{{ isTimed ? dateTime(order.startAt!) : order.startDate }}</dd></div>
-          <div><dt>{{ isTimed ? '约定归还' : '还车日期' }}</dt><dd>{{ isTimed ? dateTime(order.endAt!) : order.endDate }}</dd></div>
-          <div v-if="!isTimed"><dt>租赁天数</dt><dd>{{ order.quote.dailyAmounts.length }} 天</dd></div>
-          <div><dt>租赁类型</dt><dd>{{ isTimed ? '分时预约（每半小时一档）' : '日租' }}</dd></div>
+          <div><dt>约定取车</dt><dd>{{ dateTime(order.startAt) }}</dd></div>
+          <div><dt>约定归还</dt><dd>{{ dateTime(order.endAt) }}</dd></div>
+          <div><dt>租赁类型</dt><dd>分时预约（每半小时一档）</dd></div>
           <div v-for="(label,i) in ['取车门店','还车门店']" :key="label">
             <dt>{{ label }}</dt><dd>{{ name(i ? order.returnStoreId : order.pickupStoreId) }} <DriveIcon name="pin" /></dd>
           </div>
@@ -349,7 +343,7 @@ async function submit() {
       <section v-if="(admin || view === 'returns') && order.status === 'RENTING' && !order.selfReturnPending" class="panel">
         <ReturnBooking :key="order.id" :order="order" :admin="admin" @updated="updated" />
       </section>
-      <section v-if="isTimed && !order.selfReturnPending" v-show="admin || view === 'change'" class="panel">
+      <section v-if="!order.selfReturnPending" v-show="admin || view === 'change'" class="panel">
         <div ref="changeSection" tabindex="-1">
           <OrderChangePanel ref="changes" :order="order" :admin="admin" :branch="branch" @changed="refreshKey++" />
         </div>
@@ -362,7 +356,7 @@ async function submit() {
             <span class="marker"><DriveIcon :name="['EXPIRE','CANCEL','REJECT'].includes(e.action) ? 'cross' : 'tick'" /></span>
             <div><b>{{ actions[e.action] || statusLabel(e.afterStatus) }}</b><span>{{ e.actorLabel }}</span>
               <time :datetime="e.createdAt">{{ dateTime(e.createdAt) }}</time></div>
-            <p v-if="e.action === 'SUBMIT'">提交租车预约，租期 {{ isTimed ? dateTime(order.startAt!) + ' 至 ' + dateTime(order.endAt!) : order.startDate + ' 至 ' + order.endDate }}，原报价 {{ money(order.quote.total) }}</p>
+            <p v-if="e.action === 'SUBMIT'">提交租车预约，租期 {{ dateTime(order.startAt) + ' 至 ' + dateTime(order.endAt) }}，原报价 {{ money(order.quote.total) }}</p>
             <p v-else-if="e.reason">{{ e.action === 'APPROVE' ? '审批意见' : '原因' }}　{{ e.reason }}</p>
             <p v-else-if="e.action.startsWith('REMINDER_')">系统按当前约定归还时间与订单版本生成的站内提醒。</p>
             <p v-else-if="e.action === 'PAYMENT_SUCCESS'">付款已成功登记，费用与押金明细见收银台。</p>
@@ -396,7 +390,7 @@ async function submit() {
         <button @click="visit('costs')">费用明细</button>
         <button @click="visit('payment')">支付、押金与结算{{ ['RENTING','RETURNED'].includes(order.status) ? ' / 提前还车退款' : '' }}</button>
         <button @click="visit('documents')">合同、账单与交接凭证</button>
-        <button v-if="isTimed && !order.selfReturnPending" @click="visit('change')">行程变更</button>
+        <button v-if="!order.selfReturnPending" @click="visit('change')">行程变更</button>
         <button v-if="order.status === 'RENTING' && !order.selfReturnPending && desk?.canBalance" @click="visit('returns')">预约还车</button>
         <button @click="visit('service')">取还车指引、自助服务与售后</button>
         <button @click="visit('records')">订单记录</button>

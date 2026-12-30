@@ -365,7 +365,7 @@ class BRentalUpgradeIntegrationTest {
                         .param("startAt", startAt.toString()).param("endAt", endAt.toString()))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_FILTER"));
-        // 门店当前可租车数：时分窗口下当前店的展示车辆应被统计，无车门店为 0；自然日窗口同样可查。
+        // 门店当前可租车数：时分窗口下当前店的展示车辆应被统计，无车门店为 0；自然日查询入口已删除。
         MvcResult availability = http.perform(get("/api/v1/stores/availability").with(as(driver))
                         .param("startAt", startAt.toString()).param("endAt", endAt.toString())
                         .param("returnStoreId", String.valueOf(store2Id)))
@@ -379,7 +379,7 @@ class BRentalUpgradeIntegrationTest {
         assertEquals(0, airportAvailable, "无车门店可租数应为 0");
         http.perform(get("/api/v1/stores/availability").with(as(driver))
                         .param("startDate", monday.toString()).param("endDate", monday.plusDays(1).toString()))
-                .andExpect(status().isOk());
+                .andExpect(status().isBadRequest());
 
         Map<String, Object> bad = new LinkedHashMap<>();
         bad.put("city", "天津");

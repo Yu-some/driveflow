@@ -105,7 +105,7 @@ onBeforeUnmount(() => {
         <div class="box"><small>订单</small><h3>{{ trip.order.orderNo }}</h3><span class="pill">{{ trip.order.status }}</span></div>
         <div v-if="renting" class="box"><small>{{ remaining > 0 ? '距离约定归还' : '已超时' }}</small>
           <h3>{{ remaining > 0 ? clockText(remaining) : clockText(overdue) }}</h3>
-          <p class="sub">{{ trip.timeModel === 'AGREED_TIME' ? '时刻订单按约定归还时刻截止' : '自然日订单按归还日次日北京零点截止' }}：{{ new Date(trip.returnAt).toLocaleString('zh-CN') }}</p></div>
+          <p class="sub">时刻订单按约定归还时刻截止：{{ new Date(trip.returnAt).toLocaleString('zh-CN') }}</p></div>
         <div v-else class="box"><small>还车后服务</small><h3>未结工单 {{ openRequests }} 个</h3>
           <p class="sub">订单已还车或结算，可在此回查既有工单的受理与办结进度。</p></div>
         <div class="box"><small>预计费用</small><h3>¥{{ trip.estimatedAmount }}</h3>

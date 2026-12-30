@@ -6,7 +6,7 @@ import {
 
 const props = defineProps<{
   stores: Store[]; pickup: string; destination: string
-  startDate?: string; endDate?: string; startAt?: string; endAt?: string
+  startAt: string; endAt: string
 }>()
 const emit = defineEmits<{
   'update:pickup': [value: string]
@@ -24,14 +24,13 @@ const geoNote = ref('')
 const counts = ref<Record<number, number>>({})
 const countNote = ref('')
 let countSeq = 0
-watch(() => [props.startDate, props.endDate, props.startAt, props.endAt, props.destination], async () => {
+watch(() => [props.startAt, props.endAt, props.destination], async () => {
   const seq = ++countSeq
   counts.value = {}
   countNote.value = ''
   try {
     const data = await storeAvailability({
-      startDate: props.startDate, endDate: props.endDate, startAt: props.startAt, endAt: props.endAt,
-      returnStoreId: props.destination || undefined,
+      startAt: props.startAt, endAt: props.endAt, returnStoreId: props.destination || undefined,
     })
     if (seq === countSeq) counts.value = Object.fromEntries(data.map(item => [item.storeId, item.availableCars]))
   } catch {

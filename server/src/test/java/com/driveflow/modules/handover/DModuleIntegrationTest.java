@@ -43,7 +43,9 @@ import org.springframework.web.server.ResponseStatusException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
@@ -392,27 +394,29 @@ class DModuleIntegrationTest {
     }
 
     @Test
-    void availabilityCalendarMatchesBookingForTheSelectedStores() throws Exception {
-        var later = booking.startDate().plusDays(1);
-        var existing = orders.quote(new Dates(booking.vehicleId(), later, later.plusDays(1), 1L, 1L));
+    void timedAvailabilityMatchesBookingForTheSelectedStores() throws Exception {
+        var zone = ZoneId.of("Asia/Shanghai");
+        var queryDay = LocalDate.now(zone).plusDays(2);
+        var existingStart = queryDay.plusDays(3).atTime(10, 0).atOffset(ZoneOffset.ofHours(8));
+        var existingEnd = existingStart.plusHours(2);
+        var existing = orders.quote(new Dates(booking.vehicleId(), existingStart, existingEnd, 1L, 1L, null));
         orders.book(other, UUID.randomUUID(),
-                new Booking(booking.vehicleId(), later, later.plusDays(1), existing.quoteFingerprint(), 1L, 1L));
+                new Booking(booking.vehicleId(), existingStart, existingEnd, existing.quoteFingerprint(), 1L, 1L, null));
         var renter = authentication(new UsernamePasswordAuthenticationToken(
                 driver, null, List.of(new SimpleGrantedAuthority("ROLE_USER"))));
-        String path = "/api/v1/vehicles/" + car + "/calendar";
+        var queryStart = queryDay.atTime(10, 0).atOffset(ZoneOffset.ofHours(8));
+        var queryEnd = queryStart.plusHours(2);
+        String path = "/api/v1/vehicles/" + car + "/calendar/timed";
         for (long destination : List.of(1L, 4L)) {
-            http.perform(get(path).with(renter).param("startDate", booking.startDate().toString())
-                    .param("endDate", later.toString()).param("pickupStoreId", "1")
+            http.perform(get(path).with(renter).param("startAt", queryStart.toString())
+                    .param("endAt", queryEnd.toString()).param("pickupStoreId", "1")
                     .param("returnStoreId", Long.toString(destination)))
-                    .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].available").value(destination == 1L));
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.available").value(destination == 1L));
         }
-        var cross = orders.quote(new Dates(booking.vehicleId(), booking.startDate(), later, 1L, 4L));
-        var crossBooking = new Booking(booking.vehicleId(), booking.startDate(), later, cross.quoteFingerprint(), 1L, 4L);
-        var conflict = assertThrows(ResponseStatusException.class, () -> orders.book(driver, UUID.randomUUID(), crossBooking));
-        assertEquals("VEHICLE_UNAVAILABLE", conflict.getReason());
-        var local = orders.quote(new Dates(booking.vehicleId(), booking.startDate(), later, 1L, 1L));
-        var localBooking = new Booking(booking.vehicleId(), booking.startDate(), later, local.quoteFingerprint(), 1L, 1L);
-        assertEquals(PENDING, orders.book(driver, UUID.randomUUID(), localBooking).status());
+        // 旧日期日历接口已删除。
+        http.perform(get("/api/v1/vehicles/" + car + "/calendar").with(renter)
+                        .param("startDate", queryDay.toString()).param("endDate", queryDay.plusDays(1).toString()))
+                .andExpect(status().isNotFound());
     }
 
     @Test

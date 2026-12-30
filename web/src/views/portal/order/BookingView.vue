@@ -5,7 +5,7 @@ import { useSession } from '../../../stores/session'
 import { ApiError } from '../../../api/client'
 import { orderError, orderWriter, quote, type Page, type Quote } from '../../../api/order'
 import { bookingOffers, promotions, type Plan, type RentalPackage } from '../../../api/pricing'
-import { today, plus, vehicle, calendar, timedCalendar, type Vehicle, type Day } from '../../../api/vehicle'
+import { today, plus, vehicle, timedCalendar, type Vehicle } from '../../../api/vehicle'
 import { listMyCoupons, memberError, vehicleReviews, type MemberReview, type UserCoupon } from '../../../api/member'
 import { getDriverLicense, licenseError as licenseErrorText, type DriverLicense } from '../../../api/license'
 import QuoteDetails from '../../../components/QuoteDetails.vue'
@@ -23,10 +23,10 @@ const id = String(route.query.vehicleId || '101')
 const queryStartAt = String(route.query.startAt || '')
 const queryEndAt = String(route.query.endAt || '')
 const hasQueryTimes = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(queryStartAt) && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(queryEndAt)
-const start = ref(hasQueryTimes ? queryStartAt.slice(0, 10) : String(route.query.startDate || today()))
-const end = ref(hasQueryTimes ? queryEndAt.slice(0, 10) : String(route.query.endDate || plus(today(),7)))
-// 日租沿用自然日；分时按北京时间半小时一档选择起止时刻（带 +08:00 偏移提交）。
-const mode = ref<'DAY'|'TIME'>(hasQueryTimes ? 'TIME' : 'DAY')
+const defaultStart = plus(today(), 1)
+const start = ref(hasQueryTimes ? queryStartAt.slice(0, 10) : defaultStart)
+const end = ref(hasQueryTimes ? queryEndAt.slice(0, 10) : plus(defaultStart, 7))
+// 预约只支持分时：按北京时间半小时一档选择起止时刻（带 +08:00 偏移提交）。
 const startTime = ref(hasQueryTimes ? queryStartAt.slice(11, 16) : '10:00')
 const endTime = ref(hasQueryTimes ? queryEndAt.slice(11, 16) : '15:00')
 const slots = Array.from({ length: 48 }, (_, i) => String(Math.floor(i / 2)).padStart(2, '0') + ':' + (i % 2 ? '30' : '00'))
@@ -34,7 +34,6 @@ const startAt = computed(() => `${start.value}T${startTime.value}:00+08:00`)
 const endAt = computed(() => `${end.value}T${endTime.value}:00+08:00`)
 const car = ref<Vehicle>()
 const selectedPhoto = ref(0)
-const days = ref<Day[]>([])
 const timeAvailable = ref<boolean>()
 const plans = ref<Plan[]>([])
 const packages = ref<RentalPackage[]>([])
@@ -60,9 +59,8 @@ const formatter = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
 })
 const selectedPlan = computed(() => plans.value.find(plan => plan.id === protectionPlanId.value))
-const fullDays = computed(() => Math.max(0, Math.floor((mode.value === 'TIME'
-  ? Date.parse(endAt.value) - Date.parse(startAt.value)
-  : Date.parse(end.value) - Date.parse(start.value)) / 86400000)))
+const fullDays = computed(() => Math.max(0, Math.floor(
+  (Date.parse(endAt.value) - Date.parse(startAt.value)) / 86400000)))
 const selectedPackage = computed(() => packages.value.find(item => item.code === packageCode.value))
 const packageIneligible = computed(() => !!selectedPackage.value && fullDays.value < selectedPackage.value.minDays)
 const licenseStatusText: Record<string, string> = {
@@ -105,9 +103,7 @@ const licenseNotice = computed(() => {
 function payload() {
   const selection = { ...trip, vehicleId: id, couponCode: couponCode.value || undefined,
     protectionPlanId: protectionPlanId.value, packageCode: packageCode.value || undefined }
-  return mode.value === 'TIME'
-    ? { ...selection, startAt:startAt.value, endAt:endAt.value }
-    : { ...selection, startDate:start.value, endDate:end.value }
+  return { ...selection, startAt:startAt.value, endAt:endAt.value }
 }
 const confirming = computed(() => route.query.step === 'confirm')
 function changeStep(confirm: boolean) {
@@ -115,24 +111,18 @@ function changeStep(confirm: boolean) {
 }
 function back() {
   if (confirming.value) return changeStep(false)
-  const dates = mode.value === 'TIME' ? { startAt: startAt.value, endAt: endAt.value }
-    : { startDate: start.value, endDate: end.value }
+  const dates = { startAt: startAt.value, endAt: endAt.value }
   const filters = { ...route.query }
-  for (const key of ['vehicleId', 'step', 'startAt', 'endAt', 'startDate', 'endDate']) delete filters[key]
+  for (const key of ['vehicleId', 'step', 'startAt', 'endAt']) delete filters[key]
   router.push({ path:'/portal/vehicles', query:{...filters,...trip,...dates} })
 }
 function currentBookingPath() {
   const query: import('vue-router').LocationQueryRaw = { ...route.query, vehicleId: id }
-  for (const key of ['startAt','endAt','startDate','endDate']) delete query[key]
+  for (const key of ['startAt','endAt']) delete query[key]
   if (trip.pickupStoreId !== undefined) query.pickupStoreId = String(trip.pickupStoreId)
   if (trip.returnStoreId !== undefined) query.returnStoreId = String(trip.returnStoreId)
-  if (mode.value === 'TIME') {
-    query.startAt = startAt.value
-    query.endAt = endAt.value
-  } else {
-    query.startDate = start.value
-    query.endDate = end.value
-  }
+  query.startAt = startAt.value
+  query.endAt = endAt.value
   return router.resolve({ path: route.path, query: {...query, step: confirming.value ? 'confirm' : undefined} }).fullPath
 }
 function openLicense() {
@@ -157,10 +147,9 @@ async function loadLicense() {
     licenseLoading.value = false
   }
 }
-watch([start, end, startTime, endTime, mode], () => {
+watch([start, end, startTime, endTime], () => {
   price.value = undefined
   timeAvailable.value = undefined
-  days.value = []
   error.value = ''
 })
 watch([couponCode, protectionPlanId, packageCode], () => { price.value = undefined; error.value = '' })
@@ -186,14 +175,10 @@ async function refresh() {
   price.value = undefined
   try {
     car.value = await vehicle(id)
-    if (mode.value === 'TIME') {
-      timeAvailable.value = (await timedCalendar(id, startAt.value, endAt.value, trip)).available
-      if (!timeAvailable.value) {
-        error.value = '该时段不可预约，请更换时刻或车辆。'
-        return
-      }
-    } else {
-      days.value = await calendar(id, start.value, trip)
+    timeAvailable.value = (await timedCalendar(id, startAt.value, endAt.value, trip)).available
+    if (!timeAvailable.value) {
+      error.value = '该时段不可预约，请更换时刻或车辆。'
+      return
     }
     price.value = await quote(payload())
   } catch (e) { error.value = orderError(e) }
@@ -239,8 +224,7 @@ async function submit() {
     }
     if (e instanceof ApiError && e.code === 'VEHICLE_UNAVAILABLE') {
       price.value = undefined
-      if (mode.value === 'TIME') timeAvailable.value = false
-      else days.value = await calendar(id, start.value, trip).catch(() => [])
+      timeAvailable.value = false
     }
   } finally { busy.value = false }
 }
@@ -260,15 +244,10 @@ async function submit() {
         <div class="split">{{ car.brand }}　{{ car.category }}　{{ car.seats }} 座<strong>基础日租 ¥{{ Number(car.dailyPrice) }}</strong></div>
         <template v-if="!confirming">
         <h3>可用日历</h3>
-        <div v-if="mode === 'TIME'" class="cal" aria-live="polite">
+        <div class="cal" aria-live="polite">
           <p v-if="timeAvailable === undefined" class="sub">更新行程可查询所选时段的库存。</p>
           <span v-else :class="{ taken: !timeAvailable, sel: timeAvailable }">
             {{ start }} {{ startTime }} 至 {{ end }} {{ endTime }} · {{ timeAvailable ? '可租' : '不可租' }}
-          </span>
-        </div>
-        <div v-else class="cal">
-          <span v-for="day in days" :key="day.date" :class="{taken: !day.available,sel:day.available && day.date >= start && day.date < end}">
-            {{ day.date.slice(5) }}
           </span>
         </div>
         </template>
@@ -276,10 +255,6 @@ async function submit() {
       </section>
       <form class="box" @submit.prevent="refresh">
         <h3>确认行程</h3>
-        <div class="tabs">
-          <button type="button" :class="{on: mode === 'DAY'}" :disabled="busy" @click="mode = 'DAY'">自然日租</button>
-          <button type="button" :class="{on: mode === 'TIME'}" :disabled="busy" @click="mode = 'TIME'">分时预约</button>
-        </div>
         <div v-if="session.user?.role === 'USER' && licenseNotice" class="license-gate" :class="licenseNotice.tone" role="status" aria-live="polite">
           <div class="split">
             <strong>{{ licenseNotice.title }}</strong>
@@ -291,7 +266,7 @@ async function submit() {
             <button v-else type="button" class="soft" :disabled="busy" @click="openLicense">{{ licenseNotice.actionLabel }}</button>
           </div>
         </div>
-        <div v-if="mode === 'TIME'" class="cols">
+        <div class="cols">
           <label>取车时刻（北京时间）
             <input v-model="start" type="date" :min="today()" :disabled="busy" required>
             <select v-model="startTime" :disabled="busy" aria-label="取车时刻">
@@ -304,10 +279,6 @@ async function submit() {
               <option v-for="s in slots" :key="s" :value="s">{{ s }}</option>
             </select>
           </label>
-        </div>
-        <div v-else class="cols">
-          <label>取车日期<input v-model="start" type="date" :min="today()" :disabled="busy" required></label>
-          <label>还车日期<input v-model="end" type="date" :min="start" :disabled="busy" required></label>
         </div>
         <button v-if="!confirming && !price && car && !busy" type="button" class="soft full" @click="changeStep(true)">调整保障、套餐与优惠</button>
         <template v-if="confirming">
@@ -342,14 +313,12 @@ async function submit() {
         </label>
         <p v-if="couponError" class="sub" role="status">暂时无法加载券包，仍可继续预订。</p>
         </template>
-        <button class="soft full" :disabled="busy || optionsLoading || packageIneligible">更新{{ mode === 'TIME' ? '时刻' : '日期' }}与报价</button>
+        <button class="soft full" :disabled="busy || optionsLoading || packageIneligible">更新时刻与报价</button>
         <p v-if="error" role="alert" class="note warning">{{ error }}</p>
         <template v-if="price">
           <p v-if="!confirming" class="split">预估总价<strong>¥{{ price.total }}</strong></p>
           <QuoteDetails v-else :quote="price" :start="start" />
-          <p class="note">{{ name(price.pickupStoreId) }} 取车 → {{ name(price.returnStoreId) }} 还车。{{ mode === 'TIME'
-            ? '分时订单按北京时间半小时一档，须在门店营业时间内。整备间隔按计价规则判断，约定取车前后各 2 小时内可办理出车，未取车保留至约定取车后 2 小时或约定归还时刻（取较早者）。提前还车可在订单详情申请退款，按实际租期重算差额。'
-            : '提前还车可在订单详情申请按实际租期重算退款；超期按原基础日租补收。' }}</p>
+          <p class="note">{{ name(price.pickupStoreId) }} 取车 → {{ name(price.returnStoreId) }} 还车。分时订单按北京时间半小时一档，须在门店营业时间内。整备间隔按计价规则判断，约定取车前后各 2 小时内可办理出车，未取车保留至约定取车后 2 小时或约定归还时刻（取较早者）。提前还车可在订单详情申请退款，按实际租期重算差额。</p>
           <p v-if="session.user?.role === 'ADMIN'">管理员可试算费用，预约由租车用户本人提交。</p>
           <button v-else-if="!confirming" type="button" class="go full" :disabled="busy" @click="changeStep(true)">立即预订</button>
           <button v-else type="button" class="go full" :disabled="busy" @click="submit">提交预约</button>

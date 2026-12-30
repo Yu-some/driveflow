@@ -21,6 +21,8 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.time.temporal.TemporalAdjusters;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -353,8 +355,12 @@ class VehicleAdminTest {
         long petrol = listedWith("PETROL", "MANUAL", 300, model);
 
         LocalDate start = availability.today().plusDays(1);
-        String query = "?startDate=" + start + "&endDate=" + start.plusDays(2) + "&pickupStoreId=1&size=100";
-        http.perform(get("/api/v1/vehicles" + query + "&energy=EV&minLuggage=500").with(as(driver)))
+        OffsetDateTime startAt = start.atTime(10, 0).atOffset(ZoneOffset.ofHours(8));
+        OffsetDateTime endAt = start.plusDays(2).atTime(10, 0).atOffset(ZoneOffset.ofHours(8));
+        http.perform(get("/api/v1/vehicles").with(as(driver))
+                        .param("startAt", startAt.toString()).param("endAt", endAt.toString())
+                        .param("pickupStoreId", "1").param("size", "100")
+                        .param("energy", "EV").param("minLuggage", "500"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.items[?(@.id=='" + first + "')].energy").value(
                         org.hamcrest.Matchers.hasItem("EV")))
@@ -367,7 +373,7 @@ class VehicleAdminTest {
         for (int page = 1; page <= 2; page++) {
             http.perform(get("/api/v1/vehicles").with(as(driver))
                             .param("model", model).param("energy", "EV").param("pickupStoreId", "1")
-                            .param("startDate", start.toString()).param("endDate", start.plusDays(2).toString())
+                            .param("startAt", startAt.toString()).param("endAt", endAt.toString())
                             .param("sort", "TOTAL_ASC").param("size", "1").param("page", Integer.toString(page)))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(2))
                     .andExpect(jsonPath("$.data.items.length()").value(1))
@@ -399,19 +405,19 @@ class VehicleAdminTest {
 
         Map<String, Object> dates = new LinkedHashMap<>();
         dates.put("vehicleId", String.valueOf(car));
-        dates.put("startDate", start.toString());
-        dates.put("endDate", start.plusDays(7).toString());
+        dates.put("startAt", start.atTime(10, 0).atOffset(ZoneOffset.ofHours(8)).toString());
+        dates.put("endAt", start.plusDays(7).atTime(10, 0).atOffset(ZoneOffset.ofHours(8)).toString());
         String plain = http.perform(post("/api/v1/quotes").with(as(driver)).contentType("application/json")
                         .content(json.writeValueAsBytes(dates)))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value("1998.00"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value("2018.00"))
                 .andReturn().getResponse().getContentAsString();
 
         dates.put("protectionPlanId", plan);
         String insured = http.perform(post("/api/v1/pricing/quotes").with(as(driver)).contentType("application/json")
                         .content(json.writeValueAsBytes(dates)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.total").value("2208.00"))
-                .andExpect(jsonPath("$.data.payable").value("2208.00"))
+                .andExpect(jsonPath("$.data.total").value("2228.00"))
+                .andExpect(jsonPath("$.data.payable").value("2228.00"))
                 .andExpect(jsonPath("$.data.protectionPlan").value("基础保障"))
                 .andExpect(jsonPath("$.data.items[?(@.code=='PROTECTION')].amount")
                         .value(org.hamcrest.Matchers.hasItem("210.00")))

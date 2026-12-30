@@ -244,29 +244,8 @@ public class Availability {
                 .query(Long.class).list());
     }
 
-    public record Day(LocalDate date, boolean available) {}
     private record Period(long vehicleId, LocalDate startDate, LocalDate endDate,
                           boolean overdue, boolean crossStore) {}
-
-    public List<Day> calendar(long id, LocalDate start, LocalDate end, boolean pickupMatches, boolean crossStore) {
-        var blocked = periods(List.of(id), start, end);
-        boolean waitingSelfReturn = !pendingSelfReturns(List.of(id), null).isEmpty();
-        LocalDate nextPickup = crossStore ? db.sql("""
-                SELECT MIN(d) FROM (
-                  SELECT start_date AS d FROM rental_order
-                   WHERE vehicle_id=? AND status IN ('PENDING','APPROVED') AND start_at IS NULL AND start_date>=?
-                  UNION ALL
-                  SELECT DATE(DATE_ADD(start_at, INTERVAL 8 HOUR)) AS d FROM rental_order
-                   WHERE vehicle_id=? AND status IN ('PENDING','APPROVED') AND start_at IS NOT NULL
-                     AND DATE(DATE_ADD(start_at, INTERVAL 8 HOUR))>=?
-                ) t
-                """).params(id, start, id, start).query((rs, n) -> rs.getObject(1, LocalDate.class))
-                .optional().orElse(null) : null;
-        return start.datesUntil(end).map(day -> new Day(day,
-                pickupMatches && !waitingSelfReturn && (nextPickup == null || !nextPickup.isAfter(day))
-                && blocked.stream().noneMatch(p -> p.overdue() || (!day.isBefore(p.startDate())
-                    && (p.crossStore() || day.isBefore(p.endDate())))))).toList();
-    }
 
     private List<Period> periods(Collection<Long> ids, LocalDate start, LocalDate end) {
         validate(start, end);

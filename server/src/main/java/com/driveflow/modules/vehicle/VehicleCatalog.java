@@ -13,7 +13,6 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
-import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -65,13 +64,12 @@ public class VehicleCatalog {
                 rs.getString("images") == null ? List.of() : List.of(rs.getString("images").split(",")))).list();
     }
 
+    /** 只支持分时检索：必须提供带偏移的 startAt/endAt，按 [取车, 归还+整备) 过滤并计算预计总价。 */
     @GetMapping
     public ApiResponse<Page<Car>> list(@AuthenticationPrincipal UserView actor, @RequestParam Map<String, String> params,
             @RequestParam(required = false) Long pickupStoreId, @RequestParam(required = false) Long returnStoreId,
-            @RequestParam(required = false) LocalDate startDate,
-            @RequestParam(required = false) LocalDate endDate, @RequestParam(required = false) String category,
-            @RequestParam(required = false) OffsetDateTime startAt,
-            @RequestParam(required = false) OffsetDateTime endAt,
+            @RequestParam OffsetDateTime startAt, @RequestParam OffsetDateTime endAt,
+            @RequestParam(required = false) String category,
             @RequestParam(required = false) String model, @RequestParam(required = false) String brand,
             @RequestParam(required = false) BigDecimal minPrice, @RequestParam(required = false) BigDecimal maxPrice,
             @RequestParam(required = false) String energy, @RequestParam(required = false) String gearbox,
@@ -80,7 +78,7 @@ public class VehicleCatalog {
             @RequestParam(defaultValue = "false") boolean favoritesOnly,
             @RequestParam(defaultValue = "DEFAULT") Sort sort,
             @RequestParam(defaultValue = "1") @Min(1) int page, @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
-        if (!Set.of("pickupStoreId", "returnStoreId", "startDate", "endDate", "startAt", "endAt", "category", "model", "brand",
+        if (!Set.of("pickupStoreId", "returnStoreId", "startAt", "endAt", "category", "model", "brand",
                 "minPrice", "maxPrice", "energy", "gearbox", "minSeats", "minLuggage", "page", "size", "sort", "favoritesOnly")
                 .containsAll(params.keySet()) || (minPrice != null && minPrice.signum() < 0)
                 || (maxPrice != null && maxPrice.signum() < 0)
@@ -91,16 +89,9 @@ public class VehicleCatalog {
         }
         if (favoritesOnly && !"USER".equals(actor.role())) throw new ResponseStatusException(FORBIDDEN, "FORBIDDEN");
         Long favoriteOwner = favoritesOnly ? Long.valueOf(actor.id()) : null;
-        boolean timed = startAt != null || endAt != null;
-        boolean dated = startDate != null || endDate != null;
-        if ((timed && dated) || (timed && (startAt == null || endAt == null))) {
-            throw new ResponseStatusException(BAD_REQUEST, "INVALID_FILTER");
-        }
-        if (timed) {
-            availability.validateTime(startAt, endAt);
-            if (pickupStoreId != null) availability.validateBusinessHours(pickupStoreId, startAt);
-            if (returnStoreId != null) availability.validateBusinessHours(returnStoreId, endAt);
-        }
+        availability.validateTime(startAt, endAt);
+        if (pickupStoreId != null) availability.validateBusinessHours(pickupStoreId, startAt);
+        if (returnStoreId != null) availability.validateBusinessHours(returnStoreId, endAt);
         String ordering = switch (sort) {
             case DAILY_ASC -> " ORDER BY daily_price ASC,v.id";
             case DAILY_DESC -> " ORDER BY daily_price DESC,v.id";
@@ -110,20 +101,15 @@ public class VehicleCatalog {
                 gearbox, minSeats, minLuggage, minPrice, maxPrice, favoriteOwner).query(Long.class).list();
         Map<String, Integer> models = modelCounts(pickupStoreId, category, brand, model, energy, gearbox,
                 minSeats, minLuggage, minPrice, maxPrice, favoriteOwner);
-        if (timed || startDate != null || endDate != null) {
-            var busy = timed ? availability.blockedAt(ids, startAt.toInstant(), endAt.toInstant(), returnStoreId)
-                    : availability.blocked(ids, startDate, endDate, returnStoreId);
-            subtractBusyModels(models, busy);
-            ids = ids.stream().filter(id -> !busy.contains(id)).toList();
-        }
+        var busy = availability.blockedAt(ids, startAt.toInstant(), endAt.toInstant(), returnStoreId);
+        subtractBusyModels(models, busy);
+        ids = ids.stream().filter(id -> !busy.contains(id)).toList();
         boolean totalSort = sort == Sort.TOTAL_ASC || sort == Sort.TOTAL_DESC;
         long offset = (page - 1L) * size;
         var selected = totalSort ? ids : ids.stream().skip(offset).limit(size).toList();
         var items = selected.isEmpty() ? List.<Car>of() : cars(db.sql(SELECT + " AND v.id IN (:ids)").param("ids", selected));
-        if (timed && !items.isEmpty()) {
+        if (!items.isEmpty()) {
             items = withTotalsAt(items, startAt, endAt, pickupStoreId, returnStoreId);
-        } else if (startDate != null && endDate != null && !items.isEmpty()) {
-            items = withTotals(items, startDate, endDate, pickupStoreId, returnStoreId);
         }
         if (totalSort) {
             Comparator<Car> byTotal = Comparator.comparing(car -> new BigDecimal(
@@ -145,17 +131,6 @@ public class VehicleCatalog {
     public ApiResponse<Car> detail(@PathVariable long id) {
         return ApiResponse.ok(cars(db.sql(SELECT + " AND v.id=?").param(id)).stream().findFirst()
                 .orElseThrow(() -> new ResponseStatusException(NOT_FOUND, "VEHICLE_UNAVAILABLE")));
-    }
-
-    @GetMapping("/{id}/calendar")
-    public ApiResponse<List<Availability.Day>> calendar(@PathVariable long id,
-            @RequestParam LocalDate startDate, @RequestParam LocalDate endDate,
-            @RequestParam(required = false) @Min(1) Long pickupStoreId,
-            @RequestParam(required = false) @Min(1) Long returnStoreId) {
-        var car = detail(id).data();
-        long pickup = pickupStoreId == null ? car.currentStoreId() : pickupStoreId;
-        return ApiResponse.ok(availability.calendar(id, startDate, endDate,
-                pickup == car.currentStoreId(), returnStoreId != null && pickup != returnStoreId));
     }
 
     @GetMapping("/{id}/calendar/timed")
@@ -198,23 +173,7 @@ public class VehicleCatalog {
                 .list().forEach(entry -> models.merge(entry.getKey(), -entry.getValue(), Integer::sum));
     }
 
-    /** 车辆列表按页批量估价，参数版本与基础保障只读一次。 */
-    private List<Car> withTotals(List<Car> cars, LocalDate start, LocalDate end, Long pickup, Long destination) {
-        var card = pricing.rateCard();
-        long from = pickup == null ? cars.get(0).currentStoreId() : pickup;
-        long to = destination == null ? from : destination;
-        BigDecimal relocation = pickup == null ? new BigDecimal("0.00") : pricing.fee(from, to);
-        return cars.stream().map(car -> {
-            var vehicle = new BookingPricing.Vehicle(Long.parseLong(car.id()), "", car.brand(), car.model(),
-                    new BigDecimal(car.dailyPrice()), "LISTED");
-            String total = pricing.estimate(vehicle, start, end, from, to, relocation, card);
-            return new Car(car.id(), car.brand(), car.model(), car.category(), car.seats(), car.dailyPrice(),
-                    car.status(), car.currentStoreId(), car.energy(), car.gearbox(), car.luggageL(), total,
-                    car.sameModelCount(), car.imageIds());
-        }).toList();
-    }
-
-    /** 时分行程按页批量估价：与确认页使用同一分段算法与当前计价版本，基础保障口径与自然日列表一致。 */
+    /** 时分行程按页批量估价：与确认页使用同一分段算法与当前计价版本。 */
     private List<Car> withTotalsAt(List<Car> cars, OffsetDateTime startAt, OffsetDateTime endAt,
                                     Long pickup, Long destination) {
         var card = pricing.rateCard();
