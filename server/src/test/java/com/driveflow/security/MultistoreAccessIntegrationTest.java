@@ -8,7 +8,6 @@ import com.driveflow.modules.order.OrderService;
 import com.driveflow.modules.settlement.SettlementService;
 import com.driveflow.modules.store.StoreController;
 import com.driveflow.modules.user.entity.Account.UserView;
-import com.driveflow.modules.user.license.DriverLicenseData.Eligibility;
 import com.driveflow.modules.user.license.DriverLicenseService;
 import com.driveflow.modules.user.service.CouponWalletService;
 import com.driveflow.modules.user.service.MemberService;
