@@ -5,7 +5,9 @@ import { useSession } from '../../../stores/session'
 import { ApiError } from '../../../api/client'
 import { orderError, orderWriter, quote, type Page, type Quote } from '../../../api/order'
 import { bookingOffers, promotions, type Plan, type RentalPackage } from '../../../api/pricing'
-import { today, plus, vehicle, timedCalendar, type Vehicle } from '../../../api/vehicle'
+import {
+  today, plus, vehicle, timedCalendar, slotMinutes, beijingMinutesNow, slotsForHours, type Vehicle,
+} from '../../../api/vehicle'
 import { listMyCoupons, memberError, vehicleReviews, type MemberReview, type UserCoupon } from '../../../api/member'
 import { getDriverLicense, licenseError as licenseErrorText, type DriverLicense } from '../../../api/license'
 import QuoteDetails from '../../../components/QuoteDetails.vue'
@@ -13,7 +15,7 @@ import CarPhoto from '../../../components/CarPhoto.vue'
 import DriveIcon from '../../../components/DriveIcon.vue'
 
 import { useStores } from '../../../api/stores'
-const { name } = useStores()
+const { name, stores } = useStores()
 const route = useRoute()
 const trip = { pickupStoreId: Number(route.query.pickupStoreId) || undefined,
   returnStoreId: Number(route.query.returnStoreId) || undefined }
@@ -29,10 +31,49 @@ const end = ref(hasQueryTimes ? queryEndAt.slice(0, 10) : plus(defaultStart, 7))
 // 预约只支持分时：按北京时间半小时一档选择起止时刻（带 +08:00 偏移提交）。
 const startTime = ref(hasQueryTimes ? queryStartAt.slice(11, 16) : '10:00')
 const endTime = ref(hasQueryTimes ? queryEndAt.slice(11, 16) : '15:00')
-const slots = Array.from({ length: 48 }, (_, i) => String(Math.floor(i / 2)).padStart(2, '0') + ':' + (i % 2 ? '30' : '00'))
 const startAt = computed(() => `${start.value}T${startTime.value}:00+08:00`)
 const endAt = computed(() => `${end.value}T${endTime.value}:00+08:00`)
 const car = ref<Vehicle>()
+const pickupStoreId = computed(() => trip.pickupStoreId ?? car.value?.currentStoreId ?? 1)
+const returnStoreId = computed(() => trip.returnStoreId ?? pickupStoreId.value)
+const pickupStore = computed(() => stores.value.find(store => store.id === pickupStoreId.value))
+const returnStore = computed(() => stores.value.find(store => store.id === returnStoreId.value))
+const pickupSlots = computed(() => slotsForHours(pickupStore.value?.openHour, pickupStore.value?.closeHour))
+const returnSlots = computed(() => slotsForHours(returnStore.value?.openHour, returnStore.value?.closeHour))
+const minStartDate = computed(() => pickupSlots.value.some(slot => slotMinutes(slot) > beijingMinutesNow())
+  ? today() : plus(today(), 1))
+const maxEndDate = computed(() => plus(start.value, endTime.value > startTime.value ? 89 : 90))
+function normalizeRange() {
+  if (start.value < minStartDate.value) start.value = minStartDate.value
+  const startOptions = pickupSlots.value
+  if (startOptions.length && !startOptions.includes(startTime.value)) {
+    startTime.value = startOptions.includes('10:00') ? '10:00' : startOptions[0]
+  }
+  if (start.value === today()) {
+    const next = startOptions.find(slot => slotMinutes(slot) > beijingMinutesNow())
+    if (!next) {
+      start.value = plus(today(), 1)
+      if (startOptions.length) startTime.value = startOptions.includes('10:00') ? '10:00' : startOptions[0]
+    } else if (!startTime.value || slotMinutes(startTime.value) <= beijingMinutesNow()) {
+      startTime.value = next
+    }
+  }
+  const endOptions = returnSlots.value
+  if (endOptions.length && !endOptions.includes(endTime.value)) {
+    endTime.value = endOptions.includes('10:00') ? '10:00' : endOptions[0]
+  }
+  if (end.value < start.value) end.value = start.value
+  if (endAt.value <= startAt.value) {
+    const next = endOptions.find(slot => slotMinutes(slot) > slotMinutes(startTime.value))
+    if (next) {
+      endTime.value = next
+    } else if (endOptions.length) {
+      end.value = plus(start.value, 1)
+      endTime.value = endOptions[0]
+    }
+  }
+  if (end.value > maxEndDate.value) end.value = maxEndDate.value
+}
 const selectedPhoto = ref(0)
 const timeAvailable = ref<boolean>()
 const plans = ref<Plan[]>([])
@@ -147,6 +188,8 @@ async function loadLicense() {
     licenseLoading.value = false
   }
 }
+watch([minStartDate, pickupSlots, start, startTime, end, endTime, returnSlots, returnStoreId, car], normalizeRange,
+  { immediate: true })
 watch([start, end, startTime, endTime], () => {
   price.value = undefined
   timeAvailable.value = undefined
@@ -175,6 +218,7 @@ async function refresh() {
   price.value = undefined
   try {
     car.value = await vehicle(id)
+    normalizeRange()
     timeAvailable.value = (await timedCalendar(id, startAt.value, endAt.value, trip)).available
     if (!timeAvailable.value) {
       error.value = '该时段不可预约，请更换时刻或车辆。'
@@ -268,15 +312,15 @@ async function submit() {
         </div>
         <div class="cols">
           <label>取车时刻（北京时间）
-            <input v-model="start" type="date" :min="today()" :disabled="busy" required>
+            <input v-model="start" type="date" :min="minStartDate" :disabled="busy" required>
             <select v-model="startTime" :disabled="busy" aria-label="取车时刻">
-              <option v-for="s in slots" :key="s" :value="s">{{ s }}</option>
+              <option v-for="s in pickupSlots" :key="s" :value="s">{{ s }}</option>
             </select>
           </label>
           <label>还车时刻（北京时间）
-            <input v-model="end" type="date" :min="start" :disabled="busy" required>
+            <input v-model="end" type="date" :min="start" :max="maxEndDate" :disabled="busy" required>
             <select v-model="endTime" :disabled="busy" aria-label="还车时刻">
-              <option v-for="s in slots" :key="s" :value="s">{{ s }}</option>
+              <option v-for="s in returnSlots" :key="s" :value="s">{{ s }}</option>
             </select>
           </label>
         </div>

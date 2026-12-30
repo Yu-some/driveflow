@@ -11,12 +11,31 @@ export interface Vehicle {
   energy: string
   gearbox: string
   luggageL: number
+  currentStoreId?: number
   totalPrice?: string | null
   sameModelCount?: number | null
   imageIds: string[]
 }
 export const today = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
 export const plus = (day: string, n: number) => new Date(Date.parse(day) + n * 86400000).toISOString().slice(0, 10)
+export const halfHourSlots = Array.from({ length: 48 }, (_, i) =>
+  String(Math.floor(i / 2)).padStart(2, '0') + ':' + (i % 2 ? '30' : '00'))
+export const slotMinutes = (slot: string) => {
+  const [hour, minute] = slot.split(':').map(Number)
+  return hour * 60 + minute
+}
+export const beijingMinutesNow = () => {
+  const now = new Date(Date.now() + 8 * 3600000)
+  return now.getUTCHours() * 60 + now.getUTCMinutes()
+}
+export function slotsForHours(openHour?: number, closeHour?: number) {
+  const open = openHour ?? 9
+  const close = closeHour ?? 18
+  return halfHourSlots.filter(slot => {
+    const minutes = slotMinutes(slot)
+    return minutes >= open * 60 && minutes < close * 60
+  })
+}
 export const categories = ['全部车型', '经济型', '舒适型', 'SUV', '商务型', '新能源']
 export const energies = [['PETROL', '燃油'], ['HYBRID', '混动'], ['EV', '纯电']] as const
 export const gearboxes = [['AUTO', '自动挡'], ['MANUAL', '手动挡']] as const
