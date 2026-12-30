@@ -337,6 +337,9 @@ public class OrderService {
 
     public Order decide(long id, UserView actor, UUID key, Review review) {
         requireAdmin(actor);
+        // 幂等重放不能再走 supplier 内的授权；门店调动后必须按当前门店范围拒绝旧结果。
+        var visible = requireVisible(id, actor, true);
+        actor.requireStore(visible.pickupStoreId());
         boolean approve = review.decision() == Decision.APPROVE;
         String reason = reason(review.reason(), !approve);
         return retries.execute(Long.parseLong(actor.id()), "POST /admin/orders/" + id + "/decision", key,
@@ -351,7 +354,8 @@ public class OrderService {
     }
 
     public Order cancel(long id, UserView actor, boolean admin, UUID key, Cancellation input) {
-        requireVisible(id, actor, admin);
+        var visible = requireVisible(id, actor, admin);
+        if (admin) actor.requireStore(visible.pickupStoreId());
         var route = "POST " + (admin ? "/admin" : "") + "/orders/" + id + "/cancel";
         String reason = reason(input.reason(), true);
         return retries.execute(Long.parseLong(actor.id()), route, key, input, Order.class, () -> {
@@ -574,6 +578,7 @@ public class OrderService {
 
     private record EarlyAdjustment(BigDecimal originalRentAmount, BigDecimal rentAmount, BigDecimal refundAmount,
                                    Instant actualReturnAt) {}
+    private record RenewalPeriod(Instant oldEnd, Instant newEnd, String oldQuoteSnapshot) {}
 
     private boolean hasEvent(long orderId, String action) {
         return db.sql("SELECT 1 FROM order_event WHERE order_id=? AND action=? LIMIT 1")
@@ -586,22 +591,61 @@ public class OrderService {
                 ? actualReturn.isBefore(row.endAt())
                 : actualReturn.atZone(Availability.ZONE).toLocalDate().isBefore(row.endDate());
         if (!early) return null;
-        Quote original;
-        try {
-            original = json.readValue(row.quoteSnapshot(), Quote.class);
-        } catch (JsonProcessingException e) {
-            throw new IllegalStateException("报价快照无效", e);
+        Quote original = readQuote(row.quoteSnapshot());
+        List<RenewalPeriod> renewals = row.startAt() == null ? List.of() : approvedRenewals(row.id());
+        BigDecimal recalculatedRent;
+        if (renewals.isEmpty()) {
+            Quote recalculated = row.startAt() != null
+                    ? pricing.earlyReturnQuote(original, row.startAt(), actualReturn, row.relocationFee())
+                    : pricing.earlyReturnQuote(original, row.startDate(),
+                    actualReturn.atZone(Availability.ZONE).toLocalDate(), row.relocationFee());
+            recalculatedRent = new BigDecimal(recalculated.total()).subtract(row.relocationFee());
+        } else {
+            // 续租后的快照是各段合并值。重算必须回到续租前的首段报价并分别计算每个新增时段，
+            // 否则实际总天数跨过长租门槛时会把更高折扣追溯套到已履行的首段。
+            Quote initial = readQuote(renewals.get(0).oldQuoteSnapshot());
+            Instant firstRenewalStart = renewals.get(0).oldEnd();
+            if (actualReturn.isBefore(firstRenewalStart)) {
+                Quote recalculated = pricing.earlyReturnQuote(initial, row.startAt(), actualReturn,
+                        row.relocationFee());
+                recalculatedRent = new BigDecimal(recalculated.total()).subtract(row.relocationFee());
+            } else {
+                recalculatedRent = new BigDecimal(initial.total())
+                        .subtract(new BigDecimal(initial.relocationFee()));
+                for (RenewalPeriod renewal : renewals) {
+                    if (!actualReturn.isAfter(renewal.oldEnd())) continue;
+                    Instant usedEnd = actualReturn.isBefore(renewal.newEnd()) ? actualReturn : renewal.newEnd();
+                    Quote part = pricing.earlyRenewalQuote(initial, renewal.oldEnd(), usedEnd);
+                    recalculatedRent = recalculatedRent.add(new BigDecimal(part.total()));
+                }
+            }
         }
-        Quote recalculated = row.startAt() != null
-                ? pricing.earlyReturnQuote(original, row.startAt(), actualReturn)
-                : pricing.earlyReturnQuote(original, row.startDate(),
-                actualReturn.atZone(Availability.ZONE).toLocalDate());
-        BigDecimal newRent = new BigDecimal(recalculated.total()).subtract(row.relocationFee())
-                .max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal newRent = recalculatedRent.max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
         BigDecimal originalRent = row.rentAmount().setScale(2, RoundingMode.HALF_UP);
         BigDecimal actualRent = newRent.min(originalRent);
         return new EarlyAdjustment(originalRent, actualRent,
                 originalRent.subtract(actualRent).setScale(2, RoundingMode.HALF_UP), actualReturn);
+    }
+
+    /** 已生效的续租逐笔记录新增时段；old_end_at 是新时段的起点，首条 old_quote_snapshot 是续租前首段报价。 */
+    private List<RenewalPeriod> approvedRenewals(long orderId) {
+        return db.sql("""
+                SELECT old_end_at,new_end_at,old_quote_snapshot
+                  FROM order_change
+                 WHERE order_id=? AND kind='EXTEND' AND status='APPROVED'
+                 ORDER BY id
+                """).param(orderId).query((rs, n) -> new RenewalPeriod(
+                        rs.getTimestamp("old_end_at").toInstant(),
+                        rs.getTimestamp("new_end_at").toInstant(),
+                        rs.getString("old_quote_snapshot"))).list();
+    }
+
+    private Quote readQuote(String raw) {
+        try {
+            return json.readValue(raw, Quote.class);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("报价快照无效", e);
+        }
     }
 
     /** 归还后、结算前按用户申请更新租金与冻结账单快照；只降低应收，资金流水留给结算原路退款。 */
@@ -624,6 +668,7 @@ public class OrderService {
         if (actor == null || !"USER".equals(actor.role()))
             throw new ResponseStatusException(FORBIDDEN, "FORBIDDEN");
         long userId = Long.parseLong(actor.id());
+        requireVisible(id, actor, false);
         return retries.execute(userId, "POST /orders/" + id + "/early-return-refund", key, Map.of(),
                 EarlyReturnRefund.class, () -> {
                     Row row = lockForSelfService(id, actor);
@@ -632,13 +677,7 @@ public class OrderService {
                         EarlyAdjustment adjustment = earlyReturnAdjustment(row, now);
                         if (adjustment == null)
                             throw new ResponseStatusException(CONFLICT, "NOT_EARLY");
-                        if (!hasEvent(id, "EARLY_REFUND_REQUEST")) {
-                            events.append(id, "EARLY_REFUND_REQUEST", row.status().name(), row.status().name(),
-                                    userId, actor.role(), "申请提前还车退款", store.encode(Map.of(
-                                            "requestedAt", now.toString(),
-                                            "estimatedRentAmount", adjustment.rentAmount().toPlainString(),
-                                            "estimatedRefundAmount", adjustment.refundAmount().toPlainString())));
-                        }
+                        recordEarlyRefundRequest(row, actor, now, adjustment);
                         String text = adjustment.refundAmount().signum() > 0
                                 ? "已登记提前还车退款申请。按当前时刻测算预计可退 ¥"
                                 + adjustment.refundAmount().toPlainString() + "；实际以归还时刻重算为准，验收后结算时原路退回。"
@@ -672,6 +711,8 @@ public class OrderService {
                     EarlyAdjustment adjustment = earlyReturnAdjustment(row, actualReturn);
                     if (adjustment == null)
                         throw new ResponseStatusException(CONFLICT, "NOT_EARLY");
+                    // 归还后申请也要留申请事件；零差额时虽不生成退款流水，仍应让详情页可靠显示“已登记”。
+                    recordEarlyRefundRequest(row, actor, availability.now(), adjustment);
                     if (adjustment.refundAmount().signum() <= 0) {
                         return new EarlyReturnRefund(Long.toString(id), true, false,
                                 adjustment.originalRentAmount().toPlainString(),
@@ -691,5 +732,14 @@ public class OrderService {
                             adjustment.rentAmount().toPlainString(), adjustment.refundAmount().toPlainString(),
                             actualReturn, "已按实际租期重算并登记退款，结算时原路退回。");
                 });
+    }
+
+    private void recordEarlyRefundRequest(Row row, UserView actor, Instant requestedAt, EarlyAdjustment adjustment) {
+        if (hasEvent(row.id(), "EARLY_REFUND_REQUEST")) return;
+        events.append(row.id(), "EARLY_REFUND_REQUEST", row.status().name(), row.status().name(),
+                Long.valueOf(actor.id()), actor.role(), "申请提前还车退款", store.encode(Map.of(
+                        "requestedAt", requestedAt.toString(),
+                        "estimatedRentAmount", adjustment.rentAmount().toPlainString(),
+                        "estimatedRefundAmount", adjustment.refundAmount().toPlainString())));
     }
 }

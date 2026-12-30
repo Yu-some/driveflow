@@ -825,7 +825,8 @@ class MultistoreAccessIntegrationTest {
         long requestId = request.get("id").asLong();
 
         assertEquals(200, getWith("/api/v1/files/" + photo, receiverToken).getResponse().getStatus());
-        assertEquals(200, getWith("/api/v1/files/" + photo, pickupToken).getResponse().getStatus());
+        // 工单照片只归提交时的约定还车店（受理店）及总部，取车店不再是该私有文件的授权方。
+        assertEquals(404, getWith("/api/v1/files/" + photo, pickupToken).getResponse().getStatus());
         assertEquals(404, getWith("/api/v1/files/" + photo, unrelatedToken).getResponse().getStatus());
         assertEquals(404, getWith("/api/v1/files/" + photo, otherToken).getResponse().getStatus());
         JsonNode listed = json.readTree(getWith("/api/v1/admin/service-requests?size=100", receiverToken)

@@ -124,6 +124,29 @@ class TimePricingTest {
     }
 
     @Test
+    void earlyReturnAfterRenewalKeepsEachSegmentTier() {
+        var start = at("2026-06-01T10:00:00+08:00");       // 周一
+        var renewedAt = at("2026-06-07T10:00:00+08:00");   // 周日，首段 6 天
+        var renewedEnd = at("2026-06-09T10:00:00+08:00"); // 续租到周二
+        var actualReturn = at("2026-06-08T10:00:00+08:00");
+        var initial = BookingPricing.calculateAt(car("300.00"), start, renewedAt, rate(), null, 1, 1,
+                new BigDecimal("0.00"));
+        assertEquals("1787.00", initial.payable());
+        var fullRenewal = BookingPricing.earlyRenewalQuote(initial, rate(), null,
+                renewedAt.toInstant(), renewedEnd.toInstant());
+        assertEquals("660.00", fullRenewal.payable());
+        var usedRenewal = BookingPricing.earlyRenewalQuote(initial, rate(), null,
+                renewedAt.toInstant(), actualReturn.toInstant());
+        assertEquals("360.00", usedRenewal.payable());
+        assertEquals("2147.00", new BigDecimal(initial.payable()).add(new BigDecimal(usedRenewal.payable())).toPlainString());
+
+        // 把续租后的实际 7 天合并成单段会错误触发 9 折，只应收 2018，进而多退 129。
+        var wrongCombined = BookingPricing.calculateAt(car("300.00"), start, actualReturn, rate(), null, 1, 1,
+                new BigDecimal("0.00"));
+        assertEquals("2018.00", wrongCombined.payable());
+    }
+
+    @Test
     void protectionCountsEveryStarted24Hours() {
         var quote = BookingPricing.calculateAt(car("300.00"), at("2026-06-01T10:00:00+08:00"),
                 at("2026-06-02T10:30:00+08:00"), rate(), plan("BASIC", "30.00"), 1, 1, new BigDecimal("0.00"));

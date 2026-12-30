@@ -49,7 +49,10 @@ public class StatisticsService {
                              int rentingTotal, int relocationTotal, Instant asOf) {}
 
     public Stats stats(LocalDate start, LocalDate end) {
-        LocalDate endExclusive = end.plusDays(1);
+        // 经营看板只统计已经发生的数据，用户选到未来日期时把查询范围裁剪到今天。
+        LocalDate today = LocalDate.now(clock.withZone(ZONE));
+        LocalDate cappedEnd = end.isAfter(today) ? today : end;
+        LocalDate endExclusive = cappedEnd.plusDays(1);
         return new Stats(revenueByDay(start, endExclusive), utilization(start, endExclusive),
                 popularModels(start, endExclusive), clock.instant(), rentingCount());
     }
@@ -179,7 +182,8 @@ public class StatisticsService {
                 LocalDate in = entry.getValue().stream().filter(h -> h.kind().equals("IN"))
                         .map(Handover::date).findFirst().orElse(null);
                 if (out == null) continue;
-                LocalDate rentedUntil = in == null ? LocalDate.now(clock) : in.minusDays(1);
+                LocalDate rentedUntil = in == null ? LocalDate.now(clock.withZone(ZONE))
+                        : (in.isAfter(out) ? in.minusDays(1) : out);
                 if (!day.isBefore(out) && !day.isAfter(rentedUntil)) {
                     long vehicleId = entry.getValue().get(0).vehicleId();
                     rentedDays.add(vehicleId + "@" + day);

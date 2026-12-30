@@ -61,6 +61,8 @@ public class HandoverService {
 
     @Transactional
     public Order checkout(UserView actor, long id, UUID key, HandoverInput input) {
+        var visible = orders.requireVisible(id, actor, true);
+        actor.requireStore(visible.pickupStoreId());
         long actorId = Long.parseLong(actor.id());
         String route = "POST /admin/orders/" + id + "/checkout";
         return retries.execute(actorId, route, key, input, Order.class, () -> {
@@ -74,6 +76,8 @@ public class HandoverService {
 
     @Transactional
     public Order returnCar(UserView actor, long id, UUID key, HandoverInput input) {
+        var visible = orders.requireVisible(id, actor, true);
+        actor.requireStore(visible.returnStoreId());
         long actorId = Long.parseLong(actor.id());
         String route = "POST /admin/orders/" + id + "/return";
         return retries.execute(actorId, route, key, input, Order.class, () -> {

@@ -7,6 +7,7 @@ import { billPdf } from '../api/settlement'
 const props = defineProps<{ order: Order }>()
 const error = ref('')
 const busy = ref(false)
+const money = (amount: string | number) => Number(amount).toFixed(2)
 
 function save(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob)
@@ -34,12 +35,16 @@ watch(() => props.order.id, () => { error.value = '' })
 <template>
   <section class="panel bill-panel">
     <h3>账单与合同</h3>
-    <div class="charge"><span>{{ Number(order.earlyReturnRefund) > 0 ? '重算后租金 + 异地费' : '成交租金 + 异地费' }}</span><b>¥{{ order.total }}</b></div>
-    <div v-if="order.overdueAmount" class="charge"><span>冻结补收（超时等）</span><b>¥{{ order.overdueAmount }}</b></div>
-    <div v-if="Number(order.earlyReturnRefund) > 0" class="charge">
-      <span>提前还车退款<small>原租金 ¥{{ order.originalRentAmount }}，结算时原路退回</small></span>
-      <b class="saving">− ¥{{ order.earlyReturnRefund }}</b>
-    </div>
+    <template v-if="Number(order.earlyReturnRefund) > 0">
+      <div class="charge"><span>原成交租金 + 异地费</span><b>¥{{ money(Number(order.originalRentAmount || 0) + Number(order.relocationFee)) }}</b></div>
+      <div class="charge">
+        <span>提前还车退款<small>结算时原路退回</small></span>
+        <b class="saving">− ¥{{ money(order.earlyReturnRefund!) }}</b>
+      </div>
+      <div class="charge"><span>重算后租金 + 异地费</span><b>¥{{ money(order.total) }}</b></div>
+    </template>
+    <div v-else class="charge"><span>成交租金 + 异地费</span><b>¥{{ money(order.total) }}</b></div>
+    <div v-if="order.overdueAmount" class="charge"><span>冻结补收（超时等）</span><b>¥{{ money(order.overdueAmount) }}</b></div>
     <div class="row-actions">
       <button type="button" class="soft" :disabled="busy" @click="bill">下载账单 PDF</button>
       <button type="button" class="soft" :disabled="busy" @click="contract">下载租赁单 PDF</button>

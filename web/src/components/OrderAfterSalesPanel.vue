@@ -7,7 +7,7 @@ import { useStores } from '../api/stores'
 
 interface Invoice { id: number, title: string, taxNo?: string, amount: string, status: string, reason?: string }
 interface AfterRental { outstanding: string, operatorId: number, reviewerId?: number, responseNote?: string, decisionNote?: string, respondedAt?: string, decidedAt?: string, id: number, type: string, status: string, amount: string, reason: string, evidenceFileId?: number, handoverId?: number, serviceRequestId?: number }
-interface SelfSub { id: number, kind: string, status: string, submittedAt: string, mileageKm: number, energyLevel?: string, conditionNote: string, parkingSpot?: string, rejectReason?: string, handoverId?: number, photoIds: string[] }
+interface SelfSub { id: number, orderId: number, kind: string, status: string, submittedAt: string, mileageKm: number, energyLevel?: string, conditionNote: string, parkingSpot?: string, rejectReason?: string, handoverId?: number, photoIds: string[] }
 interface Cap { selfCheckout: boolean, selfReturn: boolean }
 interface HandoverOption { photoIds: number[], id: number, kind: string, occurredAt: string, mileageKm: number, condition: string }
 interface ServiceRequestOption { id: number, type: string, status: string, description: string, createdAt: string }
@@ -65,7 +65,8 @@ const serviceRequestTypeLabels: Record<string, string> = { FAULT: '故障', ACCI
 const serviceRequestStatusLabels: Record<string, string> = { SUBMITTED: '待受理', ACCEPTED: '处理中', CLOSED: '已办结' }
 
 const timed = computed(() => !!(props.order.startAt && props.order.endAt))
-const pendingSub = computed(() => subs.value.find(s => s.kind === 'RETURN' && s.status === 'PENDING_REVIEW'))
+const pendingSub = computed(() => subs.value.find(s => s.orderId === Number(props.order.id)
+  && s.kind === 'RETURN' && s.status === 'PENDING_REVIEW'))
 const canSelfCheckout = computed(() => !props.admin && props.order.status === 'APPROVED' && capPickup.value.selfCheckout
   && (!timed.value || (!!props.order.startAt && new Date(props.order.startAt).getTime() <= Date.now())))
 const canSelfReturn = computed(() => !props.admin && props.order.status === 'RENTING' && capReturn.value.selfReturn && !pendingSub.value)
@@ -95,9 +96,7 @@ async function load() {
       const targets = await request<AfterRentalTargets>(`/admin/orders/${props.order.id}/after-rental-targets`).catch(() => null)
       handoverOptions.value = targets?.handovers ?? []
       serviceRequestOptions.value = targets?.serviceRequests ?? []
-      const pending = await request<SelfSub[]>(`/admin/self-returns?status=PENDING_REVIEW`)
-      const mine = pending.filter(s => s.kind === 'RETURN')
-      if (mine.length) subs.value = [...subs.value.filter(s => !mine.some(m => m.id === s.id)), ...mine]
+      // 当前订单的待复核记录已经由 /orders/{id}/self-handovers 返回，不再混入门店其他订单的申请。
     }
     for (const s of subs.value) {
       for (const id of s.photoIds ?? []) {

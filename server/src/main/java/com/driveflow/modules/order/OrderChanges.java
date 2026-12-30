@@ -208,6 +208,7 @@ public class OrderChanges {
 
     public ChangeView submit(UserView actor, long id, UUID key, SubmitInput input) {
         if (!"USER".equals(actor.role())) throw new ResponseStatusException(FORBIDDEN, "FORBIDDEN");
+        orders.requireVisible(id, actor, false);
         long userId = Long.parseLong(actor.id());
         return retries.execute(userId, "POST /orders/" + id + "/changes", key, input, ChangeView.class, () -> {
             Row row = orders.lock(id);
@@ -251,6 +252,8 @@ public class OrderChanges {
 
     public ChangeView decide(UserView actor, long id, long changeId, UUID key, Review input) {
         requireAdmin(actor);
+        var visible = orders.requireVisible(id, actor, true);
+        actor.requireStore(visible.pickupStoreId());
         return retries.execute(Long.parseLong(actor.id()), "POST /admin/orders/" + id + "/changes/" + changeId + "/decision",
                 key, input, ChangeView.class, () -> {
                     if (input == null || input.decision() == null) throw new ResponseStatusException(BAD_REQUEST, "INVALID_REASON");
@@ -305,7 +308,7 @@ public class OrderChanges {
                 .query(SwapCandidate.class).list();
         Instant from = row.status() == OrderStatus.RENTING ? now : row.startAt();
         var blocked = availability.blockedAt(candidates.stream().map(c -> Long.valueOf(c.id())).toList(),
-                from, row.endAt(), row.returnStoreId());
+                from, row.endAt(), row.returnStoreId(), null, availability.prepMinutes(row.pricingId()));
         Map<String,Boolean> eligible = new java.util.HashMap<>();
         return candidates.stream().filter(c -> eligible.computeIfAbsent(c.gearbox(),
                         gear -> orders.eligibleDriver(row.userId(), gear, row.endDate())))
@@ -314,6 +317,8 @@ public class OrderChanges {
 
     public ChangeView proposeSwap(UserView actor, long id, UUID key, SwapInput input) {
         requireAdmin(actor);
+        var visible = orders.requireVisible(id, actor, true);
+        actor.requireStore(visible.pickupStoreId());
         return retries.execute(Long.parseLong(actor.id()), "POST /admin/orders/" + id + "/changes", key, input,
                 ChangeView.class, () -> {
                     if (input == null || input.vehicleId() == null) throw new ResponseStatusException(BAD_REQUEST, "INVALID_TARGET");
@@ -333,8 +338,14 @@ public class OrderChanges {
     }
 
     public ChangeView closeSwap(UserView actor, long id, long changeId, UUID key, SwapClosure input, boolean withdraw) {
-        if (withdraw) requireAdmin(actor);
-        else if (!"USER".equals(actor.role())) throw new ResponseStatusException(FORBIDDEN, "FORBIDDEN");
+        if (withdraw) {
+            requireAdmin(actor);
+            var visible = orders.requireVisible(id, actor, true);
+            actor.requireStore(visible.pickupStoreId());
+        } else {
+            if (!"USER".equals(actor.role())) throw new ResponseStatusException(FORBIDDEN, "FORBIDDEN");
+            orders.requireVisible(id, actor, false);
+        }
         long actorId = Long.parseLong(actor.id());
         String action = withdraw ? "SWAP_WITHDRAW" : "SWAP_REJECT";
         return retries.execute(actorId, action + " /orders/" + id + "/changes/" + changeId, key, input,
@@ -384,6 +395,7 @@ public class OrderChanges {
 
     public ChangeView confirmSwap(UserView actor, long id, long changeId, UUID key) {
         if (!"USER".equals(actor.role())) throw new ResponseStatusException(FORBIDDEN, "FORBIDDEN");
+        orders.requireVisible(id, actor, false);
         long userId = Long.parseLong(actor.id());
         return retries.execute(userId, "POST /orders/" + id + "/changes/" + changeId + "/confirm", key,
                 Map.of("changeId", changeId), ChangeView.class, () -> {
@@ -477,7 +489,8 @@ public class OrderChanges {
         availability.validateSpan(origStart, t.endAt());
         availability.validateBusinessHours(row.returnStoreId(), t.endAt());
         requireLicense(row, row.startAt(), t.endAt().toInstant(), row.vehicleId(), "RENEWAL_LICENSE_REQUIRED");
-        Quote old = withCurrentReturn(row, readQuote(row));
+        // 改还车店不重写成交报价快照；续租增量只叠加到原快照，最终异地费始终从 rental_order 当前列读取。
+        Quote old = readQuote(row);
         var vehicle = pricing.lockVehicle(row.vehicleId());
         Priced priced = pricing.routeRenewal(vehicle, row.pricingId(), old.protectionPlanId(),
                 OffsetDateTime.ofInstant(row.endAt(), ZONE), t.endAt(), new BigDecimal(old.dailyPrice()));
@@ -520,8 +533,8 @@ public class OrderChanges {
         if (nv.dailyPrice().compareTo(new BigDecimal(old.dailyPrice())) < 0) {
             throw new ResponseStatusException(BAD_REQUEST, "VEHICLE_DOWNGRADE");
         }
-        // 故障替换只变更实车和交接凭证，保留合同计价版本、优惠和当前异地费。
-        Quote retained = withCurrentReturn(row, old);
+        // 故障替换只变更实车和交接凭证，保留合同计价版本、优惠和原报价快照；当前异地费另由订单列维护。
+        Quote retained = old;
         return new Proposal(Kind.SWAP, row.startAt(), row.endAt(), row.returnStoreId(), nv.id(),
                 old.protectionPlanId(), row.pricingId(), old, retained, BigDecimal.ZERO.setScale(2),
                 row.rentAmount(), row.relocationFee(), store.encode(nv), List.of());
@@ -532,15 +545,18 @@ public class OrderChanges {
         switch (p.kind()) {
             case MODIFY -> {
                 if (!availability.blockedAt(List.of(row.vehicleId()), p.newStartAt(), p.newEndAt(), p.returnStoreId(),
-                        row.id()).isEmpty()) throw new ResponseStatusException(CONFLICT, "VEHICLE_UNAVAILABLE");
+                        row.id(), availability.prepMinutes(p.pricingId())).isEmpty())
+                    throw new ResponseStatusException(CONFLICT, "VEHICLE_UNAVAILABLE");
             }
             case EXTEND -> {
                 if (!availability.blockedAt(List.of(row.vehicleId()), row.endAt(), p.newEndAt(), row.returnStoreId(),
-                        row.id()).isEmpty()) throw new ResponseStatusException(CONFLICT, "VEHICLE_UNAVAILABLE");
+                        row.id(), availability.prepMinutes(row.pricingId())).isEmpty())
+                    throw new ResponseStatusException(CONFLICT, "VEHICLE_UNAVAILABLE");
             }
             case SWAP -> {
                 Instant from = row.status() == OrderStatus.RENTING ? now : p.newStartAt();
-                if (!availability.blockedAt(List.of(p.vehicleId()), from, p.newEndAt(), p.returnStoreId(), null).isEmpty()) {
+                if (!availability.blockedAt(List.of(p.vehicleId()), from, p.newEndAt(), p.returnStoreId(), null,
+                        availability.prepMinutes(row.pricingId())).isEmpty()) {
                     throw new ResponseStatusException(CONFLICT, "VEHICLE_UNAVAILABLE");
                 }
             }
@@ -766,21 +782,6 @@ public class OrderChanges {
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("换车交接凭证无效", e);
         }
-    }
-
-    private static Quote withCurrentReturn(Row row, Quote saved) {
-        String fee = row.relocationFee().toPlainString();
-        if (row.returnStoreId() == saved.returnStoreId()
-                && row.relocationFee().compareTo(new BigDecimal(saved.relocationFee())) == 0) return saved;
-        var items = new ArrayList<>(saved.items());
-        items.removeIf(item -> "RELOCATION".equals(item.code()));
-        if (row.relocationFee().signum() > 0) items.add(new Item("RELOCATION", "异地还车费", "1", fee, fee));
-        String total = row.rentAmount().add(row.relocationFee()).toPlainString();
-        String fingerprint = sha256(saved.quoteFingerprint() + "|RETURN:" + row.returnStoreId() + ":" + fee);
-        return new Quote(saved.ruleVersion(), fingerprint, saved.dailyAmounts(), saved.subtotal(), saved.discount(),
-                total, saved.dailyPrice(), saved.minDays(), saved.rate(), saved.pickupStoreId(), row.returnStoreId(),
-                fee, items, total, saved.deposit(), saved.protectionPlanId(), saved.protectionPlan(), saved.protectionTerms(),
-                saved.packageTerms());
     }
 
     private Quote readJson(String raw) {

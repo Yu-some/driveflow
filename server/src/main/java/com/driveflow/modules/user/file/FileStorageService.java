@@ -233,21 +233,20 @@ public class FileStorageService {
             boolean ownUserUpload = "USER".equals(actor.role()) && stored.uploaderId() == Long.parseLong(actor.id())
                     && ("HANDOVER".equals(stored.scope()) || "SERVICE_REQUEST".equals(stored.scope()));
             if (!headquarters && !ownLicense && !ownUserUpload) {
-                long owned = db.sql("""
+                long owned = "HANDOVER".equals(stored.scope()) ? db.sql("""
                                 SELECT COUNT(*) FROM handover_photo hp
                                 JOIN handover h ON h.id = hp.handover_id
                                 JOIN rental_order o ON o.id = h.order_id
                                 WHERE hp.file_id = ? AND (o.user_id = ? OR ? IN (o.pickup_store_id,o.return_store_id))
                                 """)
-                        .params(id, Long.parseLong(actor.id()), actor.storeId()).query(Long.class).single();
+                        .params(id, Long.parseLong(actor.id()), actor.storeId()).query(Long.class).single() : 0L;
                 if (owned == 0 && "SERVICE_REQUEST".equals(stored.scope())) {
+                    // 工单只归提交时的受理店（service_request.store_id）；后续改店、取车店都不获得回读权。
                     owned = db.sql("""
                             SELECT COUNT(*) FROM service_request_photo sp
                             JOIN service_request sr ON sr.id=sp.request_id
-                            JOIN rental_order o ON o.id=sr.order_id
-                            WHERE sp.file_id=? AND (o.user_id=? OR ? IN (o.pickup_store_id,o.return_store_id)
-                                  OR sr.store_id=?)
-                            """).params(id, Long.parseLong(actor.id()), actor.storeId(), actor.storeId())
+                            WHERE sp.file_id=? AND sr.store_id=?
+                            """).params(id, actor.storeId())
                             .query(Long.class).single();
                 }
                 if (owned == 0 && "HANDOVER".equals(stored.scope()) && actor.storeId() != null) {
@@ -275,7 +274,8 @@ public class FileStorageService {
                 }
                 // 门店上传者可在凭证尚未关联订单时预览自己的文件；一旦关联到其他门店订单，
                 // 只能按订单的取车店/约定还车店规则读取，不能再凭上传者身份跨店查看。
-                boolean ownUnlinked = !linkedSwap && actor.storeId() != null && stored.uploaderId() == Long.parseLong(actor.id())
+                boolean ownUnlinked = !linkedSwap && "HANDOVER".equals(stored.scope())
+                        && actor.storeId() != null && stored.uploaderId() == Long.parseLong(actor.id())
                         && db.sql("SELECT COUNT(*) FROM handover_photo WHERE file_id=?").param(id)
                         .query(Long.class).single() == 0;
                 if (owned == 0 && !ownUnlinked) {

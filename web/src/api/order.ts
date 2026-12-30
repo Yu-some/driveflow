@@ -71,6 +71,7 @@ export interface Order {
   receipts?: Receipt[]
   originalRentAmount?: string | null
   earlyReturnRefund?: string | null
+  earlyRefundRequested?: boolean
 }
 export interface EarlyReturnRefund {
   orderId: string
