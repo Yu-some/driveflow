@@ -22,7 +22,17 @@ const pool = mysql.createPool({
   host: '127.0.0.1', port: Number(env.DB_PORT), user: env.DB_USER || 'driveflow', password: env.DB_PASSWORD,
   database, waitForConnections: true, connectionLimit: 8, namedPlaceholders: false, timezone: 'Z'
 })
-const q = async (statement, params = []) => (await pool.query(statement, params))[0]
+async function q(statement, params = []) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return (await pool.query(statement, params))[0]
+    } catch (error) {
+      // 计时区间外恢复夹具时，后台请求可能持有相邻索引间隙；死锁回滚后重试恢复语句。
+      if (!['ER_LOCK_DEADLOCK', 'ER_LOCK_WAIT_TIMEOUT'].includes(error.code) || attempt >= 4) throw error
+      await pause(20 + Math.floor(Math.random() * 80))
+    }
+  }
+}
 const one = async (statement, params = []) => (await q(statement, params))[0]
 
 const operations = ['nfr29', 'nfr37', 'nfr39', 'nfr34', 'nfr35']
@@ -428,6 +438,12 @@ async function resetTransfersVehicles(vehicles = Array.from({ length: 50 }, (_, 
   }
 }
 
+async function clearPendingTransfer(vehicleId) {
+  const pending = await one(`SELECT id FROM vehicle_transfer WHERE vehicle_id=? AND status='PENDING'
+    ORDER BY id DESC LIMIT 1`, [vehicleId])
+  if (pending) await q(`UPDATE vehicle_transfer SET status='REJECTED' WHERE id=?`, [pending.id])
+}
+
 async function nfr35() {
   const baseSnapshot = await assertSnapshot()
   await ensureAccounts()
@@ -457,7 +473,7 @@ async function nfr35() {
       let prepare
       if (branch === 'submit') {
         prepare = async c => {
-          await q(`UPDATE vehicle_transfer SET status='REJECTED' WHERE vehicle_id=? AND status='PENDING'`, [c.vehicleId])
+          await clearPendingTransfer(c.vehicleId)
           const target = targetFor(c)
           return { path: 'admin/transfers', token: STORE_TOKENS.get(c.origStore), method: 'POST',
             body: { vehicleId: c.vehicleId, toStoreId: target }, key: randomUUID(),
@@ -474,7 +490,7 @@ async function nfr35() {
         }
       } else {
         prepare = async c => {
-          await q(`UPDATE vehicle_transfer SET status='REJECTED' WHERE vehicle_id=? AND status='PENDING'`, [c.vehicleId])
+          await clearPendingTransfer(c.vehicleId)
           if (branch === 'approve') {
             const vehicle = await one(`SELECT current_store_id FROM vehicle WHERE id=?`, [c.vehicleId])
             c.currentStore = Number(vehicle.current_store_id)
