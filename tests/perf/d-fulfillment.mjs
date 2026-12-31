@@ -23,6 +23,9 @@ const sql = input => execFileSync(env.MYSQL || 'mysql', [...mysqlArgs, '-N', '-B
 const rows = input => { const text = sql(input); return text ? text.split(/\r?\n/).map(row => row.split('\t')) : [] }
 const scalar = input => { const text = sql(input); return text ? Number(text.split(/\r?\n/)[0]) : NaN }
 const day = n => new Date(Date.now() + (8 + 24 * n) * 3600000).toISOString().slice(0, 10)
+const SLOT = 30 * 60 * 1000
+const slot = Math.ceil((Date.now() + 5 * 60 * 1000) / SLOT) * SLOT
+const bj = ms => new Date(ms + 8 * 3600000).toISOString().slice(0, 19) + '+08:00'
 
 async function api(path, token, body, key, timeout = 30000) {
   const response = await fetch(endpoint(path), {
@@ -156,7 +159,7 @@ async function main() {
 
   // 2 报价
   // 取车当天必须落在订单起始日，否则出车交接会被取车窗口校验拒绝（409 INVALID_STATE）。
-  const booking = { vehicleId: String(VEHICLE), pickupStoreId: PICKUP_STORE, returnStoreId: RETURN_STORE, startDate: day(0), endDate: day(2) }
+  const booking = { vehicleId: String(VEHICLE), pickupStoreId: PICKUP_STORE, returnStoreId: RETURN_STORE, startAt: bj(slot), endAt: bj(slot + 48 * 3600000) }
   const quote = await ok('quotes', driver, booking)
   assert.ok(quote.quoteFingerprint, 'quote must return a fingerprint')
   record('报价', { fingerprint: String(quote.quoteFingerprint).slice(0, 12), total: quote.total ?? quote.payable ?? quote.rent ?? null })

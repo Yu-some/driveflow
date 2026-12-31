@@ -28,6 +28,9 @@ function sql(input) {
 const rows = input => { const text = sql(input); return text ? text.split(/\r?\n/).map(row => row.split('\t')) : [] }
 const scalar = input => { const text = sql(input); return text ? Number(text.split(/\r?\n/)[0]) : NaN }
 const day = n => new Date(Date.now() + (8 + 24 * n) * 3600000).toISOString().slice(0, 10)
+const SLOT = 30 * 60 * 1000
+const slot = Math.ceil((Date.now() + 5 * 60 * 1000) / SLOT) * SLOT
+const bj = ms => new Date(ms + 8 * 3600000).toISOString().slice(0, 19) + '+08:00'
 
 async function api(path, token, body, key) {
   const response = await fetch(endpoint(path), {
@@ -106,7 +109,7 @@ async function create() {
   // A：审批已通过、流程实例已结束，重启后应仍能取车。
   fixture(VEHICLE, 'DRST-001')
   const bookingA = { vehicleId: String(VEHICLE), pickupStoreId: PICKUP_STORE, returnStoreId: RETURN_STORE,
-    startDate: day(0), endDate: day(2) }
+    startAt: bj(slot), endAt: bj(slot + 48 * 3600000) }
   const quoteA = await ok('quotes', u1, bookingA)
   const createdA = await ok('orders', u1, { ...bookingA, quoteFingerprint: quoteA.quoteFingerprint })
   await ok(`admin/orders/${createdA.id}/decision`, storePickup, { decision: 'APPROVE' })
@@ -115,7 +118,7 @@ async function create() {
   // B：只提交不审批，流程停在门店审批任务上，重启后该任务应仍然存在且可继续审批。
   fixture(VEHICLE_PENDING, 'DRST-002')
   const bookingB = { vehicleId: String(VEHICLE_PENDING), pickupStoreId: PICKUP_STORE, returnStoreId: RETURN_STORE,
-    startDate: day(0), endDate: day(2) }
+    startAt: bj(slot), endAt: bj(slot + 48 * 3600000) }
   const quoteB = await ok('quotes', u1, bookingB)
   const createdB = await ok('orders', u1, { ...bookingB, quoteFingerprint: quoteB.quoteFingerprint })
 

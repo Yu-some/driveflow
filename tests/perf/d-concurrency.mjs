@@ -28,7 +28,8 @@ const rows = input => { const text = sql(input); return text ? text.split(/\r?\n
 const scalar = input => { const text = sql(input); return text ? Number(text.split(/\r?\n/)[0]) : NaN }
 const day = n => new Date(Date.now() + (8 + 24 * n) * 3600000).toISOString().slice(0, 10)
 // 分时单要求起点在未来且落在营业时间内，取明天 10:00（北京时间）作为基准时刻。
-const slot = Date.parse(day(1) + 'T10:00:00+08:00')
+const SLOT = 30 * 60 * 1000
+const slot = Math.ceil((Date.now() + 5 * 60 * 1000) / SLOT) * SLOT
 const bj = ms => new Date(ms + 8 * 3600000).toISOString().slice(0, 19) + '+08:00'
 
 async function api(path, token, body, key, method) {
@@ -123,7 +124,7 @@ async function main() {
 
   fixture()
   const booking = { vehicleId: String(VEHICLE), pickupStoreId: PICKUP_STORE, returnStoreId: RETURN_STORE,
-    startDate: day(0), endDate: day(2) }
+    startAt: bj(slot), endAt: bj(slot + 48 * 3600000) }
 
   // ---------- C1 同车抢订 ----------
   const q1 = await ok('quotes', u1, booking)

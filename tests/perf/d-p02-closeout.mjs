@@ -27,6 +27,9 @@ function sql(input) {
 }
 const rows = input => { const text = sql(input); return text ? text.split(/\r?\n/).map(row => row.split('\t')) : [] }
 const day = n => new Date(Date.now() + (8 + 24 * n) * 3600000).toISOString().slice(0, 10)
+const SLOT = 30 * 60 * 1000
+const slot = Math.ceil((Date.now() + 5 * 60 * 1000) / SLOT) * SLOT
+const bj = ms => new Date(ms + 8 * 3600000).toISOString().slice(0, 19) + '+08:00'
 
 async function api(path, token, body, key, method) {
   const response = await fetch(endpoint(path), {
@@ -103,7 +106,7 @@ function record(name, detail) {
 async function createOrder(vehicle, u1) {
   fixture(vehicle)
   const booking = { vehicleId: String(vehicle), pickupStoreId: PICKUP_STORE, returnStoreId: RETURN_STORE,
-    startDate: day(0), endDate: day(2) }
+    startAt: bj(slot), endAt: bj(slot + 48 * 3600000) }
   const quote = await ok('quotes', u1, booking)
   return ok('orders', u1, { ...booking, quoteFingerprint: quote.quoteFingerprint })
 }
@@ -138,7 +141,7 @@ async function main() {
 
   // 取消后同一车辆可以重新下单，说明占用已释放。
   const rebookBooking = { vehicleId: String(VEHICLE_CANCEL), pickupStoreId: PICKUP_STORE, returnStoreId: RETURN_STORE,
-    startDate: day(0), endDate: day(2) }
+    startAt: bj(slot), endAt: bj(slot + 48 * 3600000) }
   const requote = await ok('quotes', u1, rebookBooking)
   const rebooked = await ok('orders', u1, { ...rebookBooking, quoteFingerprint: requote.quoteFingerprint })
   record('取消后同车可再下单', { orderId: rebooked.id, status: status(rebooked.id) })
@@ -148,7 +151,7 @@ async function main() {
   // ---------- 2. 待审订单过期（取车日改到昨天，等过期扫描） ----------
   const expiring = await createOrder(VEHICLE_EXPIRE, u1)
   sql(`SET time_zone='+00:00';
-       UPDATE rental_order SET start_date=DATE_SUB(start_date,INTERVAL 1 DAY), end_date=DATE_SUB(end_date,INTERVAL 1 DAY)
+       UPDATE rental_order SET start_at=DATE_SUB(start_at,INTERVAL 1 DAY), end_at=DATE_SUB(end_at,INTERVAL 1 DAY)
         WHERE id=${expiring.id}`)
   const tasksBeforeExpire = tasks(expiring.id)
   let expireStatus = status(expiring.id)

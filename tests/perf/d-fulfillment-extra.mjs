@@ -184,7 +184,12 @@ async function main() {
 
   // ---------- B 自助还车复核 ----------
   fixture()
-  const b = await bookAndPay(driver, storePickup)
+  const b = await bookAndPay(driver, storePickup, true)
+  // 分时单要求取车时刻在未来，而取车交接要求已进入租期：把起始时刻前移到整点（UTC 存储、半小时对齐）。
+  sql(`SET time_zone='+00:00';
+       UPDATE rental_order
+          SET start_at = DATE_FORMAT(DATE_SUB(UTC_TIMESTAMP(3), INTERVAL 60 MINUTE), '%Y-%m-%d %H:00:00.000')
+        WHERE id=${b.id}`)
   // 自助还车要求归还门店开户自助还车能力（开关由总部下发）。原值记下来，跑完还原，避免改动共享的门店配置。
   const capBefore = await ok(`stores/${RETURN_STORE}/self-service`, driver)
   await ok(`admin/stores/${RETURN_STORE}/self-service`, hq,
@@ -219,13 +224,21 @@ async function main() {
   // 赔偿类差额与逾期费走同一条 SUPPLEMENT 通道（应付=租金+异地费+逾期费），
   // 这里以逾期一日产生补收为例，把约定还车日推到昨天。
   fixture()
-  const c = await bookAndPay(driver, storePickup)
+  const c = await bookAndPay(driver, storePickup, true)
+  sql(`SET time_zone='+00:00';
+       UPDATE rental_order
+          SET start_at = DATE_FORMAT(DATE_SUB(UTC_TIMESTAMP(3), INTERVAL 60 MINUTE), '%Y-%m-%d %H:00:00.000')
+        WHERE id=${c.id}`)
   const outC = await upload(storePickup, 'c-out.png')
   await ok(`admin/orders/${c.id}/checkout`, storePickup,
     { mileageKm: 1000, condition: '交车车况正常', photoIds: [outC], maintenance: false, energyLevel: '90%' })
   // 起止日期一起前移（表上有 start_date<=end_date 的检查约束），约定还车日落在昨天即逾期一天。
-  sql(`UPDATE rental_order SET start_date = DATE_SUB(CURDATE(), INTERVAL 3 DAY),
-                              end_date   = DATE_SUB(CURDATE(), INTERVAL 1 DAY)
+  sql(`SET time_zone='+00:00';
+       UPDATE rental_order
+          SET start_at   = DATE_FORMAT(DATE_SUB(UTC_TIMESTAMP(3), INTERVAL 4 DAY), '%Y-%m-%d %H:00:00.000'),
+              end_at     = DATE_FORMAT(DATE_SUB(UTC_TIMESTAMP(3), INTERVAL 1 DAY), '%Y-%m-%d %H:00:00.000'),
+              start_date = DATE_SUB(CURDATE(), INTERVAL 4 DAY),
+              end_date   = DATE_SUB(CURDATE(), INTERVAL 1 DAY)
         WHERE id=${c.id}`)
   const inC = await upload(storeReturn, 'c-in.png')
   await ok(`admin/orders/${c.id}/return`, storeReturn,
