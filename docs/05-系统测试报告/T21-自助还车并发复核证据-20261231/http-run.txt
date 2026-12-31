@@ -1,0 +1,4 @@
+round 1: 200:OK / 409:INVALID_STATE; IN handover=1, approve event=1, frozen bill=1, settlement=0
+round 2: 200:OK / 409:INVALID_STATE; IN handover=1, approve event=1, frozen bill=1, settlement=0
+round 3: 200:OK / 409:INVALID_STATE; IN handover=1, approve event=1, frozen bill=1, settlement=0
+PASS: 3 rounds at server\target\t21-race\formal-20261231

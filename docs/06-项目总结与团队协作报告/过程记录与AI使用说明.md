@@ -234,3 +234,7 @@ B、D 的测试阶段 AI 使用、人工验证及学生修改由各自本人提�
 用户要求修改「提前还车不退原租金」并补前端入口。新规则：用户在租时可在订单详情点击「申请提前还车退款」登记，归还后仍可申请；实际归还早于约定时，按成交日价、计价版本、保障方案、门店和异地费，用实际租期重算租金/保障/整备费（自然日至少一日；套餐/券按原绝对抵扣额保留并受实际可折租金封顶；重算更高时封顶原应收）。在租时登记 `EARLY_REFUND_REQUEST` 后，人工归还和自助归还复核通过均通过 `billCutoff` 自动在归还时重算；已归还待结算也可调用 `POST /orders/{id}/early-return-refund` 立即重算。重算只改 `rent_amount` 和冻结账单的 `originalRentAmount/earlyReturnRefund`，不修改成交 `quote_snapshot`；资金仍走结算 `refundOverpaid` 的 `REFUND` 流水，押金解押不变。未申请不自动重算，保留原规则与历史账单。
 
 影响面同步：业务规则、接口清单/规范、数据字典、静态原型 FAQ、用户订单详情价格与账单、订单详情操作事件；新增 `EarlyReturnRefundPanel.vue`，自助还车页与预约提示同步说明。验证：`TimedSettlementIntegrationTest` 新增 2 项覆盖在租申请→归还自动重算→结算退款、归还后申请及重复调用幂等；全量 **176 项通过，0 失败/错误/跳过**；前端 `vue-tsc --noEmit`、ESLint、Vite build 通过。未做浏览器人工走查。
+
+## 2026-12-31 T21 自助还车同一申请并发复核补测
+
+用户要求确认并补齐“同一份自助还车申请被两个管理员并发复核”的缺口。AI 先核对最新 `main 08734d3` 与全部远端分支，确认原有 `upgrade-baseline.mjs` 并发复核的是 12 个不同订单，仓库没有同一申请双管理员同时点“通过”的正式证据。随后在独立 worktree 的 `main` 基线上新增 `D3D4D5IntegrationTest.twoAdminsReviewingTheSameSelfReturnOnlyCreateOneHandover`，以两个不同管理员身份、不同幂等键和 `CyclicBarrier(2)` 同时调用真实服务；另新增 `tests/perf/t21-self-return-review-race.mjs`，在专用隔离库与新测试 JAR 上经真实 HTTP 跑三轮并回查 MySQL。该条只把“并发正确性待复测”改为有自动证据，不是吞吐压测或最终部署/人工签认；驾照和图片使用虚构夹具。工具实测：`D3D4D5IntegrationTest` 7/7 通过，最新 main 全量 29 个类 **198/198 通过**；HTTP 三轮均为 `200 OK` + `409 INVALID_STATE`，每轮 `IN` 交接、批准事件、通知、冻结账单各 1 条、结算 0 条；结果和后续以 [T21 自助还车并发复核补测](../05-系统测试报告/T21-自助还车并发复核补测-20261231.md) 为准。AI 未代签，未声称学生本人现场复核。

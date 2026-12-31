@@ -1,0 +1,128 @@
+{
+  "schema": "driveflow-t21-self-return-review-race-v1",
+  "testedCommit": "08734d37a8d4176e9996d5b48905f3727a5ea58a",
+  "startedAt": "2026-12-31T01:55:32.065Z",
+  "environment": {
+    "database": "driveflow_t21_race",
+    "apiPort": 18260,
+    "node": "v24.22.3",
+    "isolation": "isolated MySQL + test JVM/API"
+  },
+  "fixture": "每轮新建 LISTED 车辆与已支付订单；驾照和图片为虚构夹具；订单办理与复核走真实 HTTP，本次只核对并发一致性",
+  "rounds": [
+    {
+      "round": 1,
+      "orderId": 4,
+      "submissionId": 4,
+      "responses": [
+        {
+          "actorId": 2,
+          "http": 200,
+          "code": "OK",
+          "dataStatus": "APPROVED",
+          "requestId": "4d63db9f-96fe-40ce-adfb-f8f933f4df6e"
+        },
+        {
+          "actorId": 4,
+          "http": 409,
+          "code": "INVALID_STATE",
+          "requestId": "369fcec8-a587-48b8-a6ff-ca5d627870c0"
+        }
+      ],
+      "oneHostWon": true,
+      "database": {
+        "orderStatus": "RETURNED",
+        "submissionStatus": "APPROVED",
+        "reviewerId": 2,
+        "handoverOut": 1,
+        "handoverIn": 1,
+        "approveEvents": 1,
+        "userNotifications": 1,
+        "frozenBills": 1,
+        "settlements": 0,
+        "transfers": 0,
+        "vehicleStore": 1,
+        "vehicleStatus": "LISTED",
+        "decisionIdempotencyRecords": 1
+      }
+    },
+    {
+      "round": 2,
+      "orderId": 5,
+      "submissionId": 5,
+      "responses": [
+        {
+          "actorId": 2,
+          "http": 409,
+          "code": "INVALID_STATE",
+          "requestId": "a1c6baa9-46e0-43d7-9a11-9f3fe2eb743f"
+        },
+        {
+          "actorId": 4,
+          "http": 200,
+          "code": "OK",
+          "dataStatus": "APPROVED",
+          "requestId": "7f3a1f24-72ea-4791-b3f3-24e04fd77760"
+        }
+      ],
+      "oneHostWon": true,
+      "database": {
+        "orderStatus": "RETURNED",
+        "submissionStatus": "APPROVED",
+        "reviewerId": 4,
+        "handoverOut": 1,
+        "handoverIn": 1,
+        "approveEvents": 1,
+        "userNotifications": 1,
+        "frozenBills": 1,
+        "settlements": 0,
+        "transfers": 0,
+        "vehicleStore": 1,
+        "vehicleStatus": "LISTED",
+        "decisionIdempotencyRecords": 1
+      }
+    },
+    {
+      "round": 3,
+      "orderId": 6,
+      "submissionId": 6,
+      "responses": [
+        {
+          "actorId": 2,
+          "http": 409,
+          "code": "INVALID_STATE",
+          "requestId": "b35dc61e-5653-4e43-a7bb-2ecfbfe8e3a2"
+        },
+        {
+          "actorId": 4,
+          "http": 200,
+          "code": "OK",
+          "dataStatus": "APPROVED",
+          "requestId": "598a83c1-3e5f-4303-ad26-a1a52c2cc789"
+        }
+      ],
+      "oneHostWon": true,
+      "database": {
+        "orderStatus": "RETURNED",
+        "submissionStatus": "APPROVED",
+        "reviewerId": 4,
+        "handoverOut": 1,
+        "handoverIn": 1,
+        "approveEvents": 1,
+        "userNotifications": 1,
+        "frozenBills": 1,
+        "settlements": 0,
+        "transfers": 0,
+        "vehicleStore": 1,
+        "vehicleStatus": "LISTED",
+        "decisionIdempotencyRecords": 1
+      }
+    }
+  ],
+  "reviewers": {
+    "adminId": 2,
+    "secondAdminId": 4
+  },
+  "finishedAt": "2026-12-31T01:55:39.647Z",
+  "verdict": "passed"
+}

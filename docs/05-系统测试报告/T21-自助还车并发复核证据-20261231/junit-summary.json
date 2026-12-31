@@ -1,0 +1,34 @@
+{
+  "schema": "driveflow-t21-self-return-junit-summary-v1",
+  "testedCommit": "08734d37a8d4176e9996d5b48905f3727a5ea58a",
+  "testClass": "com.driveflow.modules.handover.D3D4D5IntegrationTest",
+  "testCase": "twoAdminsReviewingTheSameSelfReturnOnlyCreateOneHandover",
+  "targetedSuite": {
+    "tests": 7,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "timeSeconds": 22.873,
+    "newCaseTimeSeconds": 0.578
+  },
+  "fullRegressionAfterAddingCase": {
+    "classes": 29,
+    "tests": 198,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "sumOfTestClassTimeSeconds": 122.938,
+    "mavenWallTime": "02:11 min",
+    "newCaseTimeSeconds": 0.711
+  },
+  "checkstyle": { "checkstyleViolations": 0 },
+  "environment": {
+    "database": "driveflow_test",
+    "mysql": "8.4.13",
+    "jdk": "Temurin 21.0.13 (compile target 17)",
+    "mavenWrapper": "3.9.11",
+    "mockito": "5.17.0",
+    "isolation": "new empty isolated MySQL database; RUN_MYSQL_TESTS=true; DEMO_ENABLED=false"
+  },
+  "notes": "集成测试通过两个管理员身份、不同幂等键与 CyclicBarrier(2) 并发调用 SelfHandoverService.decide，并核对数据库唯一凭证、事件、通知和冻结账单。"
+}

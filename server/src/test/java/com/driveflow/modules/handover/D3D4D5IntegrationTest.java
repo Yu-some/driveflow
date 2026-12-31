@@ -33,7 +33,11 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static com.driveflow.modules.order.OrderStatus.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -234,6 +238,62 @@ class D3D4D5IntegrationTest {
         assertEquals("0.00", orders.detail(id, driver, false).overdueAmount());
         assertEquals(SETTLED, settlements.settle(admin, id, UUID.randomUUID()).status());
         assertEquals("RELEASED", payments.ledger(driver, id).depositStatus());
+    }
+
+    @Test
+    void twoAdminsReviewingTheSameSelfReturnOnlyCreateOneHandover() throws Exception {
+        long id = approvedPaidOrder();
+        self.selfCheckout(driver, id, UUID.randomUUID(),
+                new SelfHandoverService.Input(100, "65%", "车况正常", "A1-02", List.of(String.valueOf(fileId))));
+        var sub = self.selfReturn(driver, id, UUID.randomUUID(), selfInput());
+        assertEquals("PENDING_REVIEW", sub.status());
+        var secondAdmin = account("ADMIN", "reviewer");
+
+        // 两个不同的管理员用不同的幂等键同时复核同一份申请，不能用幂等回放掩盖竞争。
+        var gate = new CyclicBarrier(2);
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            var tasks = List.of(admin, secondAdmin).stream().map(reviewer -> pool.submit(() -> {
+                gate.await(10, TimeUnit.SECONDS);
+                try {
+                    var approved = self.decide(reviewer, id, sub.id(), UUID.randomUUID(),
+                            new SelfHandoverService.Review("APPROVE", null, false));
+                    return "OK:" + approved.status();
+                } catch (ResponseStatusException failure) {
+                    return failure.getStatusCode().value() + ":" + failure.getReason();
+                }
+            })).toList();
+            var outcomes = new java.util.ArrayList<String>();
+            for (var task : tasks) outcomes.add(task.get(30, TimeUnit.SECONDS));
+            assertEquals(Set.of("OK:APPROVED", "409:INVALID_STATE"), Set.copyOf(outcomes));
+        } finally {
+            pool.shutdownNow();
+        }
+
+        // 竞争只产生一套正式凭证；审批事件、用户通知和最终账单也只写一次。
+        assertEquals(RETURNED, orders.detail(id, driver, false).status());
+        assertEquals("APPROVED", db.queryForObject(
+                "SELECT status FROM self_handover WHERE id=?", String.class, sub.id()));
+        assertEquals(1, db.queryForObject(
+                "SELECT COUNT(*) FROM handover WHERE order_id=? AND kind='IN'", Integer.class, id));
+        assertEquals(1, db.queryForObject(
+                "SELECT COUNT(*) FROM handover WHERE order_id=? AND kind='OUT'", Integer.class, id));
+        assertEquals(1, db.queryForObject(
+                "SELECT COUNT(*) FROM order_event WHERE order_id=? AND action='SELF_RETURN_APPROVE'", Integer.class, id));
+        assertEquals(1, db.queryForObject("""
+                SELECT COUNT(*) FROM notification n JOIN order_event e ON e.id=n.event_id
+                WHERE e.order_id=? AND e.action='SELF_RETURN_APPROVE' AND n.recipient_id=?
+                """, Integer.class, id, driver.id()));
+        assertEquals(1, db.queryForObject("""
+                SELECT COUNT(*) FROM rental_order
+                WHERE id=? AND status='RETURNED' AND bill_no IS NOT NULL AND bill_frozen_at IS NOT NULL
+                """, Integer.class, id));
+        assertEquals(0, db.queryForObject(
+                "SELECT COUNT(*) FROM vehicle_transfer WHERE vehicle_id=?", Integer.class, car));
+        assertEquals(1L, db.queryForObject(
+                "SELECT current_store_id FROM vehicle WHERE id=?", Long.class, car));
+        assertEquals(0, db.queryForObject(
+                "SELECT COUNT(*) FROM settlement WHERE order_id=?", Integer.class, id));
     }
 
     @Test
