@@ -2,12 +2,15 @@
 
 本文件归档组长分工中「并发一致性证据归集（同车抢订、幂等重放、并发审批、P05 重启恢复、P08 还车抢位与改约、P10 多门店混合、T14/NFR43 恢复）」的实测结果。7 组订单并发用例、2 步还车预约并发用例与 2 笔订单的重启前后核对全部通过，未出现重复落账、超卖、状态回退或流程实例丢失。
 
+> **口径说明。** 本文数据为 2026-12-31 在 `origin/main` 提交 `08734d3` 上、本机隔离环境（`127.0.0.1:28290` + `driveflow_test`，Flyway V32）的复跑结果，取代此前 `127.0.0.1:18249`/V31 环境下的那一轮；订单号与金额随新库重新生成，旧记录保留在 git 历史。
+
 ## 一、环境
 
 | 项目 | 取值 |
 | --- | --- |
-| 服务 | `http://127.0.0.1:18249/api/v1`，`SERVER_ADDRESS=127.0.0.1`，`DEMO_ENABLED=true` |
-| 数据库 | 本机 MySQL 8.0，隔离库 `driveflow_test`（不碰业务库 `driveflow`） |
+| 被测版本 | `origin/main` 提交 `08734d37a8d4176e9996d5b48905f3727a5ea58a`，独立工作树检出；2026-12-31 复跑 |
+| 服务 | `http://127.0.0.1:28290/api/v1`，`SERVER_ADDRESS=127.0.0.1`，`DEMO_ENABLED=true` |
+| 数据库 | 本机 MySQL 8.0.46，隔离库 `driveflow_test`（不碰业务库 `driveflow`），空库 Flyway 迁移至 V32 |
 | 运行时 | JDK 17，`target/driveflow.jar`，`FILE_STORAGE_DIR=server/target/perf-d-files` |
 | 脚本 | `tests/perf/d-concurrency.mjs`（订单并发）、`tests/perf/d-appointment-race.mjs`（还车预约并发）、`tests/perf/d-restart.mjs`（重启恢复） |
 | 夹具 | 车 3402（按天单）、3403（分时单）、3404/3405（重启恢复）、3407/3408（还车预约）；门店 2 取车、门店 5 还车 |
@@ -18,9 +21,9 @@
 | 组 | 并发动作 | 两个响应 | 库表对账 | 判定 |
 | --- | --- | --- | --- | --- |
 | 1 | 两个用户同时对同一车辆下同日期订单 | `409 VEHICLE_UNAVAILABLE` / `201 OK` | `rental_order` 仅 1 条 | 通过 |
-| 2 | 同一 `Idempotency-Key` 连续提交两次 | 均 `201 OK`，返回同一单号 #1101895 | `rental_order` 仅 1 条 | 通过 |
+| 2 | 同一 `Idempotency-Key` 连续提交两次 | 均 `201 OK`，返回同一单号 #1100005 | `rental_order` 仅 1 条 | 通过 |
 | 3 | 门店与总部同时对同一订单审批 | `200 OK` / `409 INVALID_STATE` | `APPROVE` 事件 1 条，状态 `APPROVED` | 通过 |
-| 4 | 同一幂等键两次首付 | 均 `200 OK` | `PAY` 成功 1 条 800.00；`FREEZE` 2 条（2000.00、500.00 各一条，为车辆与交通押金两科目） | 通过 |
+| 4 | 同一幂等键两次首付 | 均 `200 OK` | `PAY` 成功 1 条 820.00；`FREEZE` 2 条（2000.00、500.00 各一条，为车辆与交通押金两科目） | 通过 |
 | 5 | 两位管理员同时对同一订单还车 | `409 INVALID_STATE` / `200 OK` | `IN` 交接仅 1 条，状态 `RETURNED` | 通过 |
 | 6 | 门店与总部同时对同一订单结算 | `200 OK` / `409 INVALID_STATE` | `settlement` 1 条；`RELEASE` 2 条（2000.00、500.00，押金两科目），状态 `SETTLED` | 通过 |
 | 7 | 同一订单版本并发提交两次续租 | `201 OK` / `409 CHANGE_PENDING` | `order_change` 仅 1 条，`order_version` 仍为 1（变更待审批） | 通过 |
@@ -33,7 +36,7 @@
 
 ## 三、P08 还车时段抢位与改约
 
-做法：门店 5 的 11 点、12 点时段容量临时调整为 1（跑完在 `finally` 里按原值还原，实测还原为 3），造两笔分时在租单（车 3407、3408，取车门店 2、还车门店 5），再分别验证抢位与改约。
+做法：门店 5 的 2027-01-01 当天 11 点、12 点时段容量临时调整为 1（跑完在 `finally` 里按原值还原，实测还原为 3），造两笔分时在租单（车 3407、3408，取车门店 2、还车门店 5），再分别验证抢位与改约。
 
 | 步骤 | 动作 | 两个响应 | 库表对账 | 判定 |
 | --- | --- | --- | --- | --- |
@@ -45,26 +48,28 @@
 
 - 抢位在 `reserveSlot` 内先锁门店行与时段模板行，再按 `READ_COMMITTED` 重查已占数量，第二个请求稳定得到 `SLOT_FULL`，没有超卖。
 - 同一订单并发改约时，后到请求的 `previousId` 已随旧预约作废而失效，返回 `INVALID_STATE`，目标时段只留一条有效预约。
-- 两轮复跑中胜负方互换（第一轮 b 赢、第二轮 a 赢），说明结果不取决于请求先后顺序，是锁与状态校验在起作用。
+- 本轮复跑 a 先发、a 赢；同一脚本此前几轮复跑出现过 b 赢、a 赢互换，说明结果不取决于请求先后顺序，是锁与状态校验在起作用。
 - 审批还车预约只改变预约状态，不改订单状态，订单仍为 `RENTING`，符合还车预约是「计划」而非「动作」的设计。
 
 ## 四、P05 / T14 重启恢复
 
-重启方式：结束占用 18249 的进程，用同一 jar、同一配置重新启动，健康检查 6 秒就绪。
+重启方式：结束占用 28290 的进程，用同一 jar、同一配置重新启动，`/api/v1/health` 返回 `UP` 后继续核对。
 
 | 观察对象 | 重启前 | 重启后 | 判定 |
 | --- | --- | --- | --- |
-| 待审批单 1101893 状态 | `PENDING` | `PENDING` | 一致 |
-| 待审批单 1101893 事件序列 | `SUBMIT` | `SUBMIT` | 一致 |
-| 待审批单 1101893 流程实例（`act_ru_execution` / `act_ru_task`） | 2 / 1 | 2 / 1 | 一致 |
+| 待审批单 1100013 状态 | `PENDING` | `PENDING` | 一致 |
+| 待审批单 1100013 事件序列 | `SUBMIT` | `SUBMIT` | 一致 |
+| 待审批单 1100013 流程实例（`act_ru_execution` / `act_ru_task`） | 2 / 1 | 2 / 1 | 一致 |
 | 待审批单重启后继续审批 | — | 门店审批通过，状态 `APPROVED` | 可继续 |
-| 已审批单 1101892 状态 | `APPROVED` | `APPROVED` | 一致 |
-| 已审批单 1101892 事件序列 | `SUBMIT,APPROVE,PAYMENT_SUCCESS` | `SUBMIT,APPROVE,PAYMENT_SUCCESS` | 一致 |
+| 已审批单 1100012 状态 | `APPROVED` | `APPROVED` | 一致 |
+| 已审批单 1100012 事件序列 | `SUBMIT,APPROVE,PAYMENT_SUCCESS` | `SUBMIT,APPROVE,PAYMENT_SUCCESS` | 一致 |
 | 已审批单重启后继续取车 | — | 取车成功，状态 `RENTING` | 可继续 |
 
 结论：流程实例、运行任务与业务状态在进程重启后完全保留，停在门店审批任务上的流程可以继续推进，已审批订单可以继续走取车，未出现流程与订单状态脱节。
 
 ## 五、P10 与已有验收的复用证据
+
+本节引用的是 `127.0.0.1:18249` 环境的历史轮次；2026-12-31 在 `08734d3` 上的 NFR29/34/36/37 复跑另见 `perf-d\accept-1798687030869` 与 `perf-d\accept-1798689396728`，两轮不混为一次运行。
 
 - P08 余位查询侧（`GET /orders/{id}/return-slots`）采用 NFR29「还车余位 100 并发」（证据 `server/target/perf-d/accept-1798595135602`，见 `D-多门店与入库调度验收.md`）；写入侧即本文件第三节。
 - P10 多门店混合：NFR34 跨店验收入库 50 并发（`accept-1798597868015`）、NFR36 库存一致性与回滚（`accept-1798598839996`、`accept-1798599073900`）、NFR37 门店经营统计 50 并发（`accept-1798612750814`），均已在 `D-多门店与入库调度验收.md` 中给出结论，本文件不重复采样。
@@ -74,9 +79,9 @@
 
 | 证据 | 路径 |
 | --- | --- |
-| 订单并发 7 组原始记录 | `server/target/perf-d/concurrency-1798641729056/concurrency.json` |
-| 还车预约抢位与改约 | `server/target/perf-d/appointment-race-1798678647577/appointment-race.json` |
-| 重启前后快照与后续操作 | `server/target/perf-d/restart-report.json`、`restart-state.json` |
+| 订单并发 7 组原始记录 | `D:\codedrive\drivetmp\perf-d\concurrency-1798684226283\concurrency.json` |
+| 还车预约抢位与改约 | `D:\codedrive\drivetmp\perf-d\appointment-race-1798684405807\appointment-race.json` |
+| 重启前后快照与后续操作 | `D:\codedrive\drivetmp\perf-d\restart-report.json`、`restart-state.json` |
 | 脚本 | `tests/perf/d-concurrency.mjs`、`tests/perf/d-appointment-race.mjs`、`tests/perf/d-restart.mjs` |
 
 ## 七、遗留
