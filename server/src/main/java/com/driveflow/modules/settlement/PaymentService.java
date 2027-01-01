@@ -54,6 +54,7 @@ public class PaymentService {
     private static final String TRAFFIC = "TRAFFIC";
     private static final String INITIAL = "INITIAL";
     private static final String BALANCE = "BALANCE";
+    private static final String CASE = "CASE";
     private static final Set<String> PAYMENT_CHANNELS = Set.of("WECHAT", "ALIPAY", "UNIONPAY");
     private static final long QR_TTL_SECONDS = 600;
 
@@ -111,7 +112,7 @@ public class PaymentService {
                     throw new ResponseStatusException(CONFLICT, "ALREADY_PAID");
                 BigDecimal amount = initialAmount(row);
                 String usedChannel = amount.signum() > 0 ? validateSession(input.paymentSessionId(),
-                        requestedChannel, row, operator, INITIAL, amount) : requestedChannel;
+                        requestedChannel, row, operator, INITIAL, amount, null) : requestedChannel;
                 // 100% 抵扣时应付为 0，不产生金额为 0 的 payment_entry（表约束 amount>0）；
                 // 押金仍按规则冻结，paidAndDeposited 依据零应付+押金流水放行。
                 if (amount.signum() > 0) {
@@ -146,13 +147,38 @@ public class PaymentService {
                     throw new ResponseStatusException(BAD_REQUEST, "NOTHING_DUE");
                 }
                 String usedChannel = validateSession(input.paymentSessionId(), requestedChannel, row,
-                        operator, BALANCE, due);
+                        operator, BALANCE, due, null);
                 record(id, balanceKey, "SUPPLEMENT", due, fail, null, frozenBill, null,
                         fail ? "模拟补款失败" : null, operator, usedChannel);
                 if (!fail) {
                     notifyChange(row.id(), row.userId(), row.status().name(), operator, actor.role(),
                             "PAYMENT_SUCCESS", "订单 " + row.orderNo() + " 补款 ¥" + money(due) + " 已支付成功。");
                     markSessionPaid(input.paymentSessionId(), balanceKey);
+                }
+            }
+            case CASE -> {
+                if (input.caseId() == null)
+                    throw new ResponseStatusException(BAD_REQUEST, "CASE_REQUIRED");
+                String paymentKey = key(id, "CASE_PAY:" + input.caseId());
+                if (succeeded(paymentKey)) return aggregate(row);
+                if (row.status() != OrderStatus.RETURNED && row.status() != OrderStatus.SETTLED)
+                    throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
+                if (input.paymentSessionId() == null)
+                    throw new ResponseStatusException(CONFLICT, "PAYMENT_SESSION_INVALID");
+                RentalCase item = lockDueCase(id, input.caseId());
+                BigDecimal amount = item.outstanding();
+                String usedChannel = validateSession(input.paymentSessionId(), requestedChannel, row,
+                        operator, CASE, amount, item.id());
+                record(id, paymentKey, "CASE_PAY", amount, fail, null, billNo(id), null,
+                        fail ? "模拟支付失败" : null, operator, usedChannel);
+                if (!fail) {
+                    db.sql("""
+                            UPDATE after_rental_case SET status='PAID',paid_at=NOW(3),outstanding=0
+                             WHERE id=? AND order_id=? AND status='DUE'
+                            """).params(item.id(), id).update();
+                    markSessionPaid(input.paymentSessionId(), paymentKey);
+                    notifyChange(row.id(), row.userId(), row.status().name(), operator, actor.role(),
+                            "CASE_PAY", "租后补款已支付 ¥" + money(amount));
                 }
             }
             default -> throw new ResponseStatusException(BAD_REQUEST, "INVALID_KIND");
@@ -170,11 +196,12 @@ public class PaymentService {
         long userId = Long.parseLong(actor.id());
         String kind = input == null || input.kind() == null ? ""
                 : input.kind().trim().toUpperCase(Locale.ROOT);
-        if (!INITIAL.equals(kind) && !BALANCE.equals(kind))
+        if (!INITIAL.equals(kind) && !BALANCE.equals(kind) && !CASE.equals(kind))
             throw new ResponseStatusException(BAD_REQUEST, "INVALID_KIND");
         String channel = normalizeChannel(input.channel());
         BigDecimal amount;
         String billNo = null;
+        Long caseId = null;
         if (INITIAL.equals(kind)) {
             if (row.status() != OrderStatus.APPROVED)
                 throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
@@ -187,6 +214,14 @@ public class PaymentService {
                 throw new ResponseStatusException(CONFLICT, "ALREADY_PAID");
             if (netPaid(id).signum() > 0) throw new ResponseStatusException(CONFLICT, "ALREADY_PAID");
             amount = initialAmount(row);
+        } else if (CASE.equals(kind)) {
+            if (input.caseId() == null)
+                throw new ResponseStatusException(BAD_REQUEST, "CASE_REQUIRED");
+            if (row.status() != OrderStatus.RETURNED && row.status() != OrderStatus.SETTLED)
+                throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
+            RentalCase item = lockDueCase(id, input.caseId());
+            amount = item.outstanding();
+            caseId = item.id();
         } else {
             if (row.status() != OrderStatus.RENTING && row.status() != OrderStatus.RETURNED)
                 throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
@@ -205,27 +240,42 @@ public class PaymentService {
                 .params(id, userId).update();
         String token = UUID.randomUUID().toString().replace("-", "");
         db.sql("""
-                INSERT INTO payment_session(order_id,user_id,kind,channel,amount,order_version,bill_no,
+                INSERT INTO payment_session(order_id,user_id,kind,channel,amount,order_version,bill_no,case_id,
                                             qr_token,status,created_at,expires_at)
-                VALUES (?,?,?,?,?,?,?,?,'PENDING',?,?)
+                VALUES (?,?,?,?,?,?,?,?,?,'PENDING',?,?)
                 """).params(id, userId, kind, channel, amount.setScale(2, RoundingMode.HALF_UP),
-                row.orderVersion(), billNo, token, Timestamp.from(now), Timestamp.from(expires)).update();
+                row.orderVersion(), billNo, caseId, token, Timestamp.from(now), Timestamp.from(expires)).update();
         long sessionId = db.sql("SELECT LAST_INSERT_ID()").query(Long.class).single();
         return sessionView(sessionId, id, now);
     }
 
     private record SessionRow(long id, long orderId, long userId, String kind, String channel, BigDecimal amount,
-                              Integer orderVersion, String billNo, String qrToken, String status,
+                              Integer orderVersion, String billNo, Long caseId, String qrToken, String status,
                               Instant createdAt, Instant expiresAt) {}
+
+    private record RentalCase(long id, String status, BigDecimal outstanding) {}
+
+    /** 锁定仍待补款的租后事项，返回本次应补金额；非待补款状态或金额非正时拒绝。 */
+    private RentalCase lockDueCase(long orderId, long caseId) {
+        RentalCase item = db.sql("""
+                SELECT id,status,outstanding FROM after_rental_case WHERE id=? AND order_id=? FOR UPDATE
+                """).params(caseId, orderId).query((rs, n) -> new RentalCase(rs.getLong("id"),
+                rs.getString("status"), rs.getBigDecimal("outstanding"))).optional()
+                .orElseThrow(() -> new ResponseStatusException(NOT_FOUND, "CASE_NOT_FOUND"));
+        if (!"DUE".equals(item.status()) || item.outstanding() == null || item.outstanding().signum() <= 0)
+            throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
+        return item;
+    }
 
     private SessionRow sessionRow(long sessionId) {
         return db.sql("""
-                SELECT id,order_id,user_id,kind,channel,amount,order_version,bill_no,qr_token,status,
+                SELECT id,order_id,user_id,kind,channel,amount,order_version,bill_no,case_id,qr_token,status,
                        created_at,expires_at
                   FROM payment_session WHERE id=?
                 """).param(sessionId).query((rs, n) -> new SessionRow(rs.getLong("id"), rs.getLong("order_id"),
                 rs.getLong("user_id"), rs.getString("kind"), rs.getString("channel"), rs.getBigDecimal("amount"),
-                rs.getObject("order_version", Integer.class), rs.getString("bill_no"), rs.getString("qr_token"),
+                rs.getObject("order_version", Integer.class), rs.getString("bill_no"),
+                rs.getObject("case_id", Long.class), rs.getString("qr_token"),
                 rs.getString("status"), rs.getTimestamp("created_at").toInstant(),
                 rs.getTimestamp("expires_at").toInstant())).optional().orElse(null);
     }
@@ -241,20 +291,23 @@ public class PaymentService {
     }
 
     private String validateSession(Long sessionId, String requestedChannel, Row row, long actorId,
-                                   String kind, BigDecimal amount) {
+                                   String kind, BigDecimal amount, Long caseId) {
         if (sessionId == null) return requestedChannel;
         if (requestedChannel == null)
             throw new ResponseStatusException(CONFLICT, "PAYMENT_SESSION_INVALID");
         SessionRow s = db.sql("""
-                SELECT id,order_id,user_id,kind,channel,amount,order_version,bill_no,qr_token,status,
+                SELECT id,order_id,user_id,kind,channel,amount,order_version,bill_no,case_id,qr_token,status,
                        created_at,expires_at
                   FROM payment_session WHERE id=? AND order_id=? FOR UPDATE
                 """).params(sessionId, row.id()).query((rs, n) -> new SessionRow(rs.getLong("id"),
                 rs.getLong("order_id"), rs.getLong("user_id"), rs.getString("kind"), rs.getString("channel"),
                 rs.getBigDecimal("amount"), rs.getObject("order_version", Integer.class), rs.getString("bill_no"),
-                rs.getString("qr_token"), rs.getString("status"), rs.getTimestamp("created_at").toInstant(),
+                rs.getObject("case_id", Long.class), rs.getString("qr_token"), rs.getString("status"),
+                rs.getTimestamp("created_at").toInstant(),
                 rs.getTimestamp("expires_at").toInstant())).optional().orElse(null);
         if (s == null || s.userId() != actorId || !s.kind().equals(kind) || !s.channel().equals(requestedChannel))
+            throw new ResponseStatusException(CONFLICT, "PAYMENT_SESSION_INVALID");
+        if (!java.util.Objects.equals(s.caseId(), caseId))
             throw new ResponseStatusException(CONFLICT, "PAYMENT_SESSION_INVALID");
         if (!"PENDING".equals(s.status())) {
             if ("EXPIRED".equals(s.status()))

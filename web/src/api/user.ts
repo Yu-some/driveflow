@@ -42,8 +42,9 @@ export const updateUser = (id: string, patch: AdminUserPatch) =>
 export function userError(error: unknown) {
   if (!(error instanceof ApiError)) return '操作失败，请稍后重试'
   const messages: Record<string, string> = {
-    USERNAME_TAKEN: '该用户名已被使用，请换一个。',
-    INVALID_USERNAME: '请输入用户名。',
+    USERNAME_TAKEN: '该手机号已注册，请直接登录。',
+    INVALID_USERNAME: '请输入手机号。',
+    INVALID_ACCOUNT_PHONE: '请输入正确的 11 位手机号。',
     INVALID_NICKNAME: '昵称须为 1 至 40 个字符。',
     INVALID_PASSWORD: '密码须为 1 至 72 字节。',
     INVALID_PHONE: '联系电话不能超过 24 个字符。',

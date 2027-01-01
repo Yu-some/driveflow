@@ -1,6 +1,62 @@
-# DriveFlow 本地部署记录（main@f809256a + 本地修复与续租规则调整）
+# DriveFlow 本地部署记录
 
-## 部署版本
+## 本次重新部署（2026-12-31，main@08734d3）
+
+- 仓库：<https://github.com/Yu-some/driveflow>
+- 分支与提交：`main` / `08734d37a8d4176e9996d5b48905f3727a5ea58a`
+- 提交时间：2026-12-30 23:42:18 +08:00
+- 提交标题：`Merge pull request #100 from Yu-some/test/b-completion`
+- 升级范围：`e81afdc0` → `08734d37` 共 4 个提交，仅新增/调整测试与文档（`TimedSettlementIntegrationTest`、`StoreBoardIntegrationTest`、`tests/perf/t19-ui-current.mjs` 及测试报告）；`server/src/main` 与 `web/src` 无差异，无新增数据库迁移。
+- 构建：
+  - 后端：`server` 目录执行 `.\mvnw.cmd -B -ntp -DskipTests package`，BUILD SUCCESS，生成 `server/target/driveflow.jar`。
+  - 前端：`vue-tsc --noEmit` 通过。默认 `npm run build` 在本机因 esbuild 0.28.2 处理大 chunk 时删除临时文件报 `Access is denied` 失败（仅大输入可复现），改用 `node node_modules/vite/bin/vite.js build --target esnext --minify false` 构建通过（2384 个模块，`✓ built`）。运行入口是 Vite 开发服务器，不读取 `dist`，不影响系统运行。
+- 启动：执行 `deploy/start-main.ps1`，复用原端口（UI `15185`、API `28182`、MySQL `23318`）和原数据目录 `D:\workspace\DriveFlow-Main-2908b8e`；脚本启动的 MySQL、后端、前端进程已确认独立存活。
+- 实际验收（2026-12-31 03:18–03:24）：
+  - 直连后端 `http://127.0.0.1:28182/api/v1/health` 与经前端代理 `http://127.0.0.1:15185/api/v1/health` 均 HTTP 200、`UP`；首页与 `/login` HTTP 200，`/src/main.ts` 正常返回编译后的模块。
+  - `driver` 登录成功（`USER`），`/me` 返回 `driver`，`/orders?page=1&size=2` 返回 200、共 5 笔；`admin` 登录成功（`ADMIN`），`/admin/health` 返回 `UP`。
+  - 数据保留：302 笔订单、102 个账号、30 家门店、100 辆车、200 条 `file_asset` 记录，磁盘 `files` 目录 200 个文件；Flyway 28 个迁移全部成功，Schema V32；启动日志无 `ERROR` / `Exception`。
+- 部署脚本 `deploy/start-main.ps1` 的版本输出改为从 `git rev-parse --short HEAD` 动态读取，不再硬编码 `f809256a`。
+- 访问地址：<http://127.0.0.1:15185>；启动、停止、检查命令与下文一致（`.\start-main.cmd`、`.\stop-main.cmd`、`.\start-main.cmd -Verify`）。
+
+### 前端断线修复（2026-12-31 03:29）
+
+- 现象：03:28 前后 15185 停止监听，后端 28182 与 MySQL 23318 仍正常，导致页面无法打开。
+- 原因：Vite 7 在非 CI 模式下监听 `process.stdin` 的 `end` 事件并据此退出；启动脚本外层进程结束后，前端随之退出。
+- 处理：用 WMI `Win32_Process.Create` 以独立进程重新启动 Vite（`API_TARGET=http://127.0.0.1:28182`，写入新 `ui.pid`），并在 `deploy/start-main.ps1` 启动 Vite 前设置 `CI=true` 后立即移除，避免以后因终端/管道关闭而退出。
+- 验证：15185 重新监听（node PID 42212），经代理的 `/api/v1/health` 返回 200 `UP`，首页 200，`driver` 经代理登录成功。
+
+### 手机号账号改造（2026-12-31）
+
+- 需求：普通用户注册、登录的账号改用手机号。
+- 后端：`AccountService.register` 强制账号为 11 位中国大陆手机号（`1[3-9]\d{9}`），`username` 与 `phone` 同时写入该手机号；非法号码返回 400 `INVALID_ACCOUNT_PHONE`，重复手机号返回 409 `USERNAME_TAKEN`。登录仍按 `username` 查找，因此新账号可直接用手机号登录；存量账号（`driver`、`admin`、`basic*` 等）和接口字段不变，无需数据库迁移。
+- 前端：注册页“账号”改为“手机号”输入框（11 位、数字键盘、手机号格式校验）；登录页改为“手机号 / 账号”（普通用户输入手机号，管理员仍可输入账号）；后台账号管理筛选提示同步为“手机号 / 用户名”。
+- 文档：功能清单、需求规格说明书、数据字典同步说明新注册手机号规则。
+- 验证：
+  - `AccountIntegrationTest`（`driveflow_test` 隔离库，`RUN_MYSQL_TESTS=true`）：Tests run 2，Failures 0，Errors 0；覆盖非法手机号 `INVALID_ACCOUNT_PHONE`、重复手机号 `409 USERNAME_TAKEN`、注册后 `username`/`phone` 均为手机号、手机号登录，以及管理员按手机号查询/维护/停用账号。
+  - `vue-tsc --noEmit` 通过；后端 `mvnw -B -ntp -DskipTests verify` BUILD SUCCESS、Checkstyle 0 违规；前端 `vite build --target esnext --minify false` 通过（2384 个模块）。
+  - 重启后接口实测：`driver`、`admin` 原账号登录成功；`1380000` 注册返回 400 `INVALID_ACCOUNT_PHONE`；新手机号注册返回 `username` 与 `phone` 均为该手机号，手机号登录和 `/me` 成功；重复注册返回 409 `USERNAME_TAKEN`；验证用临时账号已删除，账号总数仍为 102。
+
+### 租后赔偿补款改走模拟收银台二维码（2026-12-31）
+
+- 需求：租后车损/违章的“待补款”原先由用户点一次“模拟支付剩余金额”直接写入成功流水；改为与首付/补款一致的付款方式。
+- 后端：`PaymentService` 新增 `CASE` 付款类型。`POST /orders/{id}/payment-sessions` 支持 `{kind:'CASE', channel, caseId}`，金额取服务端该租后事项 `outstanding`，生成 10 分钟有效的模拟二维码会话；`POST /orders/{id}/payments` 需 `kind='CASE'`、`caseId`、`paymentSessionId`、`channel`，校验本人、会话状态/过期/金额/渠道/事项绑定后写入带渠道的 `CASE_PAY` 流水并置事项为 `PAID`，同一 business_key 幂等。`OrderDocuments.respond` 的旧 `PAY` 一键入口改为返回 409 `PAY_VIA_CASHIER`。
+- 数据库：新增 Flyway `V33__case_payment_sessions.sql`：`payment_session.kind` 增加 `CASE`，新增 `case_id` 外键指向 `after_rental_case`。
+- 前端：`OrderAfterSalesPanel.vue` 的待补款区改为选择微信/支付宝/云闪付 → 生成模拟付款二维码（`PaymentQr`、10 分钟倒计时、刷新）→ 模拟扫码支付成功，成功后刷新事项状态；`api/payment.ts` 扩展 `CASE` 类型与 `caseId`。
+- 文档：业务规则、接口清单、数据字典同步说明。
+- 验证：
+  - `D3D4D5IntegrationTest`（6 项）与 `TimedSettlementIntegrationTest`（27 项）33/33 通过；`DModuleIntegrationTest` 与 `MultistoreAccessIntegrationTest` 44/44 通过（`driveflow_test`，已应用 V33）。
+  - `vue-tsc --noEmit` 通过；前端构建通过（2384 个模块）；后端 `mvnw -B -ntp -DskipTests verify` BUILD SUCCESS，Checkstyle 0 违规。
+  - 重启后 Flyway 29 个迁移全部成功（Schema V33），`payment_session.case_id` 与外键存在；`driver` 登录正常；对已结算事项 303/#1 调旧一键 PAY 返回 409 `PAY_VIA_CASHIER`，对已 PAID 事项创建 CASE 会话返回 409 `INVALID_STATE`（无数据改动）；前端模块已含“生成模拟付款二维码 / 模拟扫码支付成功”，旧“模拟支付剩余金额”已移除；启动日志无 `ERROR`。
+
+### 开放同一局域网访问（2026-12-31 08:35）
+
+- 把 `deploy/start-main.ps1` 里 Vite 的 `--host` 从 `127.0.0.1` 改为 `0.0.0.0`，重启后监听 `0.0.0.0:15185`；后端 28182 与 MySQL 23318 仍只监听 `127.0.0.1`，局域网请求经 Vite 代理 `/api` 访问后端。
+- 本机 WLAN IP 为 `10.111.121.11`；用该 IP 访问首页、`/login`、`/api/v1/health` 均 200，`driver` 登录成功；`127.0.0.1:15185` 仍正常。Windows 防火墙三个配置文件均为关闭状态，无需额外放行。
+- 同一局域网设备访问：`http://10.111.121.11:15185`（DHCP 地址可能变化）。公网仍不可直接访问；需要时把 `--host` 改回 `127.0.0.1` 并重启即可恢复仅本机访问。
+
+## 历史部署：main@f809256a + 本地修复与续租规则调整
+
+### 部署版本
 
 - 仓库：<https://github.com/Yu-some/driveflow>
 - 分支与提交：`main` / `f809256a1f44a6196962ce1b78924311cfbb2da0`

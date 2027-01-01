@@ -45,18 +45,19 @@ public class AccountService {
     public UserView register(Register input) {
         String username = input.username().strip();
         String nickname = input.nickname().strip();
-        if (username.isEmpty()) throw invalid("INVALID_USERNAME");
+        // 普通用户以手机号为登录账号：username 保存 11 位手机号，同时写入联系电话。
+        if (!username.matches("1[3-9]\\d{9}")) throw invalid("INVALID_ACCOUNT_PHONE");
         if (nickname.isEmpty()) throw invalid("INVALID_NICKNAME");
         int passwordBytes = input.password().getBytes(StandardCharsets.UTF_8).length;
         if (passwordBytes == 0 || passwordBytes > 72) throw invalid("INVALID_PASSWORD");
         try {
             db.sql("""
-                    INSERT INTO user_account(username, password_hash, nickname, role, status)
-                    VALUES (?,?,?,'USER','ACTIVE')
+                    INSERT INTO user_account(username, password_hash, nickname, phone, role, status)
+                    VALUES (?,?,?,?,'USER','ACTIVE')
                     """)
-                    .params(username, passwords.encode(input.password()), nickname).update();
+                    .params(username, passwords.encode(input.password()), nickname, username).update();
         } catch (DuplicateKeyException ex) {
-            // 两个请求同时注册同一用户名时由唯一键兜底。
+            // 两个请求同时注册同一手机号时由 username 唯一键兜底。
             throw new ResponseStatusException(CONFLICT, "USERNAME_TAKEN");
         }
         // 这里必须直接查询数据库，不能复用同一 MyBatis 会话插入前的空结果缓存。

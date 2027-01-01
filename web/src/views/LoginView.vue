@@ -19,7 +19,7 @@ const message = ref(useRoute().query.expired ? '登录已过期，请重新登�
 async function submit() {
   if (busy.value) return
   if (!username.value.trim() || !password.value) {
-    message.value = '请输入账号和密码'
+    message.value = '请输入手机号/账号和密码'
     return
   }
   message.value = ''
@@ -47,8 +47,8 @@ async function submit() {
       <form class="login-form" @submit.prevent="submit">
         <h2>欢迎登录</h2>
         <p>租车用户和门店管理员共用此入口</p>
-        <label for="username">账号</label>
-        <ElInput id="username" v-model="username" :prefix-icon="User" placeholder="请输入账号"
+        <label for="username">手机号 / 账号</label>
+        <ElInput id="username" v-model="username" :prefix-icon="User" placeholder="用户请输入手机号，管理员请输入账号"
                  autocomplete="username" maxlength="40" />
         <label for="password">密码</label>
         <ElInput id="password" v-model="password" type="password" show-password :prefix-icon="Lock"

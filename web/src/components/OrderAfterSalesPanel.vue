@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import PhotoPicker from './PhotoPicker.vue'
+import PaymentQr from './PaymentQr.vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { request, sessionToken } from '../api/client'
 import { orderError, pickupGuide as getPickupGuide, savePickupGuide, type Order, type PickupGuide } from '../api/order'
 import { uploadUserImage, loadAuthorizedPreview } from '../api/file'
 import { useStores } from '../api/stores'
+import { createPaymentSession, pay, type PaymentChannel, type PaymentSession } from '../api/payment'
 
 interface Invoice { id: number, title: string, taxNo?: string, amount: string, status: string, reason?: string }
 interface AfterRental { outstanding: string, operatorId: number, reviewerId?: number, responseNote?: string, decisionNote?: string, respondedAt?: string, decidedAt?: string, id: number, type: string, status: string, amount: string, reason: string, evidenceFileId?: number, handoverId?: number, serviceRequestId?: number }
@@ -65,6 +67,26 @@ onMounted(() => {
 onUnmounted(() => {
   if (clockTimer !== undefined) window.clearInterval(clockTimer)
 })
+const casePayTarget = ref<number>()
+const caseChannel = ref<PaymentChannel>('WECHAT')
+const caseSession = ref<PaymentSession>()
+const casePaying = ref(false)
+const casePayError = ref('')
+const caseChannels: { value: PaymentChannel, label: string, short: string }[] = [
+  { value: 'WECHAT', label: '微信支付', short: '微' },
+  { value: 'ALIPAY', label: '支付宝', short: '支' },
+  { value: 'UNIONPAY', label: '云闪付', short: '云' },
+]
+const caseChannelLabel: Record<string, string> = { WECHAT: '微信支付', ALIPAY: '支付宝', UNIONPAY: '云闪付' }
+const caseRemaining = computed(() => caseSession.value
+  ? Math.max(0, Math.floor((Date.parse(caseSession.value.expiresAt) - now.value) / 1000)) : 0)
+const caseExpired = computed(() => !!caseSession.value
+  && (caseSession.value.status !== 'PENDING' || caseRemaining.value <= 0))
+const caseCountdown = computed(() => {
+  const total = caseRemaining.value
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`
+})
+watch(caseChannel, () => { caseSession.value = undefined; casePayError.value = '' })
 const selfServiceBlock = ref<HTMLElement>()
 
 const money = (v: string) => '¥' + Number(v).toFixed(2)
@@ -151,7 +173,13 @@ async function load() {
     }
   } catch (e) { error.value = orderError(e) }
 }
-watch(() => [props.order.id, props.order.orderVersion, props.order.status], () => { error.value = ''; void load() }, { immediate: true })
+watch(() => [props.order.id, props.order.orderVersion, props.order.status], () => {
+  error.value = ''
+  caseSession.value = undefined
+  casePayTarget.value = undefined
+  casePayError.value = ''
+  void load()
+}, { immediate: true })
 
 async function openContract(version?: number) {
   error.value = ''
@@ -198,7 +226,7 @@ async function openCase() {
   } catch (e) { error.value = orderError(e) } finally { busy.value = false }
 }
 const appeals = ref<Record<number, string>>({})
-async function respondCase(id: number, decision: 'CONFIRM' | 'DISPUTE' | 'PAY') {
+async function respondCase(id: number, decision: 'CONFIRM' | 'DISPUTE') {
   if (busy.value) return
   busy.value = true
   error.value = ''
@@ -209,6 +237,35 @@ async function respondCase(id: number, decision: 'CONFIRM' | 'DISPUTE' | 'PAY') 
     emit('changed')
     await load()
   } catch (e) { error.value = orderError(e) } finally { busy.value = false }
+}
+async function requestCaseQr(c: AfterRental) {
+  if (casePaying.value) return
+  casePayTarget.value = c.id
+  casePaying.value = true
+  casePayError.value = ''
+  try {
+    caseSession.value = await createPaymentSession(props.order.id, {
+      kind: 'CASE', channel: caseChannel.value, caseId: c.id,
+    })
+  } catch (e) {
+    caseSession.value = undefined
+    casePayError.value = orderError(e)
+  } finally { casePaying.value = false }
+}
+async function confirmCaseQr(c: AfterRental) {
+  if (casePaying.value || !caseSession.value || caseExpired.value) return
+  casePaying.value = true
+  casePayError.value = ''
+  try {
+    await pay(props.order.id, 'CASE', props.order.orderVersion, undefined,
+      caseSession.value.id, caseSession.value.channel, c.id)
+    caseSession.value = undefined
+    casePayTarget.value = undefined
+    emit('changed')
+    await load()
+  } catch (e) {
+    casePayError.value = orderError(e)
+  } finally { casePaying.value = false }
 }
 async function decideCase(id: number, decision: 'DEDUCT' | 'WAIVE') {
   if (busy.value) return
@@ -406,10 +463,39 @@ defineExpose({ pendingCases })
           <input v-model="appeals[c.id]" maxlength="300" placeholder="如有异议，请填写申诉原因">
           <button type="button" class="soft" :disabled="busy || !appeals[c.id]?.trim()" @click="respondCase(c.id, 'DISPUTE')">提交申诉</button>
         </div>
-        <div v-if="c.status === 'DUE'" class="row-actions">
+        <div v-if="c.status === 'DUE' && !admin" class="case-pay">
           <strong>剩余待付 {{ money(c.outstanding) }}</strong>
-          <button v-if="!admin" type="button" class="go" :disabled="busy" @click="respondCase(c.id, 'PAY')">模拟支付剩余金额</button>
+          <div class="pay-step">
+            <span class="step-label">付款渠道</span>
+            <div class="channel-row">
+              <button v-for="ch in caseChannels" :key="ch.value" type="button" class="pay-channel"
+                :class="[ch.value.toLowerCase(), { on: caseChannel === ch.value }]" :disabled="casePaying"
+                @click="caseChannel = ch.value">
+                <span class="channel-mark">{{ ch.short }}</span><span>{{ ch.label }}</span>
+              </button>
+            </div>
+          </div>
+          <div v-if="caseSession && casePayTarget === c.id" class="qr-panel">
+            <div class="split qr-top">
+              <b>{{ caseChannelLabel[caseSession.channel] }} · 租后赔偿补款</b>
+              <span class="qr-pill">十分钟有效</span>
+            </div>
+            <PaymentQr :payload="caseSession.qrPayload" />
+            <div class="qr-amount">{{ money(caseSession.amount) }}</div>
+            <p class="sub">请使用{{ caseChannelLabel[caseSession.channel] }}扫码（模拟二维码，不会真实扣款）。</p>
+            <p v-if="caseExpired" class="error" role="alert">二维码已过期，请刷新二维码后重新扫码。</p>
+            <p v-else class="sub">剩余有效时间 <b>{{ caseCountdown }}</b></p>
+            <div class="qr-actions">
+              <button type="button" class="soft" :disabled="casePaying" @click="requestCaseQr(c)">刷新二维码</button>
+              <button type="button" class="go" :disabled="casePaying || caseExpired" @click="confirmCaseQr(c)">模拟扫码支付成功</button>
+            </div>
+          </div>
+          <button v-else type="button" class="go" :disabled="casePaying" @click="requestCaseQr(c)">
+            {{ casePaying ? '正在生成…' : '生成模拟付款二维码' }}
+          </button>
+          <p v-if="casePayError" class="error" role="alert">{{ casePayError }}</p>
         </div>
+        <p v-else-if="c.status === 'DUE'" class="sub">剩余待付 {{ money(c.outstanding) }}，请租车用户在订单详情中补款。</p>
         <div v-if="canCase && (['OPEN', 'CONFIRMED'].includes(c.status) || (!branch && c.status === 'DISPUTED'))" class="row-actions">
           <input v-model="adminReason" maxlength="300" :disabled="busy" placeholder="复核意见（处理申诉必填）">
           <button type="button" class="danger" :disabled="busy" @click="decideCase(c.id, 'WAIVE')">豁免</button>
@@ -471,4 +557,22 @@ defineExpose({ pendingCases })
 .photo-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0; }
 .shot img { width: 64px; height: 64px; object-fit: cover; border-radius: 6px; }
 .evidence img { max-width: 140px; border-radius: 6px; margin: 4px 0; }
+.case-pay { display: grid; gap: 8px; width: 100%; margin: 6px 0; }
+.case-pay .pay-step { display: grid; gap: 6px; }
+.step-label { font-size: 13px; font-weight: 700; color: var(--muted, #78716c); }
+.channel-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.pay-channel { display: inline-flex; align-items: center; gap: 6px; padding: 7px 11px; border: 1px solid var(--line, #d6d3d1); border-radius: 999px; background: #fff; color: inherit; cursor: pointer; font-weight: 600; }
+.pay-channel.on { border-color: #075ed5; background: var(--soft, #eff6ff); box-shadow: 0 0 0 1px #075ed5; }
+.pay-channel:disabled { opacity: .55; cursor: not-allowed; }
+.channel-mark { display: inline-grid; place-items: center; width: 23px; height: 23px; border-radius: 7px; color: #fff; font-size: 13px; }
+.pay-channel.wechat .channel-mark { background: #16a34a; }
+.pay-channel.alipay .channel-mark { background: #2563eb; }
+.pay-channel.unionpay .channel-mark { background: #c23b3b; }
+.qr-panel { display: grid; gap: 8px; justify-items: center; padding: 14px; border: 1px solid var(--line, #e5e7eb); border-radius: 12px; background: var(--soft, #f8fafc); }
+.qr-top { width: 100%; text-align: left; align-items: center; }
+.qr-pill { padding: 3px 10px; border-radius: 14px; background: #eaf3ff; color: #1659ba; font-size: 12px; font-weight: 600; }
+.qr-amount { font-size: 24px; font-weight: 800; line-height: 1.2; }
+.qr-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; width: 100%; }
+.qr-actions button { flex: 1; min-width: 150px; }
+.error { color: #c0392b; }
 </style>

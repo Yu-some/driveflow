@@ -26,20 +26,28 @@ public final class PaymentData {
         @Override public String resourceId() { return orderId; }
     }
 
-    /** 付款入参：INITIAL 首付租金与押金，BALANCE 归还后补款；simulateFailure 用于演练失败分支。 */
+    /** 付款入参：INITIAL 首付租金与押金，BALANCE 归还后补款，CASE 租后赔偿补款（需 caseId 与二维码会话）。 */
     public record Pay(String kind, Boolean simulateFailure, String billNo, Integer orderVersion,
-                      String channel, Long paymentSessionId) {
-        public Pay(String kind, Boolean simulateFailure) { this(kind, simulateFailure, null, null, null, null); }
+                      String channel, Long paymentSessionId, Long caseId) {
+        public Pay(String kind, Boolean simulateFailure) { this(kind, simulateFailure, null, null, null, null, null); }
         public Pay(String kind, Boolean simulateFailure, String billNo) {
-            this(kind, simulateFailure, billNo, null, null, null);
+            this(kind, simulateFailure, billNo, null, null, null, null);
         }
         public Pay(String kind, Boolean simulateFailure, String billNo, Integer orderVersion) {
-            this(kind, simulateFailure, billNo, orderVersion, null, null);
+            this(kind, simulateFailure, billNo, orderVersion, null, null, null);
+        }
+        public Pay(String kind, Boolean simulateFailure, String billNo, Integer orderVersion,
+                   String channel, Long paymentSessionId) {
+            this(kind, simulateFailure, billNo, orderVersion, channel, paymentSessionId, null);
         }
     }
 
-    /** 创建（或刷新）一笔模拟付款二维码的入参。 */
-    public record SessionInput(String kind, String channel, Integer orderVersion, String billNo) {}
+    /** 创建（或刷新）一笔模拟付款二维码的入参；CASE 需同时给出 caseId。 */
+    public record SessionInput(String kind, String channel, Integer orderVersion, String billNo, Long caseId) {
+        public SessionInput(String kind, String channel, Integer orderVersion, String billNo) {
+            this(kind, channel, orderVersion, billNo, null);
+        }
+    }
 
     /** 十分钟有效的模拟付款会话。qrPayload 仅供前端绘制演示二维码，不对接真实支付。 */
     public record PaymentSession(long id, long orderId, String kind, String channel, String amount,

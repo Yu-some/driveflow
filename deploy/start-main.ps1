@@ -3,6 +3,8 @@ $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
+$rev = (& git -C $root rev-parse --short HEAD 2>$null | Select-Object -First 1)
+if (!$rev) { $rev = 'unknown' }
 $envFile = Join-Path $root '.env'
 if (!(Test-Path -LiteralPath $envFile)) { throw 'Missing .env. Configure it with deploy/init-env.mjs first.' }
 
@@ -36,7 +38,7 @@ function Test-Health([string]$Uri) {
 
 if ($Verify) {
   if (!(Test-Health $apiHealth) -or !(Test-Health "$base/api/v1/health")) { throw 'Deployed instance is not healthy.' }
-  Write-Host "Release ready: $base (main@f809256a + local fixes)"
+  Write-Host "Release ready: $base (main@$rev)"
   exit 0
 }
 
@@ -126,7 +128,11 @@ try {
   }
   if (!$apiReady) { throw "Backend startup timed out. See $homeDir\server.log" }
 
-  $ui = Start-Process -FilePath 'node.exe' -ArgumentList 'node_modules/vite/bin/vite.js','--host','127.0.0.1','--port',"$uiPort",'--strictPort' -WorkingDirectory "$root\web" -WindowStyle Hidden -PassThru -RedirectStandardOutput "$homeDir\ui.log" -RedirectStandardError "$homeDir\ui.error.log"
+  # Keep Vite running when the launching terminal or stdin pipe closes.
+  $env:CI = 'true'
+  # Listen on all interfaces so devices on the same LAN can open the system. API and DB stay loopback-only.
+  $ui = Start-Process -FilePath 'node.exe' -ArgumentList 'node_modules/vite/bin/vite.js','--host','0.0.0.0','--port',"$uiPort",'--strictPort' -WorkingDirectory "$root\web" -WindowStyle Hidden -PassThru -RedirectStandardOutput "$homeDir\ui.log" -RedirectStandardError "$homeDir\ui.error.log"
+  Remove-Item Env:CI -ErrorAction SilentlyContinue
   Set-Content -LiteralPath "$homeDir\ui.pid" -Value $ui.Id -Encoding Ascii
   $uiReady = $false
   for ($i = 0; $i -lt 60; $i++) {
@@ -136,7 +142,7 @@ try {
   }
   if (!$uiReady) { throw 'Frontend proxy is not ready.' }
   $completed = $true
-  Write-Host "Release ready: $base (main@f809256a + local fixes, database port $dbPort, API port $apiPort)"
+  Write-Host "Release ready: $base (main@$rev, database port $dbPort, API port $apiPort)"
 } finally {
   Remove-Item -LiteralPath $initSql -ErrorAction SilentlyContinue
   if (!$completed) {

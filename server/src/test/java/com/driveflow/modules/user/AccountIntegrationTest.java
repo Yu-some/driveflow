@@ -17,7 +17,7 @@ import org.springframework.test.web.servlet.MvcResult;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -33,7 +33,6 @@ class AccountIntegrationTest {
     @Autowired JdbcTemplate db;
     @Autowired PasswordEncoder passwords;
 
-    final String tag = "c01-" + UUID.randomUUID().toString().substring(0, 8);
     final List<Long> created = new ArrayList<>();
 
     @AfterEach
@@ -49,8 +48,12 @@ class AccountIntegrationTest {
         return json.readTree(result.getResponse().getContentAsByteArray()).get("data");
     }
 
+    private static String newPhone() {
+        return "139" + String.format("%08d", ThreadLocalRandom.current().nextInt(100_000_000));
+    }
+
     private JsonNode register(String suffix, String password) throws Exception {
-        String username = tag + "-" + suffix;
+        String username = newPhone();
         MvcResult result = http.perform(post("/api/v1/auth/register")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsBytes(Map.of(
@@ -63,7 +66,7 @@ class AccountIntegrationTest {
                 .andExpect(jsonPath("$.data.nickname").value("用户" + suffix))
                 .andExpect(jsonPath("$.data.role").value("USER"))
                 .andExpect(jsonPath("$.data.status").value("ACTIVE"))
-                .andExpect(jsonPath("$.data.phone").doesNotExist())
+                .andExpect(jsonPath("$.data.phone").value(username))
                 .andExpect(jsonPath("$.data.passwordHash").doesNotExist())
                 .andExpect(jsonPath("$.data.tokenVersion").doesNotExist())
                 .andReturn();
@@ -71,6 +74,7 @@ class AccountIntegrationTest {
         long id = Long.parseLong(value.get("id").asText());
         created.add(id);
         assertEquals(username, db.queryForObject("SELECT username FROM user_account WHERE id=?", String.class, id));
+        assertEquals(username, db.queryForObject("SELECT phone FROM user_account WHERE id=?", String.class, id));
         return value;
     }
 
@@ -92,7 +96,7 @@ class AccountIntegrationTest {
 
     @Test
     void registrationUsesSafeDefaultsAndProfilePatchWhitelistsFields() throws Exception {
-        String username = tag + "-self";
+        String username = newPhone();
         String password = "only-a-fixture-password";
         MvcResult registered = http.perform(post("/api/v1/auth/register")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -105,7 +109,7 @@ class AccountIntegrationTest {
                 .andExpect(jsonPath("$.data.nickname").value("资料用户"))
                 .andExpect(jsonPath("$.data.role").value("USER"))
                 .andExpect(jsonPath("$.data.status").value("ACTIVE"))
-                .andExpect(jsonPath("$.data.phone").doesNotExist())
+                .andExpect(jsonPath("$.data.phone").value(username))
                 .andExpect(jsonPath("$.data.passwordHash").doesNotExist())
                 .andExpect(jsonPath("$.data.tokenVersion").doesNotExist())
                 .andReturn();
@@ -121,33 +125,42 @@ class AccountIntegrationTest {
         assertEquals("ACTIVE", stored.get("status"));
         assertEquals(0, ((Number) stored.get("token_version")).intValue());
 
-        // 公开注册不能通过额外的 role 字段提权，也不能重复占用用户名。
+        // 公开注册不能通过额外的 role 字段提权，也不能重复占用手机号；非法手机号被拒绝。
+        String elevatedPhone = newPhone();
         http.perform(post("/api/v1/auth/register").contentType(MediaType.APPLICATION_JSON)
-                        .content(json.writeValueAsBytes(Map.of("username", tag + "-elevated",
+                        .content(json.writeValueAsBytes(Map.of("username", elevatedPhone,
                                 "password", password, "nickname", "越权", "role", "ADMIN"))))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.data").doesNotExist());
         assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM user_account WHERE username=?",
-                Integer.class, tag + "-elevated"));
+                Integer.class, elevatedPhone));
+        http.perform(post("/api/v1/auth/register").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsBytes(Map.of("username", "1380000",
+                                "password", password, "nickname", "非法手机号"))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_ACCOUNT_PHONE"));
+        assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM user_account WHERE username='1380000'",
+                Integer.class));
         http.perform(post("/api/v1/auth/register").contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsBytes(Map.of("username", " " + username + " ",
                                 "password", password, "nickname", "重名"))))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("USERNAME_TAKEN"));
+        String longPasswordPhone = newPhone();
         http.perform(post("/api/v1/auth/register").contentType(MediaType.APPLICATION_JSON)
-                        .content(json.writeValueAsBytes(Map.of("username", tag + "-long-password",
+                        .content(json.writeValueAsBytes(Map.of("username", longPasswordPhone,
                                 "password", "密".repeat(36), "nickname", "长密码"))))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_PASSWORD"));
         assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM user_account WHERE username=?",
-                Integer.class, tag + "-long-password"));
+                Integer.class, longPasswordPhone));
 
         String token = login(username, password);
         http.perform(get("/api/v1/me")).andExpect(status().isUnauthorized());
         http.perform(get("/api/v1/me").header("Authorization", bearer(token)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.id").value(String.valueOf(id)))
-                .andExpect(jsonPath("$.data.phone").doesNotExist())
+                .andExpect(jsonPath("$.data.phone").value(username))
                 .andExpect(jsonPath("$.data.passwordHash").doesNotExist());
 
         MvcResult patched = http.perform(patch("/api/v1/me").header("Authorization", bearer(token))
@@ -197,11 +210,15 @@ class AccountIntegrationTest {
     @Test
     void adminListsAndUpdatesAccountsWithAuditAndRevocation() throws Exception {
         String password = "only-a-fixture-password";
-        long member = Long.parseLong(register("member", password).get("id").asText());
-        long admin = Long.parseLong(register("admin", password).get("id").asText());
+        JsonNode memberReg = register("member", password);
+        JsonNode adminReg = register("admin", password);
+        long member = Long.parseLong(memberReg.get("id").asText());
+        long admin = Long.parseLong(adminReg.get("id").asText());
+        String memberPhone = memberReg.get("username").asText();
+        String adminPhone = adminReg.get("username").asText();
         db.update("UPDATE user_account SET role='ADMIN' WHERE id=?", admin);
-        String memberToken = login(tag + "-member", password);
-        String adminToken = login(tag + "-admin", password);
+        String memberToken = login(memberPhone, password);
+        String adminToken = login(adminPhone, password);
         String memberPath = "/api/v1/admin/users/" + member;
 
         http.perform(get("/api/v1/admin/users")).andExpect(status().isUnauthorized());
@@ -211,7 +228,7 @@ class AccountIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"自改\"}"))
                 .andExpect(status().isForbidden());
         http.perform(get("/api/v1/admin/users").header("Authorization", bearer(adminToken))
-                        .param("username", tag + "-member").param("status", "ACTIVE").param("size", "1"))
+                .param("username", memberPhone).param("status", "ACTIVE").param("size", "1"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.total").value(1))
                 .andExpect(jsonPath("$.data.items.length()").value(1))
@@ -268,11 +285,11 @@ class AccountIntegrationTest {
         http.perform(get("/api/v1/me").header("Authorization", bearer(memberToken)))
                 .andExpect(status().isUnauthorized());
         http.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
-                        .content(json.writeValueAsBytes(Map.of("username", tag + "-member", "password", password))))
+                        .content(json.writeValueAsBytes(Map.of("username", memberPhone, "password", password))))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("LOGIN_FAILED"));
         http.perform(get("/api/v1/admin/users").header("Authorization", bearer(adminToken))
-                        .param("username", tag + "-member").param("status", "DISABLED"))
+                .param("username", memberPhone).param("status", "DISABLED"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(1));
         assertEquals("USER_DISABLE", db.queryForObject(
                 "SELECT action FROM admin_audit WHERE target_type='USER' AND target_id=? ORDER BY id DESC LIMIT 1",
@@ -284,7 +301,7 @@ class AccountIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("ACTIVE"));
         http.perform(get("/api/v1/me").header("Authorization", bearer(memberToken)))
                 .andExpect(status().isUnauthorized());
-        String freshToken = login(tag + "-member", password);
+        String freshToken = login(memberPhone, password);
         http.perform(get("/api/v1/me").header("Authorization", bearer(freshToken)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("ACTIVE"));
         assertEquals(List.of("USER_ENABLE", "USER_DISABLE", "USER_UPDATE"), db.queryForList(

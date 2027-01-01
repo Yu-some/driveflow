@@ -7,6 +7,7 @@ import jakarta.validation.constraints.Size;
 public final class AccountData {
     private AccountData() {}
 
+    /** 普通用户注册以 11 位手机号为账号（username），服务层会同时写入 phone。 */
     public record Register(@NotBlank @Size(max = 40) String username,
                            @NotBlank @Size(max = 72) String password,
                            @NotBlank @Size(max = 40) String nickname) {}

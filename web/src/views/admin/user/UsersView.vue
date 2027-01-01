@@ -177,12 +177,12 @@ async function toggleStatus() {
     <div class="split title">
       <div>
         <h2>账号管理</h2>
-        <p class="sub">按用户名或状态查询，维护昵称、电话及启停状态。停用仅阻止登录和使用，不会删除历史订单；驾驶资格列显示模拟证件状态与到期提示，材料审核见「驾驶资格审核」页。</p>
+        <p class="sub">按手机号 / 用户名或状态查询，维护昵称、电话及启停状态。停用仅阻止登录和使用，不会删除历史订单；驾驶资格列显示模拟证件状态与到期提示，材料审核见「驾驶资格审核」页。</p>
       </div>
       <button class="soft" @click="load(page)">刷新列表</button>
     </div>
     <form class="box filters" @submit.prevent="search">
-      <label>用户名<input v-model="username" maxlength="40" placeholder="支持包含匹配" /></label>
+      <label>手机号 / 用户名<input v-model="username" maxlength="40" placeholder="支持包含匹配" /></label>
       <label>账号状态
         <select v-model="status">
           <option value="">全部状态</option>

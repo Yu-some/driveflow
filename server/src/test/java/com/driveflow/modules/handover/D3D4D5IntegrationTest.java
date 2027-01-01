@@ -126,6 +126,8 @@ class D3D4D5IntegrationTest {
                 history.deleteHistoricProcessInstance(id);
             }
         }
+        // 二维码会话引用租后事项与流水，清理时必须先删会话。
+        db.update("DELETE ps FROM payment_session ps JOIN rental_order o ON o.id=ps.order_id WHERE o.vehicle_id=?", car);
         db.update("DELETE FROM after_rental_case WHERE order_id IN (SELECT id FROM rental_order WHERE vehicle_id=?)", car);
         db.update("DELETE FROM service_request WHERE order_id IN (SELECT id FROM rental_order WHERE vehicle_id=?)", car);
         db.update("DELETE FROM invoice_request WHERE order_id IN (SELECT id FROM rental_order WHERE vehicle_id=?)", car);
@@ -396,11 +398,28 @@ class D3D4D5IntegrationTest {
                 new OrderDocuments.Decision("DEDUCT", "按模拟定损扣款 200 元"));
         assertEquals("DUE", deducted.data().status());
         assertEquals("200.00", deducted.data().outstanding());
+        // 租后赔偿补款必须走模拟收银台二维码会话，旧的一键支付入口被拒绝。
+        var oneClick = assertThrows(ResponseStatusException.class, () ->
+                documents.respond(driver, id, opened.data().id(), new OrderDocuments.Decision("PAY", null)));
+        assertEquals("PAY_VIA_CASHIER", oneClick.getReason());
+        var session = payments.createSession(driver, id,
+                new com.driveflow.modules.settlement.PaymentData.SessionInput("CASE", "WECHAT", null, null,
+                        opened.data().id()));
+        assertEquals("CASE", session.kind());
+        assertEquals("200.00", session.amount());
+        var missingSession = assertThrows(ResponseStatusException.class, () -> payments.pay(driver, id,
+                new Pay("CASE", false, null, null, "WECHAT", null, opened.data().id())));
+        assertEquals("PAYMENT_SESSION_INVALID", missingSession.getReason());
         for (int i=0; i<2; i++)
-            documents.respond(driver, id, opened.data().id(), new OrderDocuments.Decision("PAY", null));
+            payments.pay(driver, id, new Pay("CASE", false, null, null, "WECHAT", session.id(), opened.data().id()));
         assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM payment_entry WHERE order_id=? AND kind='CASE_PAY'", Integer.class, id));
+        assertEquals("WECHAT", db.queryForObject(
+                "SELECT channel FROM payment_entry WHERE order_id=? AND kind='CASE_PAY'", String.class, id));
+        assertEquals("PAID", db.queryForObject("SELECT status FROM payment_session WHERE id=?", String.class, session.id()));
+        assertEquals("PAID", db.queryForObject("SELECT status FROM after_rental_case WHERE id=?", String.class, opened.data().id()));
         assertNotNull(deducted.data().reviewerId());
-        assertEquals(1, documents.adminCases(admin, "PAID").data().size());
+        assertTrue(documents.adminCases(admin, "PAID").data().stream()
+                .anyMatch(item -> item.id() == opened.data().id()));
 
         // 无异常违章可豁免，保留记录与经办人。
         var violation = documents.openCase(admin, id, new OrderDocuments.AfterRentalInput("VIOLATION",
@@ -424,7 +443,10 @@ class D3D4D5IntegrationTest {
             assertEquals(i == 0 ? "0.00" : "1000.00", result.outstanding());
             if (i == 1) {
                 assertThrows(ResponseStatusException.class, () -> settlements.settle(admin, id, UUID.randomUUID()));
-                documents.respond(driver, id, item.id(), new OrderDocuments.Decision("PAY", null));
+                var session = payments.createSession(driver, id,
+                        new com.driveflow.modules.settlement.PaymentData.SessionInput("CASE", "ALIPAY", null, null,
+                                item.id()));
+                payments.pay(driver, id, new Pay("CASE", false, null, null, "ALIPAY", session.id(), item.id()));
             }
         }
         assertEquals("DEDUCTED", payments.ledger(driver, id).deposits().get(0).status());

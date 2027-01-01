@@ -406,24 +406,16 @@ public class OrderDocuments {
         String note = input.reason() == null ? "" : input.reason().strip();
         String action = input.decision();
         if ("PAY".equals(action)) {
-            if ("PAID".equals(current.status())) return ApiResponse.ok(current);
-            if (!"DUE".equals(current.status())) throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
-            db.sql("""
-                    INSERT INTO payment_entry(order_id,business_key,kind,amount,status,operator_id,succeeded_at)
-                    VALUES (?,?,'CASE_PAY',?,'SUCCESS',?,NOW(3))
-                    """).params(id, id + ":CASE_PAY:" + caseId, new BigDecimal(current.outstanding()), row.userId()).update();
-            db.sql("UPDATE after_rental_case SET status='PAID',paid_at=NOW(3),outstanding=0 WHERE id=?")
-                    .param(caseId).update();
-        } else {
-            if (!"OPEN".equals(current.status())) throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
-            boolean dispute = "DISPUTE".equals(action);
-            if ((!dispute && !"CONFIRM".equals(action)) || note.length() > 300 || (dispute && note.isEmpty()))
-                throw new ResponseStatusException(BAD_REQUEST, "INVALID_REASON");
-            db.sql("UPDATE after_rental_case SET status=?,response_note=?,responded_at=NOW(3) WHERE id=?")
-                    .params(dispute ? "DISPUTED" : "CONFIRMED", note, caseId).update();
+            // 租后赔偿补款统一走模拟收银台二维码会话（POST /orders/{id}/payment-sessions），不再一键入账。
+            throw new ResponseStatusException(CONFLICT, "PAY_VIA_CASHIER");
         }
+        if (!"OPEN".equals(current.status())) throw new ResponseStatusException(CONFLICT, "INVALID_STATE");
+        boolean dispute = "DISPUTE".equals(action);
+        if ((!dispute && !"CONFIRM".equals(action)) || note.length() > 300 || (dispute && note.isEmpty()))
+            throw new ResponseStatusException(BAD_REQUEST, "INVALID_REASON");
+        db.sql("UPDATE after_rental_case SET status=?,response_note=?,responded_at=NOW(3) WHERE id=?")
+                .params(dispute ? "DISPUTED" : "CONFIRMED", note, caseId).update();
         orders.notifyOrder(row, actor, "CASE_" + action, switch (action) {
-            case "PAY" -> "租后补款已支付 ¥" + current.outstanding();
             case "DISPUTE" -> "租后事项已申诉，等待总部复核";
             default -> "租后事项已确认，等待门店处理";
         }, java.util.Map.of("caseId", caseId));

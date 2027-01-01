@@ -4,14 +4,14 @@ import { ElButton, ElInput } from 'element-plus'
 import 'element-plus/es/components/button/style/css'
 import 'element-plus/es/components/input/style/css'
 import 'element-plus/theme-chalk/base.css'
-import { User, Lock, Right, EditPen } from '@element-plus/icons-vue'
+import { Iphone, Lock, Right, EditPen } from '@element-plus/icons-vue'
 import { useSession } from '../stores/session'
 import { registerAccount, userError } from '../api/user'
 import BrandMark from '../components/BrandMark.vue'
 import ServiceStatus from '../components/ServiceStatus.vue'
 
 const session = useSession()
-const username = ref('')
+const phone = ref('')
 const nickname = ref('')
 const password = ref('')
 const confirm = ref('')
@@ -20,10 +20,14 @@ const message = ref('')
 
 async function submit() {
   if (busy.value) return
-  const name = username.value.trim()
+  const name = phone.value.trim()
   const display = nickname.value.trim()
   if (!name || !display) {
-    message.value = '请填写账号和昵称'
+    message.value = '请填写手机号和昵称'
+    return
+  }
+  if (!/^1[3-9]\d{9}$/.test(name)) {
+    message.value = '请输入正确的 11 位手机号'
     return
   }
   if (!password.value) {
@@ -67,9 +71,9 @@ async function submit() {
         <h2>创建普通用户账号</h2>
         <p>访客自助注册仅获得租车用户权限，不包含管理入口。</p>
         <p class="sub license-tip">注册后可到个人中心提交模拟驾驶资格；演示仅接受虚构测试样证和虚构号码，不接真实交管、OCR 或身份认证。</p>
-        <label for="reg-username">账号</label>
-        <ElInput id="reg-username" v-model="username" :prefix-icon="User" placeholder="2～40 个字符，不可重复"
-                 autocomplete="username" maxlength="40" />
+        <label for="reg-phone">手机号</label>
+        <ElInput id="reg-phone" v-model="phone" :prefix-icon="Iphone" placeholder="请输入 11 位手机号，作为登录账号"
+                 autocomplete="tel" inputmode="numeric" maxlength="11" />
         <label for="reg-nickname">昵称</label>
         <ElInput id="reg-nickname" v-model="nickname" :prefix-icon="EditPen" placeholder="用于订单与消息展示"
                  autocomplete="nickname" maxlength="40" />
