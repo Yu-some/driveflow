@@ -26,6 +26,11 @@ function sql(input) {
 const rows = input => { const text = sql(input); return text ? text.split(/\r?\n/).map(row => row.split('\t')) : [] }
 const scalar = input => { const text = sql(input); return text ? Number(text.split(/\r?\n/)[0]) : NaN }
 const day = n => new Date(Date.now() + (8 + 24 * n) * 3600000).toISOString().slice(0, 10)
+const SLOT = 30 * 60 * 1000
+// 分时订单一律按"当前时刻向上取整到半小时"现算：整套压测跑四十多分钟，固定常量会过期。
+const slotNow = () => Math.ceil((Date.now() + 5 * 60 * 1000) / SLOT) * SLOT
+const bj = ms => new Date(ms + 8 * 3600000).toISOString().slice(0, 19) + '+08:00'
+const enc = ms => encodeURIComponent(bj(ms))
 
 // 恢复语句走独立的 mysql 进程（spawn + stdin，异步，不阻塞事件循环）。
 // 曾用常驻 mysql 交互管道发哨兵，但批处理模式下输出到管道是块缓冲，哨兵迟迟不 flush 会把请求挂死。
@@ -476,7 +481,8 @@ async function verifyReturn(maintenance, touched) {
 // ---------- NFR36 库存一致性 ----------
 
 async function rentable(store, token) {
-  const data = await ok(`vehicles?pickupStoreId=${store}&returnStoreId=${store}&startDate=${day(1)}&endDate=${day(2)}`, token)
+  const win = slotNow()
+  const data = await ok(`vehicles?pickupStoreId=${store}&returnStoreId=${store}&startAt=${enc(win)}&endAt=${enc(win + 24 * 3600000)}`, token)
   return new Set(data.items.map(car => Number(car.id)))
 }
 
@@ -515,7 +521,8 @@ async function nfr36() {
   // 先跑一次归还并取得目标店下单可用的报价指纹，供后续并发轮次使用。
   await restoreOrder(arrival)
   await ok(`admin/orders/${arrival.id}/return`, storeTwo, returnBody(310, false, await upload(storeTwo, 'd-arrival.png')))
-  const arrivalInput = { vehicleId: String(arrival.vehicle), pickupStoreId: 2, returnStoreId: 2, startDate: day(1), endDate: day(3) }
+  const arrivalWin = slotNow()
+  const arrivalInput = { vehicleId: String(arrival.vehicle), pickupStoreId: 2, returnStoreId: 2, startAt: bj(arrivalWin), endAt: bj(arrivalWin + 48 * 3600000) }
   const fingerprint = (await ok('quotes', driver, arrivalInput)).quoteFingerprint
   assert.ok(fingerprint, 'the arrival quote must produce a fingerprint')
   await restoreOrder(arrival)
@@ -542,7 +549,8 @@ async function nfr36() {
     resetSwap()
     await ok('admin/transfers', storeFive, { vehicleId: 3301, toStoreId: 6 })
     const transferId = scalar('SELECT id FROM vehicle_transfer WHERE vehicle_id=3301 AND status=\'PENDING\'')
-    const booking = { vehicleId: '3301', pickupStoreId: 5, returnStoreId: 5, startDate: day(1), endDate: day(3) }
+    const swapWin = slotNow()
+    const booking = { vehicleId: '3301', pickupStoreId: 5, returnStoreId: 5, startAt: bj(swapWin), endAt: bj(swapWin + 48 * 3600000) }
     const quote = await ok('quotes', driver, booking)
     const created = await ok('orders', driver, { ...booking, quoteFingerprint: quote.quoteFingerprint })
     const [move, decide] = await Promise.all([
